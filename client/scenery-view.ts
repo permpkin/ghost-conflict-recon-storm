@@ -1,0 +1,583 @@
+import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import type { Box, BoxKind } from "../shared/map";
+import { seededRandom } from "../shared/math";
+import type { GameEvent } from "../shared/protocol";
+import { type Break, cellBox, cellIndex, gapTo, type Piece, type Scenery } from "../shared/scenery";
+import { Life } from "../shared/soldier";
+import { Debris } from "./debris";
+import type { SoldierState } from "./soldier-view";
+import { Rocker, TreeSway } from "./sway";
+import {
+  barkTexture,
+  barrelTexture,
+  brickTexture,
+  crateTexture,
+  metalTexture,
+  plankTexture,
+  plantTexture,
+  rockTexture,
+  sandbagTexture,
+  wallTexture,
+} from "./textures";
+
+/** Texture size in metres. */
+const TILE: Record<BoxKind, number> = {
+  wall: 3, roof: 3, metal: 3, crate: 1.3, sandbag: 1.2, rock: 3, trunk: 1, brick: 1, fence: 1, barrel: 1,
+};
+/** What each material turns into: chunk look, chunk size in metres, and how many fill a cell each way. */
+const CHUNKS: Partial<Record<BoxKind, { look: BoxKind; size: [number, number, number]; most: number }>> = {
+  wall: { look: "brick", size: [0.3, 0.18, 0.2], most: 7 },
+  brick: { look: "brick", size: [0.24, 0.12, 0.13], most: 6 },
+  fence: { look: "fence", size: [0.11, 0.7, 0.03], most: 2 },
+  metal: { look: "metal", size: [0.7, 0.6, 0.03], most: 2 },
+  roof: { look: "metal", size: [0.9, 0.04, 0.8], most: 2 },
+  sandbag: { look: "sandbag", size: [0.42, 0.18, 0.28], most: 4 },
+  crate: { look: "fence", size: [0.14, 0.9, 0.04], most: 14 },
+  barrel: { look: "barrel", size: [0.4, 0.5, 0.03], most: 4 },
+  trunk: { look: "trunk", size: [0.08, 0.4, 0.07], most: 8 },
+};
+/** Built walls whose broken edges show the bricks inside. */
+const MASONRY: ReadonlySet<BoxKind> = new Set(["wall", "brick"]);
+/** Things drawn on their own because they move when hit. */
+const LOOSE: ReadonlySet<BoxKind> = new Set(["trunk", "crate", "barrel", "fence"]);
+/** Speed one rifle round, or a soldier at a run, gives to rooted things, as newton seconds. */
+const BULLET = { trunk: 330, crate: 45, barrel: 32, fence: 75 };
+const BUMP = { trunk: 85, crate: 12, barrel: 11, fence: 26 };
+
+type LooseKind = keyof typeof BULLET;
+
+interface LooseThing {
+  piece: Piece;
+  kind: LooseKind;
+  /** Origin on the ground under the middle of the object. */
+  root: THREE.Group;
+  motion: TreeSway | Rocker;
+  mesh: THREE.Mesh | null;
+  crown: THREE.Object3D | null;
+}
+
+interface Slice {
+  mesh: THREE.Mesh;
+  start: number;
+  count: number;
+}
+
+/** Draws everything breakable and gives hits, bumps and explosions their physical reaction. */
+export class SceneryView {
+  readonly debris: Debris;
+  private readonly materials: Record<BoxKind, THREE.MeshLambertMaterial>;
+  /** Untouched objects share one mesh per material. This is where each one sits in it. */
+  private readonly slices = new Map<number, Slice>();
+  private readonly intact = new Map<THREE.Mesh, Uint32Array>();
+  private readonly ruins = new Map<number, THREE.Group>();
+  private readonly loose = new Map<number, LooseThing>();
+  private readonly frond: THREE.MeshLambertMaterial;
+  private readonly touching = new Set<string>();
+  private last: { x: number; z: number }[] = [];
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly scenery: Scenery,
+  ) {
+    const lambert = (map: THREE.Texture, flatShading = false) => new THREE.MeshLambertMaterial({ map, flatShading });
+    this.materials = {
+      wall: lambert(wallTexture()),
+      roof: lambert(metalTexture()),
+      metal: lambert(metalTexture()),
+      crate: lambert(crateTexture()),
+      sandbag: lambert(sandbagTexture()),
+      rock: lambert(rockTexture(), true),
+      trunk: lambert(barkTexture()),
+      brick: lambert(brickTexture()),
+      fence: lambert(plankTexture()),
+      barrel: lambert(barrelTexture()),
+    };
+    this.frond = new THREE.MeshLambertMaterial({ map: plantTexture("frond"), alphaTest: 0.4 });
+    const { brick, fence, metal, sandbag, barrel, trunk } = this.materials;
+    this.debris = new Debris(scene, scenery.map, { brick, fence, metal, sandbag, barrel, trunk });
+
+    this.buildStatic();
+    for (const p of scenery.pieces) if (LOOSE.has(p.whole.kind)) this.addLoose(p);
+    this.refreshAll();
+    scenery.listen((_area, change) => (change ? this.onBreak(change) : this.refreshAll()));
+  }
+
+  // -- Building meshes ---------------------------------------------------------
+
+  private buildStatic(): void {
+    const parts = new Map<BoxKind, { piece: Piece; geometry: THREE.BufferGeometry }[]>();
+    const random = seededRandom(4);
+    for (const piece of this.scenery.pieces) {
+      const { whole } = piece;
+      if (LOOSE.has(whole.kind)) continue;
+      const geometry = whole.kind === "rock" ? boulder(whole, random) : boxGeometry(whole, whole);
+      const list = parts.get(whole.kind);
+      if (list) list.push({ piece, geometry });
+      else parts.set(whole.kind, [{ piece, geometry }]);
+    }
+    for (const [kind, list] of parts) {
+      const mesh = new THREE.Mesh(mergeGeometries(list.map((p) => p.geometry)), this.materials[kind]);
+      mesh.castShadow = mesh.receiveShadow = true;
+      let start = 0;
+      for (const { piece, geometry } of list) {
+        const count = geometry.index!.count;
+        this.slices.set(piece.id, { mesh, start, count });
+        start += count;
+      }
+      this.intact.set(mesh, Uint32Array.from(mesh.geometry.index!.array));
+      this.scene.add(mesh);
+    }
+  }
+
+  private addLoose(piece: Piece): void {
+    const b = piece.whole;
+    const root = new THREE.Group();
+    root.position.set(b.x, b.y - b.hy, b.z);
+    this.scene.add(root);
+    const kind = b.kind as LooseKind;
+    this.loose.set(piece.id, { piece, kind, root, motion: motionFor(b, true), mesh: null, crown: null });
+  }
+
+  private refreshAll(): void {
+    this.debris.clear();
+    for (const p of this.scenery.pieces) {
+      this.refresh(p);
+      if (p.whole.kind === "trunk" && p.broken.includes(1)) this.layLog(p);
+    }
+  }
+
+  /** Redraw one object after damage. */
+  private refresh(p: Piece): void {
+    this.debris.setSolid(p.id, p.boxes);
+    const thing = this.loose.get(p.id);
+    if (thing) {
+      this.refreshLoose(thing);
+      return;
+    }
+    const slice = this.slices.get(p.id)!;
+    const whole = !p.broken.includes(1);
+    const index = slice.mesh.geometry.index!;
+    const original = this.intact.get(slice.mesh)!;
+    for (let i = slice.start; i < slice.start + slice.count; i++) index.setX(i, whole ? original[i] : 0);
+    index.needsUpdate = true;
+    const old = this.ruins.get(p.id);
+    if (old) dispose(old);
+    this.ruins.delete(p.id);
+    if (whole || p.boxes.length === 0) return;
+    const ruin = this.ruin(p);
+    this.ruins.set(p.id, ruin);
+    this.scene.add(ruin);
+  }
+
+  /** What is left of a wall. Cells next to a hole are drawn brick by brick, with some knocked out. */
+  private ruin(p: Piece): THREE.Group {
+    const smooth: THREE.BufferGeometry[] = [];
+    const rough: THREE.BufferGeometry[] = [];
+    const masonry = MASONRY.has(p.whole.kind);
+    for (let i = 0; i < p.broken.length; i++) {
+      if (p.broken[i]) continue;
+      const cell = cellBox(p, i);
+      if (masonry && besideHole(p, i)) rough.push(...raggedBricks(p, i, cell));
+      else smooth.push(boxGeometry(cell, p.whole));
+    }
+    const group = new THREE.Group();
+    for (const [list, material] of [
+      [smooth, this.materials[p.whole.kind]],
+      [rough, this.materials.brick],
+    ] as const) {
+      if (list.length === 0) continue;
+      const mesh = new THREE.Mesh(mergeGeometries(list), material);
+      mesh.castShadow = mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+    return group;
+  }
+
+  private refreshLoose(t: LooseThing): void {
+    const { piece, root, kind } = t;
+    const b = piece.whole;
+    for (const o of [t.mesh, t.crown]) if (o) dispose(o);
+    t.mesh = t.crown = null;
+    const damaged = piece.broken.includes(1);
+    t.motion = motionFor(b, !damaged);
+    root.rotation.set(0, 0, 0);
+    root.position.y = b.y - b.hy;
+    if (piece.boxes.length === 0) return;
+
+    let geometry: THREE.BufferGeometry;
+    if (kind === "trunk") {
+      geometry = trunkGeometry(b.hy * 2, 0, standing(piece) / piece.ny);
+      if (!damaged) {
+        t.crown = this.makeCrown(b.x);
+        t.crown.position.y = b.hy * 2;
+        root.add(t.crown);
+      }
+    } else if (kind === "barrel") {
+      geometry = new THREE.CylinderGeometry(b.hx, b.hx, b.hy * 2, 10).translate(0, b.hy, 0);
+    } else {
+      const parts = damaged ? cellsLeft(piece).map((i) => boxGeometry(cellBox(piece, i), b)) : [boxGeometry(b, b)];
+      geometry = mergeGeometries(parts).translate(-b.x, b.hy - b.y, -b.z);
+    }
+    t.mesh = new THREE.Mesh(geometry, this.materials[kind]);
+    t.mesh.castShadow = t.mesh.receiveShadow = true;
+    if (kind === "trunk") geometry.userData.straight = geometry.attributes.position.array.slice();
+    root.add(t.mesh);
+  }
+
+  private makeCrown(turn: number): THREE.Mesh {
+    const fronds: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 9; i++) {
+      const leaf = new THREE.PlaneGeometry(2.7, 0.95, 3, 1);
+      leaf.translate(1.35, 0, 0);
+      const p = leaf.attributes.position;
+      for (let k = 0; k < p.count; k++) p.setZ(k, -((p.getX(k) / 2.7) ** 2) * (0.9 + (i % 3) * 0.45));
+      leaf.rotateX(-Math.PI / 2);
+      leaf.rotateY((i / 9) * Math.PI * 2 + turn);
+      fronds.push(leaf);
+    }
+    const mesh = new THREE.Mesh(cardGeometry(fronds), this.frond);
+    mesh.castShadow = mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  // -- Breaking ----------------------------------------------------------------
+
+  private onBreak(b: Break): void {
+    const p = this.scenery.pieces[b.piece];
+    this.refresh(p);
+    if (p.whole.kind === "trunk") {
+      this.burst(p, b.cells, b);
+      if (b.fell.length > 0) this.fell(p, b);
+      return;
+    }
+    this.burst(p, b.cells, b);
+    this.burst(p, b.fell, { ...b, origin: undefined, push: { x: b.push.x * 0.15, y: 0, z: b.push.z * 0.15 } });
+    // Whatever is left of the object feels the hit too.
+    this.nudge(p.id, p.whole.hy, b.push.x, b.push.z, 0.6);
+  }
+
+  /** Turn cells into loose chunks that fly the way they were hit. */
+  private burst(p: Piece, cells: readonly number[], b: Pick<Break, "push" | "origin">): void {
+    const spec = CHUNKS[p.whole.kind];
+    if (!spec || cells.length === 0) return;
+    // Fewer, bigger chunks when a lot breaks at once.
+    const budget = Math.min(170, 240 * this.debris.room);
+    const each = Math.max(1, Math.min(spec.most, Math.floor(budget / cells.length)));
+    const bulk = Math.min(1.5, (spec.most / each) ** (1 / 3));
+    const alongZ = p.whole.hz > p.whole.hx;
+    const turn = new THREE.Quaternion().setFromAxisAngle(UP, alongZ ? Math.PI / 2 : 0);
+    const spread = p.whole.kind === "trunk" ? 0.35 : 1;
+    for (const i of cells) {
+      const c = cellBox(p, i);
+      for (let k = 0; k < each; k++) {
+        const at = new THREE.Vector3(
+          c.x + (Math.random() * 2 - 1) * c.hx * 0.8 * spread,
+          c.y + (Math.random() * 2 - 1) * c.hy * 0.8,
+          c.z + (Math.random() * 2 - 1) * c.hz * 0.8 * spread,
+        );
+        const size = new THREE.Vector3(...spec.size).multiplyScalar(bulk * (0.75 + Math.random() * 0.5));
+        size.y = Math.min(size.y, c.hy * 1.9);
+        this.debris.chunk(spec.look, { at, size, turn, velocity: throwFrom(at, b), spin: b.origin ? 12 : 5 });
+      }
+    }
+  }
+
+  /** The part of a tree above the cut topples as one log. */
+  private fell(p: Piece, b: Break): void {
+    const low = Math.min(...b.fell);
+    const high = Math.max(...b.fell) + 1;
+    const flat = Math.hypot(b.push.x, b.push.z) || 1;
+    const force = Math.min(flat, 6);
+    const dir = { x: b.push.x / flat, z: b.push.z / flat };
+    const log = this.makeLog(p, low, high);
+    const cell = (p.whole.hy * 2) / p.ny;
+    const length = (high - low) * cell;
+    log.position.set(p.whole.x, p.whole.y - p.whole.hy + (low + high) * 0.5 * cell, p.whole.z);
+    // Tipping about the cut moves the middle of the log sideways as it turns.
+    const rate = 0.35 + force * 0.12;
+    const velocity = new THREE.Vector3(dir.x, 0, dir.z).multiplyScalar((rate * length) / 2);
+    this.debris.log(log, length, high === p.ny, velocity, new THREE.Vector3(dir.z, 0, -dir.x).multiplyScalar(rate));
+  }
+
+  /** For late joiners: the tree already fell, so start it lying beside its stump. */
+  private layLog(p: Piece): void {
+    const low = standing(p) + 1;
+    if (low >= p.ny) return;
+    const push = this.scenery.pushOn(p.id);
+    const flat = Math.hypot(push.x, push.z);
+    const dir = flat > 0 ? new THREE.Vector3(push.x / flat, 0, push.z / flat) : new THREE.Vector3(1, 0, 0);
+    const length = ((p.ny - low) * p.whole.hy * 2) / p.ny;
+    const log = this.makeLog(p, low, p.ny);
+    const b = p.whole;
+    log.quaternion.setFromUnitVectors(UP, dir);
+    log.position.set(b.x, b.y - b.hy + 0.9, b.z).addScaledVector(dir, length / 2 + 0.5);
+    this.debris.log(log, length, true, new THREE.Vector3(), new THREE.Vector3());
+  }
+
+  private makeLog(p: Piece, low: number, high: number): THREE.Group {
+    const height = p.whole.hy * 2;
+    const middle = ((low + high) / 2 / p.ny) * height;
+    const mesh = new THREE.Mesh(
+      trunkGeometry(height, low / p.ny, high / p.ny).translate(0, -middle, 0),
+      this.materials.trunk,
+    );
+    mesh.castShadow = mesh.receiveShadow = true;
+    const log = new THREE.Group().add(mesh);
+    if (high === p.ny) {
+      const crown = this.makeCrown(p.whole.x);
+      crown.position.y = height - middle;
+      log.add(crown);
+    }
+    return log;
+  }
+
+  // -- Reactions ---------------------------------------------------------------
+
+  /** Push a rooted object. `strength` 1 is one rifle round. */
+  private nudge(piece: number, up: number, x: number, z: number, strength: number, table = BULLET): void {
+    const t = this.loose.get(piece);
+    if (!t?.mesh) return;
+    const flat = Math.hypot(x, z);
+    if (flat < 1e-3) return;
+    const force = (table[t.kind] * strength) / flat;
+    t.motion.strike(up, x * force, z * force);
+  }
+
+  /** A shot landed. Rooted things move at the point of impact, and surfaces shed a few chips. */
+  shot(from: THREE.Vector3, to: THREE.Vector3, hit: string, damage: number): void {
+    const dir = to.clone().sub(from).normalize();
+    const kind = hit as BoxKind;
+    if (LOOSE.has(kind)) {
+      let best: LooseThing | null = null;
+      let gap = 0.15;
+      for (const t of this.loose.values()) {
+        const d = t.kind === kind ? gapTo(t.piece.whole, to) : gap;
+        if (d < gap) [best, gap] = [t, d];
+      }
+      if (best) this.nudge(best.piece.id, to.y - best.root.position.y, dir.x, dir.z, damage / 34);
+    }
+    const spec = CHUNKS[kind];
+    if (!spec || this.debris.room < 0.3) return;
+    for (let i = 0; i < 2; i++) {
+      const size = new THREE.Vector3(0.05, 0.035, 0.04).multiplyScalar(0.7 + Math.random());
+      const velocity = dir.clone().multiplyScalar(-1.6 - Math.random() * 2);
+      velocity.add(new THREE.Vector3(Math.random() - 0.5, Math.random() * 1.6, Math.random() - 0.5).multiplyScalar(1.6));
+      this.debris.chunk(spec.look, { at: to.clone().addScaledVector(dir, -0.08), size, velocity, spin: 15 });
+    }
+  }
+
+  /** Something heavy hit an object without breaking it. */
+  bump(e: Extract<GameEvent, { k: "bump" }>): void {
+    const b = this.scenery.pieces[e.piece]?.whole;
+    if (b) this.nudge(e.piece, e.at.y - (b.y - b.hy), e.push.x, e.push.z, Math.hypot(e.push.x, e.push.z) * 0.6);
+  }
+
+  blast(at: THREE.Vector3, radius: number): void {
+    this.debris.blast(at, radius);
+    for (const t of this.loose.values()) {
+      const { x, z } = t.piece.whole;
+      const near = 1 - Math.hypot(x - at.x, z - at.z) / (radius * 3);
+      // The wave pushes on the whole tree, and most of all on the wide crown.
+      if (near > 0) this.nudge(t.piece.id, t.piece.whole.hy * 1.7, x - at.x, z - at.z, near * 3.5);
+    }
+  }
+
+  /** Soldiers who walk into something shove it once as they make contact. */
+  private touch(states: readonly SoldierState[], dt: number): void {
+    states.forEach((s, i) => {
+      const was = this.last[i] ?? s;
+      const [vx, vz] = [(s.x - was.x) / dt, (s.z - was.z) / dt];
+      const speed = Math.hypot(vx, vz);
+      this.last[i] = { x: s.x, z: s.z };
+      if (s.life !== Life.Active || speed > 12) return;
+      for (const t of this.loose.values()) {
+        const b = t.piece.whole;
+        const [dx, dz] = [b.x - s.x, b.z - s.z];
+        const key = `${i}:${t.piece.id}`;
+        const near = Math.abs(dx) < b.hx + 0.42 && Math.abs(dz) < b.hz + 0.42;
+        if (!near) {
+          this.touching.delete(key);
+          continue;
+        }
+        const into = vx * Math.sign(dx) * (Math.abs(dx) > b.hx ? 1 : 0) + vz * Math.sign(dz) * (Math.abs(dz) > b.hz ? 1 : 0);
+        if (into < 0.4 || this.touching.has(key)) continue;
+        this.touching.add(key);
+        this.nudge(t.piece.id, s.y + 1.1 - t.root.position.y, vx, vz, speed, BUMP);
+      }
+    });
+    this.last.length = states.length;
+  }
+
+  update(dt: number, states: readonly SoldierState[]): void {
+    if (dt > 0) this.touch(states, dt);
+    for (const t of this.loose.values()) {
+      if (!t.motion.awake) continue;
+      t.motion.update(dt);
+      if (t.motion instanceof TreeSway) this.bendTree(t, t.motion);
+      else {
+        const b = t.piece.whole;
+        // Lean toward +x is a turn about -z.
+        t.root.rotation.set(t.motion.z, 0, -t.motion.x);
+        t.root.position.y = b.y - b.hy + t.motion.lift;
+      }
+    }
+    this.debris.update(dt, states);
+  }
+
+  private bendTree(t: LooseThing, sway: TreeSway): void {
+    if (!t.mesh) return;
+    const p = t.mesh.geometry.attributes.position;
+    const straight = t.mesh.geometry.userData.straight as Float32Array;
+    for (let i = 0; i < p.count; i++) {
+      const o = sway.offset(straight[i * 3 + 1] / sway.height);
+      p.setX(i, straight[i * 3] + o.x);
+      p.setZ(i, straight[i * 3 + 2] + o.z);
+    }
+    p.needsUpdate = true;
+    if (!t.crown) return;
+    const top = sway.offset(1);
+    const tip = sway.tip;
+    t.crown.position.x = top.x;
+    t.crown.position.z = top.z;
+    t.crown.rotation.set(tip.z * 1.6, 0, -tip.x * 1.6);
+  }
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+
+const MASS: Record<Exclude<LooseKind, "trunk">, number> = { crate: 60, barrel: 40, fence: 60 };
+
+const motionFor = (b: Box, crown: boolean): TreeSway | Rocker =>
+  b.kind === "trunk"
+    ? new TreeSway(b.hy * 2, crown)
+    : new Rocker(b.hx, b.hz, b.hy * 2, MASS[b.kind as keyof typeof MASS], b.kind === "fence");
+
+/** Cells of a trunk still standing below the lowest cut. */
+function standing(p: Piece): number {
+  const cut = p.broken.indexOf(1);
+  return cut < 0 ? p.ny : cut;
+}
+
+const cellsLeft = (p: Piece): number[] => [...p.broken.keys()].filter((i) => !p.broken[i]);
+
+/** Chunk velocity: outward from an explosion, or along the hit with some scatter. */
+function throwFrom(at: THREE.Vector3, { push, origin }: Pick<Break, "push" | "origin">): THREE.Vector3 {
+  const loose = () => (Math.random() - 0.5) * 2;
+  if (!origin) {
+    return new THREE.Vector3(push.x * 1.8 + loose() * 0.8, push.y * 1.8 + Math.random() * 1.2, push.z * 1.8 + loose() * 0.8);
+  }
+  const v = at.clone().sub(new THREE.Vector3(origin.x, origin.y - 0.5, origin.z));
+  const speed = 13 / (0.8 + v.length() * 0.5);
+  return v.normalize().multiplyScalar(speed * (0.6 + Math.random() * 0.8)).add(new THREE.Vector3(loose(), 1 + Math.random() * 2.5, loose()));
+}
+
+function dispose(o: THREE.Object3D): void {
+  o.removeFromParent();
+  o.traverse((child) => {
+    if (child instanceof THREE.Mesh) (child.geometry as THREE.BufferGeometry).dispose();
+  });
+}
+
+function besideHole(p: Piece, i: number): boolean {
+  const [x, y, z] = cellIndex(p, i);
+  const gone = (a: number, b: number, c: number) =>
+    a >= 0 && b >= 0 && c >= 0 && a < p.nx && b < p.ny && c < p.nz && p.broken[a + p.nx * (b + p.ny * c)] === 1;
+  return gone(x - 1, y, z) || gone(x + 1, y, z) || gone(x, y - 1, z) || gone(x, y + 1, z) || gone(x, y, z - 1) || gone(x, y, z + 1);
+}
+
+/** Three courses of bricks filling one cell, with random gaps where they face a hole. */
+function raggedBricks(p: Piece, cell: number, box: Box): THREE.BufferGeometry[] {
+  const random = seededRandom(p.id * 7919 + cell);
+  const out: THREE.BufferGeometry[] = [];
+  const alongZ = p.whole.hz > p.whole.hx;
+  const [ix, iy, iz] = cellIndex(p, cell);
+  const columns = alongZ ? p.nz : p.nx;
+  const column = alongZ ? iz : ix;
+  const gone = (c: number, r: number) =>
+    c >= 0 && r >= 0 && c < columns && r < p.ny && p.broken[alongZ ? p.nx * (r + p.ny * c) : c + p.nx * r] === 1;
+  const [courses, across] = [3, 3];
+  const half = alongZ ? box.hz : box.hx;
+  for (let r = 0; r < courses; r++) {
+    for (let c = 0; c < across; c++) {
+      const exposed =
+        (c === 0 && gone(column - 1, iy)) ||
+        (c === across - 1 && gone(column + 1, iy)) ||
+        (r === courses - 1 && gone(column, iy + 1)) ||
+        (r === 0 && gone(column, iy - 1));
+      if (exposed && random() < 0.5) continue;
+      const along = ((c + 0.5) / across) * 2 * half - half;
+      const brick: Box = {
+        ...box,
+        x: box.x + (alongZ ? 0 : along),
+        y: box.y - box.hy + ((r + 0.5) / courses) * 2 * box.hy,
+        z: box.z + (alongZ ? along : 0),
+        hx: alongZ ? box.hx * 0.97 : half / across,
+        hy: box.hy / courses,
+        hz: alongZ ? half / across : box.hz * 0.97,
+      };
+      out.push(boxGeometry(brick, p.whole, TILE.brick));
+    }
+  }
+  return out;
+}
+
+/** A box whose texture lines up with the object it is part of, at the same density everywhere. */
+function boxGeometry(b: Box, whole: Box, tile = TILE[b.kind]): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(b.hx * 2, b.hy * 2, b.hz * 2).translate(b.x, b.y, b.z);
+  const { position: p, normal: n, uv } = g.attributes;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i) - whole.x + whole.hx;
+    const y = p.getY(i) - whole.y + whole.hy;
+    const z = p.getZ(i) - whole.z + whole.hz;
+    if (Math.abs(n.getY(i)) > 0.5) uv.setXY(i, x / tile, z / tile);
+    else uv.setXY(i, (Math.abs(n.getX(i)) > 0.5 ? z : x) / tile, y / tile);
+  }
+  return g;
+}
+
+/** The part of a tapered trunk between two fractions of its height. Starts at the ground. */
+function trunkGeometry(height: number, from: number, to: number): THREE.BufferGeometry {
+  const radius = (f: number) => 0.22 - 0.09 * f;
+  const length = (to - from) * height;
+  const g = new THREE.CylinderGeometry(radius(to), radius(from), length, 6, Math.max(1, Math.round(length)));
+  return g.translate(0, from * height + length / 2, 0);
+}
+
+/** A box with its top pinched and corners jittered, close to its collision shape. */
+function boulder(b: Box, random: () => number): THREE.BufferGeometry {
+  const [w, h, d] = [b.hx * 2, b.hy * 2, b.hz * 2];
+  const g = new THREE.BoxGeometry(w, h, d, 2, 2, 2);
+  const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.8, uv.getY(i) * 0.6);
+  const p = g.attributes.position;
+  const moved = new Map<string, [number, number, number]>();
+  for (let i = 0; i < p.count; i++) {
+    const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)];
+    const key = `${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)}`;
+    let to = moved.get(key);
+    if (!to) {
+      const pinch = y > h * 0.4 ? 0.72 : y > -h * 0.1 ? 0.98 : 1.06;
+      const j = () => (random() - 0.5) * 0.24;
+      to = [x * (pinch + j()), y * (y > 0 ? 1 + j() * 0.5 : 1), z * (pinch + j())];
+      moved.set(key, to);
+    }
+    p.setXYZ(i, ...to);
+  }
+  g.computeVertexNormals();
+  return g.translate(b.x, b.y, b.z);
+}
+
+/** Leaf cards, visible from both sides and lit like the ground they grow from. */
+export function cardGeometry(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  // Each card gets a reversed twin, because a double-sided material would darken the back.
+  const backs = list.map((card) => {
+    const back = card.clone();
+    back.setIndex(Array.from(card.index!.array).reverse());
+    return back;
+  });
+  const g = mergeGeometries([...list, ...backs]);
+  const normal = g.attributes.normal;
+  for (let i = 0; i < normal.count; i++) normal.setXYZ(i, 0, 1, 0);
+  return g;
+}

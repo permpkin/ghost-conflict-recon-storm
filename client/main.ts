@@ -15,6 +15,7 @@ import {
   Stance,
   WEAPONS,
 } from "../shared/soldier";
+import { cellBox, Scenery } from "../shared/scenery";
 import { Controls } from "./controls";
 import { Effects } from "./effects";
 import { Hud } from "./hud";
@@ -22,6 +23,7 @@ import { Connection } from "./net";
 import { SquadOrders } from "./orders";
 import { Predictor } from "./prediction";
 import { buildScene, moveSun } from "./scene";
+import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
 import { Sound } from "./sound";
 
@@ -35,6 +37,12 @@ const notice = document.querySelector<HTMLElement>("#notice")!;
 
 const map = createDesertMap();
 const { scene, sun } = buildScene(map);
+const scenery = new Scenery(map);
+const sceneryView = new SceneryView(scene, scenery);
+sceneryView.debris.start().catch((error: unknown) => {
+  // The match still works: damage is decided by the server, only the loose pieces are missing.
+  console.error("Debris physics didn't load", error);
+});
 const camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.08, 900);
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
@@ -117,6 +125,7 @@ function onEvents(events: GameEvent[]): void {
           playShot(e.id, from);
         }
         effects.shot(from, to, e.hit);
+        sceneryView.shot(from, to, e.hit, WEAPONS[roster(e.id)?.role ?? "assault"].damage);
         break;
       }
       case "hit": {
@@ -130,8 +139,28 @@ function onEvents(events: GameEvent[]): void {
         break;
       }
       case "down":
-        if (e.id === e.by) hud.addFeed(`${label(e.id)} bled out`);
+        if (e.id === e.by) hud.addFeed(e.dead ? `${label(e.id)} died` : `${label(e.id)} went down`);
         else hud.addFeed(`${label(e.by)} ${e.dead ? "killed" : "downed"} ${label(e.id)}`);
+        break;
+      case "blast": {
+        const at = new THREE.Vector3(e.at.x, e.at.y, e.at.z);
+        const { distance, pan } = heardAt(at);
+        sceneryView.blast(at, e.radius);
+        effects.explosion(at, distance);
+        sound.explosion(distance, pan);
+        break;
+      }
+      case "break": {
+        const { x, y, z, kind } = cellBox(scenery.pieces[e.piece], e.cells[0] ?? e.fell[0]);
+        const at = new THREE.Vector3(x, y, z);
+        const { distance, pan } = heardAt(at);
+        const heavy = kind === "wall" || kind === "brick" || kind === "sandbag" || kind === "trunk";
+        if (heavy) effects.dust(at, e.cells.length + e.fell.length);
+        sound.crumble(heavy, distance, pan);
+        break;
+      }
+      case "bump":
+        sceneryView.bump(e);
         break;
       case "revived":
         hud.addFeed(`${label(e.by)} revived ${label(e.id)}`);
@@ -140,11 +169,16 @@ function onEvents(events: GameEvent[]): void {
   }
 }
 
-function playShot(id: number, at: THREE.Vector3): void {
+function heardAt(at: THREE.Vector3): { distance: number; pan: number } {
   const to = at.clone().sub(camera.position);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
   const distance = to.length();
-  sound.shot(roster(id)?.role ?? "assault", distance, distance > 1 ? to.normalize().dot(right) : 0);
+  return { distance, pan: distance > 1 ? to.normalize().dot(right) : 0 };
+}
+
+function playShot(id: number, at: THREE.Vector3): void {
+  const { distance, pan } = heardAt(at);
+  sound.shot(roster(id)?.role ?? "assault", distance, pan);
 }
 
 // -- Frame loop ------------------------------------------------------------------
@@ -248,6 +282,7 @@ function frame(now: number): void {
     };
   }
   views.forEach((v, i) => states[i] && v.update(dt, states[i]));
+  sceneryView.update(dt, states);
 
   const alive = own && mine !== null && states[mine]?.life === Life.Active;
   if (alive) {
@@ -259,6 +294,11 @@ function frame(now: number): void {
   if (camera.fov !== cam.fov) {
     camera.fov = cam.fov;
     camera.updateProjectionMatrix();
+  }
+  if (effects.shake > 0.005) {
+    camera.rotation.x += Math.sin(now / 23) * effects.shake * 0.03;
+    camera.rotation.z += Math.sin(now / 31) * effects.shake * 0.035;
+    camera.updateMatrixWorld();
   }
   const focus = alive ? own : camera.position;
   moveSun(sun, focus.x, focus.y, focus.z);
@@ -319,7 +359,7 @@ function join(mode: Mode, room: string, name: string): void {
   net?.close();
   notice.textContent = "";
   const connection: Connection = new Connection(
-    map,
+    scenery,
     { mode, room, name },
     {
       roster: onRoster,
@@ -373,5 +413,5 @@ requestAnimationFrame(frame);
 
 if (import.meta.env.DEV) {
   // Lets the browser check read the match and drive the camera.
-  Object.assign(window, { debug: { get net() { return net; }, controls, predictor, renderer } });
+  Object.assign(window, { debug: { get net() { return net; }, controls, predictor, renderer, camera, scene, scenery, sceneryView } });
 }

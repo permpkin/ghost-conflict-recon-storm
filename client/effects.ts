@@ -22,7 +22,13 @@ export class Effects {
     depthWrite: false,
   });
 
+  /** Always in the scene, because adding a light later would recompile every material. */
+  private readonly flash = new THREE.PointLight(0xffa050, 0, 30, 1.6);
+  /** Camera shake left over from explosions, 0 to 1. */
+  shake = 0;
+
   constructor(private readonly scene: THREE.Scene) {
+    scene.add(this.flash);
     const c = document.createElement("canvas");
     c.width = c.height = 32;
     const g = c.getContext("2d")!;
@@ -47,6 +53,32 @@ export class Effects {
     for (let i = 0; i < count; i++) this.puff(to, color, 0.12 + Math.random() * 0.14, 0.4 + Math.random() * 0.3, 1.5);
   }
 
+  /** Fireball, smoke and flash. `distance` is how far away the camera is. */
+  explosion(at: THREE.Vector3, distance: number): void {
+    this.flash.position.copy(at).setY(at.y + 1);
+    this.flash.intensity = 400;
+    this.shake = Math.min(1, this.shake + 1.2 / (1 + distance / 7));
+    for (let i = 0; i < 12; i++) {
+      this.puff(this.near(at, 0.9), i % 2 ? 0xff9a3c : 0xffd27a, 1 + Math.random() * 1.3, 0.3 + Math.random() * 0.25, 5, true);
+    }
+    for (let i = 0; i < 16; i++) {
+      this.puff(this.near(at, 1.4), i % 3 ? 0x4a4038 : 0x8a7354, 1 + Math.random(), 1.4 + Math.random() * 1.6, 3.2);
+    }
+  }
+
+  /** Dust from masonry coming apart. */
+  dust(at: THREE.Vector3, amount: number): void {
+    const count = Math.min(8, 1 + amount);
+    for (let i = 0; i < count; i++) {
+      this.puff(this.near(at, 0.3 + amount * 0.08), 0xb99a70, 0.5 + Math.random() * 0.7, 0.8 + Math.random() * 0.9, 1.6);
+    }
+  }
+
+  private near(at: THREE.Vector3, spread: number): THREE.Vector3 {
+    const r = () => (Math.random() - 0.5) * 2 * spread;
+    return new THREE.Vector3(at.x + r(), at.y + r() * 0.6, at.z + r());
+  }
+
   private puff(at: THREE.Vector3, color: number, size: number, life: number, speed: number, glow = false): void {
     if (this.sparks.length > 160) return;
     const sprite = new THREE.Sprite(
@@ -66,6 +98,8 @@ export class Effects {
   }
 
   update(dt: number): void {
+    this.flash.intensity *= Math.exp(-14 * dt);
+    this.shake *= Math.exp(-4.5 * dt);
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const t = this.tracers[i];
       const length = t.from.distanceTo(t.to);
