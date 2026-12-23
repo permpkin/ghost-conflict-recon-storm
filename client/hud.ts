@@ -1,0 +1,171 @@
+import type { Order, PlayerInfo, RosterEntry, SoldierRow, Team } from "../shared/protocol";
+import { type Body, Life, MAX_HP, type Role, WEAPONS } from "../shared/soldier";
+import type { SoldierState } from "./soldier-view";
+
+const ROLE: Record<Role, string> = { assault: "Assault", gunner: "Gunner", sniper: "Sniper", medic: "Medic" };
+const STANCE = ["Standing", "Crouched", "Prone"];
+
+function find<T extends HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Missing #${id}`);
+  return el as T;
+}
+
+function setText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+interface Card {
+  root: HTMLElement;
+  name: HTMLElement;
+  role: HTMLElement;
+  bar: HTMLElement;
+}
+
+export class Hud {
+  private readonly root = find("hud");
+  private readonly reticle = find("reticle");
+  private readonly hitmark = find("hitmark");
+  private readonly objective = find("objective");
+  private readonly link = find("link");
+  private readonly feed = find("feed");
+  private readonly banner = find("banner");
+  private readonly prompt = find("prompt");
+  private readonly squad = find("squad");
+  private readonly weaponName = find("weapon-name");
+  private readonly ammo = find("ammo");
+  private readonly stance = find("stance");
+  private readonly ring = find<HTMLCanvasElement>("threat").getContext("2d")!;
+  private cards = new Map<number, Card>();
+  private hitFade: Animation | null = null;
+
+  show(visible: boolean): void {
+    this.root.hidden = !visible;
+  }
+
+  buildSquad(roster: RosterEntry[], team: Team): void {
+    this.cards.clear();
+    this.squad.replaceChildren();
+    roster
+      .filter((r) => r.team === team)
+      .forEach((r, i) => {
+        const el = (cls: string, parent: HTMLElement) => {
+          const d = document.createElement("div");
+          d.className = cls;
+          parent.append(d);
+          return d;
+        };
+        const root = el("card", this.squad);
+        const who = el("who", root);
+        const name = document.createElement("span");
+        const key = document.createElement("span");
+        key.textContent = String(i + 1);
+        who.append(name, key);
+        const role = el("role", root);
+        const bar = document.createElement("i");
+        el("hp", root).append(bar);
+        this.cards.set(r.id, { root, name, role, bar });
+      });
+  }
+
+  updateSquad(rows: SoldierRow[], roster: RosterEntry[], players: PlayerInfo[], mine: number | null): void {
+    for (const row of rows) {
+      const card = this.cards.get(row[0]);
+      if (!card) continue;
+      const life = row[7];
+      const human = players.find((p) => p.id === row[10]);
+      setText(card.name, human?.name ?? roster[row[0]].name);
+      const state = life === Life.Dead ? "Killed" : life === Life.Downed ? "Down" : ROLE[roster[row[0]].role];
+      setText(card.role, state);
+      card.bar.style.width = `${(row[9] / MAX_HP) * 100}%`;
+      card.root.classList.toggle("mine", row[0] === mine);
+      card.root.classList.toggle("hurt", row[9] < 50);
+      card.root.classList.toggle("down", life !== Life.Active);
+    }
+  }
+
+  updateWeapon(role: Role | null, body: Body | null, fov: number): void {
+    this.reticle.hidden = !body;
+    if (!role || !body) {
+      setText(this.ammo, "");
+      setText(this.weaponName, "");
+      setText(this.stance, "");
+      return;
+    }
+    setText(this.weaponName, WEAPONS[role].name);
+    setText(this.ammo, body.reloading > 0 ? "Reloading" : `${body.ammo} / ${body.reserve}`);
+    setText(this.stance, STANCE[body.stance]);
+    // Reticle arms sit on the edge of the actual bullet cone.
+    const gap = (Math.tan(body.spread) / Math.tan((fov * Math.PI) / 360)) * (innerHeight / 2);
+    this.reticle.style.setProperty("--gap", `${Math.max(3, gap).toFixed(1)}px`);
+  }
+
+  setStatus(objective: string, link: string): void {
+    setText(this.objective, objective);
+    setText(this.link, link);
+  }
+
+  setBanner(text: string): void {
+    setText(this.banner, text);
+  }
+
+  setPrompt(text: string): void {
+    setText(this.prompt, text);
+  }
+
+  orderText = (order: Order) => (order === "hold" ? "Squad holding" : "Squad following");
+
+  hit(): void {
+    this.hitFade?.cancel();
+    this.hitFade = this.hitmark.animate([{ opacity: 1 }, { opacity: 0 }], 260);
+  }
+
+  addFeed(text: string): void {
+    const li = document.createElement("li");
+    li.textContent = text;
+    this.feed.append(li);
+    while (this.feed.children.length > 5) this.feed.firstElementChild!.remove();
+    setTimeout(() => li.remove(), 6000);
+  }
+
+  /** Round indicator: segments light toward nearby enemies, the centre when one is very close. */
+  drawThreat(self: { x: number; z: number; yaw: number } | null, enemies: SoldierState[]): void {
+    const g = this.ring;
+    const c = 66;
+    const lit = new Array<number>(8).fill(0);
+    let close = 0;
+    if (self) {
+      for (const e of enemies) {
+        const dx = e.x - self.x;
+        const dz = e.z - self.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 45 || e.life !== Life.Active) continue;
+        const bearing = self.yaw - Math.atan2(-dx, -dz);
+        const slot = ((Math.round(bearing / (Math.PI / 4)) % 8) + 8) % 8;
+        lit[slot] = Math.max(lit[slot], 1 - d / 55);
+        if (d < 12) close = 1;
+      }
+    }
+    g.clearRect(0, 0, 132, 132);
+    g.fillStyle = "rgb(8 18 26 / 0.72)";
+    g.beginPath();
+    g.arc(c, c, 62, 0, 7);
+    g.fill();
+    g.strokeStyle = "#6f97ad";
+    g.lineWidth = 2;
+    g.stroke();
+    for (let i = 0; i < 8; i++) {
+      const mid = (i * Math.PI) / 4 - Math.PI / 2;
+      g.beginPath();
+      g.arc(c, c, 52, mid - 0.34, mid + 0.34);
+      g.arc(c, c, 27, mid + 0.34, mid - 0.34, true);
+      g.closePath();
+      g.fillStyle = lit[i] > 0 ? `rgb(232 197 48 / ${0.35 + lit[i] * 0.65})` : "rgb(111 151 173 / 0.2)";
+      g.fill();
+    }
+    g.beginPath();
+    g.arc(c, c, 18, 0, 7);
+    g.fillStyle = close ? "#d5573b" : "rgb(111 151 173 / 0.28)";
+    g.fill();
+  }
+}

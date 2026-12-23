@@ -1,0 +1,197 @@
+import { type GameMap, terrainHeight } from "./map";
+
+export interface Point {
+  x: number;
+  z: number;
+}
+
+/** One-metre walkability grid with A* search. */
+export class NavGrid {
+  private readonly n: number;
+  private readonly half: number;
+  private readonly blocked: Uint8Array;
+  private readonly cost: Float32Array;
+  private readonly from: Int32Array;
+  private readonly stamp: Uint32Array;
+  private readonly closed: Uint32Array;
+  private run = 0;
+
+  constructor(map: GameMap) {
+    this.n = Math.floor(map.size);
+    this.half = map.size / 2;
+    const cells = this.n * this.n;
+    this.blocked = new Uint8Array(cells);
+    this.cost = new Float32Array(cells);
+    this.from = new Int32Array(cells);
+    this.stamp = new Uint32Array(cells);
+    this.closed = new Uint32Array(cells);
+    const edge = this.half - 5;
+    for (let i = 0; i < cells; i++) {
+      const p = this.point(i);
+      if (Math.abs(p.x) > edge || Math.abs(p.z) > edge) this.blocked[i] = 1;
+    }
+    const pad = 0.42;
+    for (const b of map.boxes) {
+      const ground = terrainHeight(map, b.x, b.z);
+      if (b.y + b.hy < ground + 0.35 || b.y - b.hy > ground + 1.75) continue;
+      for (let z = Math.floor(b.z - b.hz - pad); z <= b.z + b.hz + pad; z++) {
+        for (let x = Math.floor(b.x - b.hx - pad); x <= b.x + b.hx + pad; x++) {
+          const inside =
+            Math.abs(x + 0.5 - b.x) < b.hx + pad && Math.abs(z + 0.5 - b.z) < b.hz + pad;
+          const i = this.index(x + 0.5, z + 0.5);
+          if (inside && i >= 0) this.blocked[i] = 1;
+        }
+      }
+    }
+  }
+
+  private index(x: number, z: number): number {
+    const ix = Math.floor(x + this.half);
+    const iz = Math.floor(z + this.half);
+    return ix < 0 || iz < 0 || ix >= this.n || iz >= this.n ? -1 : iz * this.n + ix;
+  }
+
+  private point(i: number): Point {
+    return { x: (i % this.n) + 0.5 - this.half, z: Math.floor(i / this.n) + 0.5 - this.half };
+  }
+
+  isOpen(x: number, z: number): boolean {
+    const i = this.index(x, z);
+    return i >= 0 && this.blocked[i] === 0;
+  }
+
+  /** Nearest open cell centre, searching outward up to 6 m. */
+  nearestOpen(p: Point): Point | null {
+    if (this.isOpen(p.x, p.z)) return p;
+    for (let r = 1; r <= 6; r++) {
+      let best: Point | null = null;
+      let bestD = Infinity;
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+          const i = this.index(p.x + dx, p.z + dz);
+          if (i < 0 || this.blocked[i]) continue;
+          const c = this.point(i);
+          const d = Math.hypot(c.x - p.x, c.z - p.z);
+          if (d < bestD) {
+            bestD = d;
+            best = c;
+          }
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  walkable(a: Point, b: Point): boolean {
+    const d = Math.hypot(b.x - a.x, b.z - a.z);
+    const steps = Math.ceil(d / 0.3);
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      if (!this.isOpen(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t)) return false;
+    }
+    return true;
+  }
+
+  /** Waypoints from `a` to `b`, excluding the start, or null when unreachable. */
+  findPath(a: Point, b: Point): Point[] | null {
+    const startAt = this.nearestOpen(a);
+    const goalAt = this.nearestOpen(b);
+    if (!startAt || !goalAt) return null;
+    if (this.walkable(a, goalAt)) return [goalAt];
+    const start = this.index(startAt.x, startAt.z);
+    const goal = this.index(goalAt.x, goalAt.z);
+    const { n, blocked, cost, from, stamp, closed } = this;
+    const run = ++this.run;
+    const gx = goal % n;
+    const gz = Math.floor(goal / n);
+    const estimate = (i: number) => {
+      const dx = Math.abs((i % n) - gx);
+      const dz = Math.abs(Math.floor(i / n) - gz);
+      return Math.max(dx, dz) + 0.414 * Math.min(dx, dz);
+    };
+    const open = new MinHeap();
+    cost[start] = 0;
+    from[start] = -1;
+    stamp[start] = run;
+    open.push(start, estimate(start));
+    for (let cur = open.pop(); cur !== undefined; cur = open.pop()) {
+      if (closed[cur] === run) continue;
+      if (cur === goal) return this.smooth(a, cur, goalAt);
+      closed[cur] = run;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const next = cur + dz * n + dx;
+          // The map edge is always blocked, so rows never wrap.
+          if ((dx === 0 && dz === 0) || blocked[next] || closed[next] === run) continue;
+          if (dx !== 0 && dz !== 0 && (blocked[cur + dx] || blocked[cur + dz * n])) continue;
+          const c = cost[cur] + (dx !== 0 && dz !== 0 ? 1.414 : 1);
+          if (stamp[next] === run && c >= cost[next]) continue;
+          stamp[next] = run;
+          cost[next] = c;
+          from[next] = cur;
+          open.push(next, c + estimate(next));
+        }
+      }
+    }
+    return null;
+  }
+
+  private smooth(a: Point, goal: number, end: Point): Point[] {
+    const cells: Point[] = [end];
+    for (let i = this.from[goal]; i !== -1; i = this.from[i]) cells.push(this.point(i));
+    cells.reverse();
+    const path: Point[] = [];
+    let at = a;
+    let i = 0;
+    while (i < cells.length) {
+      let far = i;
+      while (far + 1 < cells.length && this.walkable(at, cells[far + 1])) far++;
+      at = cells[far];
+      path.push(at);
+      i = far + 1;
+    }
+    return path;
+  }
+}
+
+class MinHeap {
+  private readonly items: number[] = [];
+  private readonly keys: number[] = [];
+
+  push(item: number, key: number): void {
+    const { items, keys } = this;
+    let i = items.length;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (keys[parent] <= key) break;
+      items[i] = items[parent];
+      keys[i] = keys[parent];
+      i = parent;
+    }
+    items[i] = item;
+    keys[i] = key;
+  }
+
+  pop(): number | undefined {
+    const { items, keys } = this;
+    const top = items[0];
+    const item = items.pop();
+    const key = keys.pop();
+    if (item === undefined || key === undefined || items.length === 0) return top;
+    let i = 0;
+    for (;;) {
+      let child = i * 2 + 1;
+      if (child >= items.length) break;
+      if (child + 1 < items.length && keys[child + 1] < keys[child]) child++;
+      if (keys[child] >= key) break;
+      items[i] = items[child];
+      keys[i] = keys[child];
+      i = child;
+    }
+    items[i] = item;
+    keys[i] = key;
+    return top;
+  }
+}

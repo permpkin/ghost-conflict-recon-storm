@@ -1,0 +1,81 @@
+import type { GameMap } from "../shared/map";
+import { lerp } from "../shared/math";
+import type { OwnState } from "../shared/protocol";
+import { applyKick, type Body, type Input, type Role, stepBody } from "../shared/soldier";
+
+/** Moves our own soldier immediately, then replays unconfirmed inputs over each server state. */
+export class Predictor {
+  soldier: number | null = null;
+  body: Body | null = null;
+  private previous: Body | null = null;
+  private pending: Input[] = [];
+  /** Leftover correction, faded out so small errors don't show as jumps. */
+  private readonly error = { x: 0, y: 0, z: 0 };
+
+  constructor(
+    private readonly map: GameMap,
+    private readonly roleOf: (id: number) => Role,
+  ) {}
+
+  /** Returns true when the shot should be shown right away. */
+  apply(input: Input): boolean {
+    if (!this.body || this.soldier === null) return false;
+    this.pending.push(input);
+    if (this.pending.length > 60) this.pending.shift();
+    this.previous = { ...this.body };
+    return this.advance(this.body, input);
+  }
+
+  private advance(body: Body, input: Input): boolean {
+    const role = this.roleOf(this.soldier!);
+    const { fired } = stepBody(this.map, body, role, input);
+    if (fired) applyKick(body, role);
+    return fired;
+  }
+
+  /** Returns true when we now control a different soldier. */
+  reconcile(state: OwnState | null): boolean {
+    if (!state) {
+      const changed = this.soldier !== null;
+      this.soldier = null;
+      this.body = this.previous = null;
+      this.pending = [];
+      return changed;
+    }
+    const { id, ack, ...body } = state;
+    const changed = id !== this.soldier;
+    this.pending = this.pending.filter((i) => i.seq > ack);
+    this.soldier = id;
+    if (changed || !this.body || !this.previous) {
+      this.pending = [];
+      this.error.x = this.error.y = this.error.z = 0;
+      this.previous = { ...body };
+      this.body = body;
+      return changed;
+    }
+    const before = this.body;
+    for (const input of this.pending) this.advance(body, input);
+    for (const k of ["x", "y", "z"] as const) {
+      const d = before[k] - body[k];
+      this.previous[k] -= d;
+      this.error[k] += d;
+    }
+    if (Math.hypot(this.error.x, this.error.y, this.error.z) > 2.5) {
+      this.error.x = this.error.y = this.error.z = 0;
+    }
+    this.body = body;
+    return false;
+  }
+
+  /** Position to draw, `alpha` of the way from the last tick to the current one. */
+  view(alpha: number, dt: number): Body | null {
+    if (!this.body || !this.previous) return null;
+    const fade = Math.exp(-10 * dt);
+    const out = { ...this.body };
+    for (const k of ["x", "y", "z"] as const) {
+      this.error[k] *= fade;
+      out[k] = lerp(this.previous[k], this.body[k], alpha) + this.error[k];
+    }
+    return out;
+  }
+}

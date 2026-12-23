@@ -1,0 +1,146 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { AiDirector } from "../shared/ai";
+import { createDesertMap } from "../shared/map";
+import { packInput, type RosterEntry, type ServerMessage, type SoldierRow } from "../shared/protocol";
+import type { Input } from "../shared/soldier";
+
+/** Plays against a running server: start one with `npm start`, then `npm run test:online`. */
+const server = process.env.ONLINE_URL;
+type Snapshot = Extract<ServerMessage, { t: "snap" }>;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const map = createDesertMap();
+const newRoom = () => `T${Math.random().toString(36).slice(2, 9).toUpperCase()}`;
+
+class TestClient {
+  you = 0;
+  roster: RosterEntry[] = [];
+  latest: Snapshot | null = null;
+  arrivals: number[] = [];
+  bytes = 0;
+  shots = 0;
+  hits = 0;
+  closed: { code: number; reason: string } | null = null;
+  readonly socket: WebSocket;
+  private readonly ai = new AiDirector(map);
+  private readonly timers: ReturnType<typeof setInterval>[] = [];
+  private seq = 0;
+
+  constructor(room: string, mode: string, private readonly fights = false) {
+    this.socket = new WebSocket(`${server}/ws/${room}?mode=${mode}&name=Bot`);
+    this.socket.addEventListener("message", (e) => this.receive(String(e.data)));
+    this.socket.addEventListener("close", (e) => {
+      this.closed = { code: e.code, reason: e.reason };
+      this.stop();
+    });
+    this.timers.push(setInterval(() => this.sendInput(), 1000 / 30), setInterval(() => this.runAi(), 100));
+  }
+
+  private own: Input = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, stance: 0 };
+
+  private receive(text: string): void {
+    const m = JSON.parse(text) as ServerMessage;
+    if (m.t === "welcome") this.you = m.you;
+    if (m.t === "roster") this.roster = m.soldiers;
+    if (m.t !== "snap") return;
+    this.latest = m;
+    this.arrivals.push(performance.now());
+    this.bytes += text.length;
+    this.shots += m.e.filter((e) => e.k === "shot").length;
+    this.hits += m.e.filter((e) => e.k === "hit").length;
+    if (m.host === this.you) this.ai.hear(m.e);
+  }
+
+  private sendInput(): void {
+    if (this.socket.readyState !== WebSocket.OPEN) return;
+    this.socket.send(JSON.stringify({ t: "in", i: packInput({ ...this.own, seq: ++this.seq }), v: this.latest?.tick ?? 0 }));
+  }
+
+  private runAi(): void {
+    const s = this.latest;
+    if (!s || s.host !== this.you || this.socket.readyState !== WebSocket.OPEN) return;
+    const mine = s.me?.id;
+    // Let the AI steer this client's own soldier too, so the test plays a real fight.
+    const rows = s.s.map((r) => (this.fights && r[0] === mine ? (r.with(10, 0) as SoldierRow) : r));
+    const inputs = this.ai.think(0.1, this.roster, rows, s.orders);
+    const own = inputs.find((i) => i.id === mine);
+    if (own) this.own = own.input;
+    this.socket.send(
+      JSON.stringify({ t: "ai", i: inputs.filter((i) => i.id !== mine).map((i) => [i.id, packInput(i.input)]) }),
+    );
+  }
+
+  stop(): void {
+    this.timers.forEach(clearInterval);
+    this.socket.close();
+  }
+}
+
+describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
+  const clients: TestClient[] = [];
+  const connect = (...args: ConstructorParameters<typeof TestClient>) => {
+    const c = new TestClient(...args);
+    clients.push(c);
+    return c;
+  };
+  afterEach(() => clients.splice(0).forEach((c) => c.stop()));
+
+  it("runs a full eight-player match smoothly and survives the host leaving", async () => {
+    const room = newRoom();
+    const team = Array.from({ length: 8 }, () => connect(room, "versus"));
+    await wait(1500);
+    const ninth = connect(room, "versus");
+    await wait(500);
+    expect(ninth.closed?.code).toBe(4001);
+
+    const start = team.map((c) => ({ tick: c.latest!.tick, n: c.arrivals.length, bytes: c.bytes }));
+    await wait(5000);
+    team.forEach((c, i) => {
+      const rate = (c.latest!.tick - start[i].tick) / 5;
+      expect(rate).toBeGreaterThan(28.5);
+      expect(rate).toBeLessThan(31.5);
+    });
+    const gaps = team[7].arrivals.slice(start[7].n).map((t, i, a) => (i ? t - a[i - 1] : 66)).sort((a, b) => a - b);
+    const kbps = (team[7].bytes - start[7].bytes) / 5 / 1024;
+    console.log(`snapshot gap p95 ${gaps[Math.floor(gaps.length * 0.95)].toFixed(0)} ms, ${kbps.toFixed(1)} KB/s per player`);
+
+    const host = team.find((c) => c.you === c.latest!.host)!;
+    const others = team.filter((c) => c !== host);
+    const round = others[0].latest!.s.map((r) => r[9]);
+    host.stop();
+    await wait(800);
+    const after = others[0].latest!;
+    expect(others.some((c) => c.you === after.host)).toBe(true);
+    expect(after.s.map((r) => r[9])).toEqual(round);
+    expect(after.s.filter((r) => r[10] === 0)).toHaveLength(1);
+  });
+
+  it("plays a co-op fight with host-run AI on both sides", async () => {
+    const c = connect(newRoom(), "coop", true);
+    for (let i = 0; i < 40 && c.hits < 3; i++) await wait(1000);
+    console.log(`${c.shots} shots, ${c.hits} hits, phase ${c.latest?.phase}`);
+    expect(c.hits).toBeGreaterThanOrEqual(3);
+  });
+
+  it("disconnects malformed and flooding clients", async () => {
+    const bad = connect(newRoom(), "coop");
+    const flood = connect(newRoom(), "coop");
+    await wait(500);
+    bad.socket.send('{"t":"in","i":[1,9,0,0,0,0,0],"v":0}');
+    for (let i = 0; i < 200; i++) flood.socket.send('{"t":"order","order":"hold"}');
+    await wait(500);
+    expect(bad.closed?.code).toBe(1008);
+    expect(flood.closed?.code).toBe(1008);
+  });
+
+  it("refuses sockets opened by another site", async () => {
+    const http = server!.replace(/^ws/, "http");
+    const headers = { Upgrade: "websocket", Connection: "Upgrade", Origin: "https://elsewhere.example" };
+    const { get } = await import(http.startsWith("https") ? "node:https" : "node:http");
+    const status = await new Promise((done, fail) => {
+      get(`${http}/ws/ABCD`, { headers }, (r: { statusCode: number }) => done(r.statusCode))
+        .on("upgrade", () => done(101))
+        .on("error", fail);
+    });
+    expect(status).toBe(403);
+  });
+});

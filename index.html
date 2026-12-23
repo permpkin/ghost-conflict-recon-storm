@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ghost Conflict: Recon Storm</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/client/style.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="hud" hidden>
+      <div id="reticle"><i></i><i></i><i></i><i></i><b></b></div>
+      <div id="hitmark"></div>
+      <div id="top"><span id="objective"></span><span id="link"></span></div>
+      <ol id="feed"></ol>
+      <div id="banner" role="status"></div>
+      <div id="prompt"></div>
+      <div id="squad"></div>
+      <canvas id="threat" width="132" height="132"></canvas>
+      <div id="weapon">
+        <div id="weapon-name"></div>
+        <div id="ammo"></div>
+        <div id="stance"></div>
+      </div>
+    </div>
+    <form id="menu">
+      <h1>Ghost Conflict<small>Recon Storm</small></h1>
+      <label>Name <input id="name" maxlength="16" autocomplete="nickname" /></label>
+      <fieldset>
+        <legend>Mode</legend>
+        <label><input type="radio" name="mode" value="coop" checked /> Co-op, 1–4 players</label>
+        <label><input type="radio" name="mode" value="versus" /> Versus, 4 vs 4</label>
+      </fieldset>
+      <label>Room code <input id="room" maxlength="12" autocomplete="off" spellcheck="false" /></label>
+      <button type="submit">Deploy</button>
+      <p id="notice" role="alert"></p>
+      <dl>
+        <dt>WASD</dt><dd>move</dd>
+        <dt>Shift</dt><dd>sprint</dd>
+        <dt>Mouse</dt><dd>aim, fire</dd>
+        <dt>Right mouse</dt><dd>steady aim</dd>
+        <dt>Q</dt><dd>swap shoulder</dd>
+        <dt>C / Z</dt><dd>crouch / prone</dd>
+        <dt>1–4, Tab</dt><dd>switch soldier</dd>
+        <dt>F</dt><dd>squad follow / hold</dd>
+        <dt>E</dt><dd>revive, heal (medic)</dd>
+        <dt>R</dt><dd>reload</dd>
+      </dl>
+    </form>
+    <script type="module" src="/client/main.ts"></script>
+  </body>
+</html>

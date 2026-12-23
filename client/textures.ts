@@ -1,0 +1,199 @@
+import * as THREE from "three";
+import { seededRandom } from "../shared/math";
+
+type Paint = (g: CanvasRenderingContext2D, size: number, random: () => number) => void;
+
+function texture(size: number, seed: number, paint: Paint, repeat = 1): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext("2d");
+  if (!g) throw new Error("2D canvas is unavailable");
+  paint(g, size, seededRandom(seed));
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.setScalar(repeat);
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Draw a blob at every wrapped position so the texture tiles. */
+function blob(g: CanvasRenderingContext2D, size: number, x: number, y: number, rx: number, ry: number, a: number) {
+  for (const ox of [-size, 0, size]) {
+    for (const oy of [-size, 0, size]) {
+      g.beginPath();
+      g.ellipse(x + ox, y + oy, rx, ry, a, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+}
+
+const speckle = (g: CanvasRenderingContext2D, size: number, random: () => number, strength: number) => {
+  const img = g.getImageData(0, 0, size, size);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (random() - 0.5) * strength;
+    for (let c = 0; c < 3; c++) img.data[i + c] += n;
+  }
+  g.putImageData(img, 0, 0);
+};
+
+export const groundTexture = () =>
+  texture(256, 3, (g, s, r) => {
+    g.fillStyle = "#b39263";
+    g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 70; i++) {
+      g.fillStyle = r() < 0.5 ? "rgb(140 108 68 / 0.22)" : "rgb(208 176 124 / 0.2)";
+      blob(g, s, r() * s, r() * s, 8 + r() * 26, 5 + r() * 16, r() * 3);
+    }
+    // Cracked, dry earth.
+    g.strokeStyle = "rgb(84 60 36 / 0.42)";
+    for (let i = 0; i < 46; i++) {
+      let x = r() * s;
+      let y = r() * s;
+      let a = r() * 6.28;
+      g.lineWidth = 0.6 + r();
+      g.beginPath();
+      g.moveTo(x, y);
+      for (let k = 0; k < 5; k++) {
+        a += (r() - 0.5) * 1.7;
+        x += Math.cos(a) * 9;
+        y += Math.sin(a) * 9;
+        g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    speckle(g, s, r, 34);
+  });
+
+export const wallTexture = () =>
+  texture(128, 11, (g, s, r) => {
+    g.fillStyle = "#b79c74";
+    g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 24; i++) {
+      g.fillStyle = r() < 0.5 ? "rgb(110 84 54 / 0.24)" : "rgb(216 194 154 / 0.22)";
+      blob(g, s, r() * s, r() * s, 6 + r() * 20, 4 + r() * 12, r() * 3);
+    }
+    g.fillStyle = "#86663f";
+    for (let i = 0; i < 9; i++) g.fillRect(r() * s, r() * s, 9, 4);
+    speckle(g, s, r, 26);
+  });
+
+export const metalTexture = () =>
+  texture(128, 13, (g, s, r) => {
+    for (let x = 0; x < s; x += 8) {
+      g.fillStyle = "#6b716c";
+      g.fillRect(x, 0, 5, s);
+      g.fillStyle = "#484d4a";
+      g.fillRect(x + 5, 0, 3, s);
+    }
+    for (let i = 0; i < 26; i++) {
+      g.fillStyle = "rgb(116 66 34 / 0.34)";
+      blob(g, s, r() * s, r() * s, 2 + r() * 7, 5 + r() * 18, 0);
+    }
+    speckle(g, s, r, 22);
+  });
+
+export const crateTexture = () =>
+  texture(64, 17, (g, s, r) => {
+    g.fillStyle = "#6f6240";
+    g.fillRect(0, 0, s, s);
+    g.fillStyle = "#544a2f";
+    for (let y = 0; y < s; y += 13) g.fillRect(0, y, s, 2);
+    g.lineWidth = 7;
+    g.strokeStyle = "#80714b";
+    g.strokeRect(3, 3, s - 6, s - 6);
+    speckle(g, s, r, 24);
+  });
+
+export const sandbagTexture = () =>
+  texture(64, 19, (g, s, r) => {
+    g.fillStyle = "#7d6a49";
+    g.fillRect(0, 0, s, s);
+    for (let row = 0; row < 4; row++) {
+      for (let i = -1; i < 3; i++) {
+        g.fillStyle = `rgb(${158 + r() * 18} ${134 + r() * 14} ${94 + r() * 10})`;
+        g.beginPath();
+        g.roundRect(i * 32 + (row % 2) * 16 + 1, row * 16 + 1, 30, 14, 6);
+        g.fill();
+      }
+    }
+    speckle(g, s, r, 22);
+  });
+
+export const rockTexture = () =>
+  texture(128, 23, (g, s, r) => {
+    g.fillStyle = "#8d7150";
+    g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 60; i++) {
+      g.fillStyle = r() < 0.55 ? "rgb(78 58 38 / 0.28)" : "rgb(186 156 112 / 0.24)";
+      blob(g, s, r() * s, r() * s, 8 + r() * 24, 1.5 + r() * 5, 0.2 + r() * 0.3);
+    }
+    speckle(g, s, r, 34);
+  });
+
+export const barkTexture = () =>
+  texture(64, 29, (g, s, r) => {
+    g.fillStyle = "#6d5434";
+    g.fillRect(0, 0, s, s);
+    g.fillStyle = "#4b3820";
+    for (let y = 0; y < s; y += 8) g.fillRect(0, y + r() * 2, s, 3);
+    speckle(g, s, r, 24);
+  });
+
+const CAMO = {
+  squad: ["#a08c67", "#7b6747", "#c2ae86", "#5e5139"],
+  red: ["#6d5a45", "#483827", "#8c7657", "#332a20"],
+  hostile: ["#5b6046", "#3f452f", "#7c7a58", "#2d3023"],
+};
+export type CamoName = keyof typeof CAMO;
+
+export const camoTexture = (name: CamoName) =>
+  texture(128, 31, (g, s, r) => {
+    const [base, ...patches] = CAMO[name];
+    g.fillStyle = base;
+    g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 66; i++) {
+      g.fillStyle = patches[i % patches.length];
+      const x = r() * s;
+      const y = r() * s;
+      for (let k = 0; k < 3; k++) blob(g, s, x + r() * 12, y + r() * 8, 3 + r() * 7, 2 + r() * 4, r() * 3);
+    }
+    speckle(g, s, r, 20);
+  });
+
+/** Transparent card: "grass" tufts for the ground, "frond" for palm crowns. */
+export function plantTexture(kind: "grass" | "frond"): THREE.CanvasTexture {
+  const t = texture(64, kind === "grass" ? 37 : 41, (g, s, r) => {
+    if (kind === "grass") {
+      for (let i = 0; i < 26; i++) {
+        g.strokeStyle = ["#8d7c45", "#6f6636", "#a8955a"][i % 3];
+        g.lineWidth = 1.5;
+        g.beginPath();
+        const x = s / 2 + (r() - 0.5) * 18;
+        g.moveTo(x, s);
+        g.quadraticCurveTo(x, s * 0.5, x + (r() - 0.5) * 54, 6 + r() * 26);
+        g.stroke();
+      }
+      return;
+    }
+    g.lineWidth = 3;
+    g.strokeStyle = "#5d5a30";
+    g.beginPath();
+    g.moveTo(0, s / 2);
+    g.lineTo(s, s / 2);
+    g.stroke();
+    g.lineWidth = 2.5;
+    for (let x = 4; x < s; x += 4) {
+      const len = Math.sin((x / s) * Math.PI) * 24 + 5;
+      g.strokeStyle = x % 8 ? "#5c6433" : "#454d28";
+      for (const side of [-1, 1]) {
+        g.beginPath();
+        g.moveTo(x, s / 2);
+        g.lineTo(x + 9, s / 2 + side * len);
+        g.stroke();
+      }
+    }
+  });
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}

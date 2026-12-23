@@ -1,0 +1,446 @@
+import { type GameMap, hasLineOfSight } from "./map";
+import { aimAngles, angleDelta, distance2d, type Vec3 } from "./math";
+import { NavGrid, type Point } from "./nav";
+import type { GameEvent, Order, RosterEntry, SoldierRow } from "./protocol";
+import { Button, eyeHeight, type Input, Life, Stance, type StanceId } from "./soldier";
+
+/** The AI thinks ten times a second. The server repeats the last input in between. */
+export const AI_INTERVAL = 0.1;
+
+interface Unit extends RosterEntry {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  stance: StanceId;
+  life: number;
+  hp: number;
+  human: boolean;
+  reloading: boolean;
+}
+
+interface Brain {
+  path: Point[];
+  goal: Point | null;
+  replanAt: number;
+  target: number | null;
+  spottedAt: number;
+  /** Last known enemy position, and when it was known. */
+  lead: Point | null;
+  leadAt: number;
+  burstUntil: number;
+  nextBurstAt: number;
+  cover: Point | null;
+  coverCheckAt: number;
+  duckUntil: number;
+  /** Closing the distance until this time. */
+  pushUntil: number;
+  wanderAt: number;
+  lookYaw: number | null;
+  wobble: number;
+}
+
+interface Skill {
+  sight: number;
+  reaction: number;
+  /** Aim wobble in radians. */
+  error: number;
+}
+
+const SQUAD: Skill = { sight: 75, reaction: 0.45, error: 0.014 };
+const GARRISON: Skill = { sight: 62, reaction: 1, error: 0.03 };
+const FIELD_OF_VIEW = 1.15;
+const HEARING = 48;
+const LEAD_MEMORY = 14;
+const FORMATION: readonly Point[] = [
+  { x: -2.6, z: 2.4 },
+  { x: 2.6, z: 2.8 },
+  { x: 0.4, z: 5 },
+  { x: -4.4, z: 5.2 },
+];
+
+const headingTo = (from: Point, to: Point) => Math.atan2(from.x - to.x, from.z - to.z);
+const headOf = (u: Unit): Vec3 => ({ x: u.x, y: u.y + eyeHeight(u.stance), z: u.z });
+const chestOf = (u: Unit): Vec3 => ({ x: u.x, y: u.y + eyeHeight(u.stance) * 0.78, z: u.z });
+
+/** Runs in the host player's browser and produces inputs for every soldier without a human. */
+export class AiDirector {
+  private readonly nav: NavGrid;
+  private readonly brains = new Map<number, Brain>();
+  private units: Unit[] = [];
+  private now = 0;
+  private plansLeft = 0;
+
+  constructor(
+    private readonly map: GameMap,
+    private readonly random: () => number = Math.random,
+  ) {
+    this.nav = new NavGrid(map);
+  }
+
+  reset(): void {
+    this.brains.clear();
+    this.units = [];
+  }
+
+  /** Gunfire tells anyone in earshot, or near the impact, roughly where the shooter is. */
+  hear(events: readonly GameEvent[]): void {
+    for (const e of events) {
+      if (e.k !== "shot") continue;
+      const from = { x: e.from[0], z: e.from[2] };
+      const impact = { x: e.to[0], z: e.to[2] };
+      const team = this.units[e.id]?.team;
+      for (const u of this.units) {
+        const brain = this.brains.get(u.id);
+        if (!brain || u.team === team) continue;
+        const range = distance2d(u, from);
+        if (range > HEARING && distance2d(u, impact) > 7) continue;
+        const blur = range * 0.15;
+        this.setLead(brain, {
+          x: from.x + (this.random() - 0.5) * blur,
+          z: from.z + (this.random() - 0.5) * blur,
+        });
+      }
+    }
+  }
+
+  think(
+    dt: number,
+    roster: readonly RosterEntry[],
+    rows: readonly SoldierRow[],
+    orders: readonly [Order, Order],
+  ): { id: number; input: Input }[] {
+    this.now += dt;
+    this.plansLeft = 3;
+    this.units = rows.map((r) => ({
+      ...roster[r[0]],
+      x: r[1],
+      y: r[2],
+      z: r[3],
+      yaw: r[4],
+      pitch: r[5],
+      stance: r[6],
+      life: r[7],
+      hp: r[9],
+      human: r[10] !== 0,
+      reloading: r[11] === 1,
+    }));
+    const out: { id: number; input: Input }[] = [];
+    for (const u of this.units) {
+      if (u.human || u.life !== Life.Active) {
+        this.brains.delete(u.id);
+        continue;
+      }
+      out.push({ id: u.id, input: this.control(u, orders[u.team]) });
+    }
+    return out;
+  }
+
+  private brainOf(u: Unit): Brain {
+    let b = this.brains.get(u.id);
+    if (!b) {
+      b = {
+        path: [],
+        goal: null,
+        replanAt: 0,
+        target: null,
+        spottedAt: 0,
+        lead: null,
+        leadAt: -Infinity,
+        burstUntil: 0,
+        nextBurstAt: 0,
+        cover: null,
+        coverCheckAt: 0,
+        duckUntil: 0,
+        pushUntil: 0,
+        wanderAt: this.now + this.random() * 6,
+        lookYaw: null,
+        wobble: this.random() * 100,
+      };
+      this.brains.set(u.id, b);
+    }
+    return b;
+  }
+
+  private setLead(b: Brain, at: Point): void {
+    b.lead = at;
+    b.leadAt = this.now;
+  }
+
+  private control(u: Unit, order: Order): Input {
+    const b = this.brainOf(u);
+    const skill = u.zone ? GARRISON : SQUAD;
+    const enemy = this.spot(u, b, skill);
+    if (enemy) return this.fight(u, b, enemy, skill, order);
+    if (b.lead && this.now - b.leadAt > LEAD_MEMORY) b.lead = null;
+    return u.zone ? this.patrol(u, b) : this.support(u, b, order);
+  }
+
+  // -- Perception ------------------------------------------------------------
+
+  private spot(u: Unit, b: Brain, skill: Skill): Unit | null {
+    const eye = headOf(u);
+    let best: Unit | null = null;
+    let bestD = Infinity;
+    for (const o of this.units) {
+      if (o.team === u.team || o.life !== Life.Active) continue;
+      const d = distance2d(u, o);
+      const known = b.target === o.id;
+      // Low stances and distance make soldiers harder to notice.
+      const visible = skill.sight * (known ? 1.25 : [1, 0.8, 0.5][o.stance]);
+      if (d > visible || d > bestD) continue;
+      const alert = known || b.lead !== null || d < 6;
+      const off = Math.abs(angleDelta(u.yaw, headingTo(u, o)));
+      if (off > (alert ? 1.9 : FIELD_OF_VIEW)) continue;
+      if (!hasLineOfSight(this.map, eye, headOf(o)) && !hasLineOfSight(this.map, eye, chestOf(o))) continue;
+      best = o;
+      bestD = d;
+    }
+    if (!best) {
+      b.target = null;
+      return null;
+    }
+    if (b.target !== best.id) {
+      b.target = best.id;
+      b.spottedAt = this.now;
+    }
+    this.setLead(b, { x: best.x, z: best.z });
+    // Call it out to nearby teammates.
+    for (const o of this.units) {
+      const other = this.brains.get(o.id);
+      if (other && o.team === u.team && other.target === null && distance2d(o, u) < 22) {
+        this.setLead(other, { x: best.x, z: best.z });
+      }
+    }
+    return best;
+  }
+
+  // -- Behaviours ------------------------------------------------------------
+
+  private fight(u: Unit, b: Brain, enemy: Unit, skill: Skill, order: Order): Input {
+    const d = distance2d(u, enemy);
+    const muzzle = { ...headOf(u), y: headOf(u).y - 0.12 };
+    const aim = aimAngles(muzzle, chestOf(enemy));
+    // Wobble shrinks the longer the target is tracked.
+    const tracked = this.now - b.spottedAt;
+    const wobble = skill.error * (1 + 1.6 * Math.exp(-tracked * 0.8));
+    aim.yaw += Math.sin(this.now * 2.3 + b.wobble) * wobble;
+    aim.pitch += Math.sin(this.now * 3.1 + b.wobble * 2) * wobble * 0.7;
+
+    if (this.now > b.burstUntil && this.now > b.nextBurstAt) {
+      const long = u.role === "gunner" ? 1.3 : u.role === "sniper" ? 0.15 : 0.45;
+      b.burstUntil = this.now + long * (0.7 + this.random() * 0.6);
+      b.nextBurstAt = b.burstUntil + 0.35 + this.random() * 0.6 + d * 0.008;
+      if (b.cover && this.random() < 0.45) b.duckUntil = b.nextBurstAt;
+    }
+    const onTarget = Math.abs(angleDelta(u.yaw, aim.yaw)) < 0.12;
+    const fire = tracked > skill.reaction && this.now < b.burstUntil && onTarget && !u.reloading;
+
+    if (this.now > b.coverCheckAt) {
+      b.coverCheckAt = this.now + 3 + this.random() * 3;
+      b.cover = this.findCover(u, enemy, order === "hold" && !u.zone ? 5 : 11);
+      if (this.shouldPush(u, d, tracked, order)) {
+        b.pushUntil = this.now + 1.5 + this.random() * 2;
+        b.cover = null;
+      }
+    }
+    let move = { mx: 0, mz: 0 };
+    let stance: StanceId = d > 18 ? Stance.Crouch : Stance.Stand;
+    if (this.now < b.pushUntil) {
+      move = this.moveTo(u, b, enemy, aim.yaw);
+      stance = Stance.Stand;
+    } else if (b.cover && distance2d(u, b.cover) > 0.7) {
+      move = this.moveTo(u, b, b.cover, aim.yaw);
+      stance = Stance.Stand;
+    } else if (b.cover) {
+      const hide = u.reloading || (this.now < b.duckUntil && this.now > b.burstUntil);
+      stance = hide ? Stance.Crouch : Stance.Stand;
+    } else {
+      b.path = [];
+      b.goal = null;
+    }
+    const moving = move.mx !== 0 || move.mz !== 0;
+    return input(move, aim.yaw, aim.pitch, stance, (fire ? Button.Fire : 0) | (moving ? 0 : Button.Aim));
+  }
+
+  /** Long duels waste ammunition, so close in when out of effective range. */
+  private shouldPush(u: Unit, distance: number, tracked: number, order: Order): boolean {
+    if (tracked < 3 || distance < (u.role === "sniper" ? 45 : 24)) return false;
+    if (u.zone) return this.random() < 0.15;
+    const leader = this.leaderOf(u);
+    if (leader && (order === "hold" || distance2d(u, leader) > 12)) return false;
+    return this.random() < 0.6;
+  }
+
+  private leaderOf(u: Unit): Unit | undefined {
+    return this.units.find((o) => o.team === u.team && o.human && o.life === Life.Active);
+  }
+
+  /** A nearby spot that hides a crouching soldier but lets a standing one shoot. */
+  private findCover(u: Unit, enemy: Unit, reach: number): Point | null {
+    const threat = headOf(enemy);
+    let best: Point | null = null;
+    let bestScore = Infinity;
+    for (let i = 0; i < 20; i++) {
+      const a = this.random() * Math.PI * 2;
+      const r = Math.sqrt(this.random()) * reach;
+      const p = { x: u.x + Math.cos(a) * r, z: u.z + Math.sin(a) * r };
+      if (r >= bestScore || !this.nav.isOpen(p.x, p.z)) continue;
+      const low = { x: p.x, y: u.y + 0.8, z: p.z };
+      const high = { x: p.x, y: u.y + 1.6, z: p.z };
+      if (hasLineOfSight(this.map, threat, low) || !hasLineOfSight(this.map, threat, high)) continue;
+      best = p;
+      bestScore = r;
+    }
+    return best;
+  }
+
+  private patrol(u: Unit, b: Brain): Input {
+    if (b.lead) {
+      // Investigate, but don't abandon the post for a distant noise.
+      const zone = u.zone!;
+      const leash = zone.radius + 24;
+      if (distance2d(b.lead, zone) < leash && distance2d(u, b.lead) > 3) {
+        return this.advance(u, b, b.lead, { aim: true });
+      }
+      return input(STILL, headingTo(u, b.lead), 0, Stance.Crouch, Button.Aim);
+    }
+    if (this.now > b.wanderAt) {
+      b.wanderAt = this.now + 6 + this.random() * 9;
+      b.lookYaw = this.random() * Math.PI * 2;
+      b.goal = this.random() < 0.7 ? this.pointIn(u.zone!) : null;
+      b.path = [];
+      b.replanAt = 0;
+    }
+    if (b.goal && distance2d(u, b.goal) > 1) return this.advance(u, b, b.goal, { slow: true });
+    return input(STILL, b.lookYaw ?? u.yaw, 0, Stance.Stand, 0);
+  }
+
+  private support(u: Unit, b: Brain, order: Order): Input {
+    const patient = this.pickPatient(u);
+    if (patient) {
+      if (distance2d(u, patient) < 1.4) {
+        return input(STILL, headingTo(u, patient), -0.6, Stance.Crouch, Button.Use);
+      }
+      return this.advance(u, b, patient, {});
+    }
+    const leader = this.leaderOf(u);
+    if (order === "hold" && leader) {
+      const yaw = b.lead ? headingTo(u, b.lead) : u.yaw;
+      return input(STILL, yaw, 0, Stance.Crouch, b.lead ? Button.Aim : 0);
+    }
+    if (!leader) return this.hunt(u, b);
+
+    const mates = this.units.filter((o) => o.team === u.team && !o.human);
+    const slot = FORMATION[mates.indexOf(u) % FORMATION.length];
+    const sin = Math.sin(leader.yaw);
+    const cos = Math.cos(leader.yaw);
+    const spot = {
+      x: leader.x + slot.x * cos + slot.z * sin,
+      z: leader.z - slot.x * sin + slot.z * cos,
+    };
+    const gap = distance2d(u, spot);
+    const settled = b.goal === null;
+    if (gap > (settled ? 2.6 : 0.8)) {
+      return this.advance(u, b, spot, { sprint: gap > 9, slow: gap < 2, stance: leader.stance });
+    }
+    b.goal = null;
+    b.path = [];
+    // Cover different directions while waiting with the leader.
+    const watch = b.lead ? headingTo(u, b.lead) : leader.yaw + slot.x * -0.22;
+    return input(STILL, watch, 0, leader.stance, b.lead ? Button.Aim : 0);
+  }
+
+  /** With no human leading, an AI squad pushes toward the nearest enemy. */
+  private hunt(u: Unit, b: Brain): Input {
+    const foes = this.units.filter((o) => o.team !== u.team && o.life === Life.Active);
+    if (foes.length === 0) return input(STILL, u.yaw, 0, Stance.Stand, 0);
+    const nearest = foes.reduce((a, o) => (distance2d(u, o) < distance2d(u, a) ? o : a));
+    return this.advance(u, b, b.lead ?? nearest, { aim: b.lead !== null });
+  }
+
+  private pickPatient(u: Unit): Unit | null {
+    let best: Unit | null = null;
+    for (const o of this.units) {
+      if (o.team !== u.team || o === u) continue;
+      const wounded = u.role === "medic" && o.life === Life.Active && o.hp < 60;
+      if (o.life !== Life.Downed && !wounded) continue;
+      if (distance2d(u, o) > 45 || (best && distance2d(u, best) <= distance2d(u, o))) continue;
+      if (o.life === Life.Downed && this.closestHelper(o) !== u) continue;
+      best = o;
+    }
+    return best;
+  }
+
+  private closestHelper(patient: Unit): Unit | null {
+    let best: Unit | null = null;
+    let bestD = Infinity;
+    for (const o of this.units) {
+      if (o.team !== patient.team || o.human || o.life !== Life.Active) continue;
+      // Medics revive faster, so they count as closer.
+      const d = distance2d(o, patient) - (o.role === "medic" ? 15 : 0);
+      if (d < bestD) {
+        bestD = d;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  private pointIn(zone: { x: number; z: number; radius: number }): Point {
+    const a = this.random() * Math.PI * 2;
+    const r = Math.sqrt(this.random()) * zone.radius;
+    return { x: zone.x + Math.cos(a) * r, z: zone.z + Math.sin(a) * r };
+  }
+
+  // -- Movement --------------------------------------------------------------
+
+  private advance(
+    u: Unit,
+    b: Brain,
+    goal: Point,
+    how: { aim?: boolean; slow?: boolean; sprint?: boolean; stance?: StanceId },
+  ): Input {
+    this.plan(u, b, goal);
+    const next = b.path[0];
+    if (!next) return input(STILL, u.yaw, 0, Stance.Stand, 0);
+    const travel = headingTo(u, next);
+    const yaw = how.aim && b.lead ? headingTo(u, b.lead) : travel;
+    const off = angleDelta(yaw, travel);
+    const pace = how.slow ? 0.45 : 1;
+    const move = { mx: -Math.sin(off) * pace, mz: Math.cos(off) * pace };
+    const facing = Math.abs(angleDelta(u.yaw, travel)) < 0.5;
+    const buttons = (how.sprint && facing ? Button.Sprint : 0) | (how.aim ? Button.Aim : 0);
+    return input(move, yaw, 0, how.sprint ? Stance.Stand : (how.stance ?? Stance.Stand), buttons);
+  }
+
+  /** Strafe toward a point while facing `yaw`. */
+  private moveTo(u: Unit, b: Brain, goal: Point, yaw: number): { mx: number; mz: number } {
+    this.plan(u, b, goal);
+    const next = b.path[0];
+    if (!next) return STILL;
+    const off = angleDelta(yaw, headingTo(u, next));
+    return { mx: -Math.sin(off), mz: Math.cos(off) };
+  }
+
+  private plan(u: Unit, b: Brain, goal: Point): void {
+    while (b.path.length > 0 && distance2d(u, b.path[0]) < 0.5) b.path.shift();
+    const moved = !b.goal || distance2d(b.goal, goal) > 1.2;
+    if ((!moved && this.now < b.replanAt) || this.plansLeft <= 0) return;
+    this.plansLeft--;
+    b.goal = { x: goal.x, z: goal.z };
+    b.replanAt = this.now + 1.5 + this.random();
+    b.path = this.nav.findPath(u, goal) ?? [];
+  }
+}
+
+const STILL = { mx: 0, mz: 0 };
+
+const input = (
+  move: { mx: number; mz: number },
+  yaw: number,
+  pitch: number,
+  stance: StanceId,
+  buttons: number,
+): Input => ({ seq: 0, ...move, yaw, pitch, buttons, stance });

@@ -1,0 +1,47 @@
+import type { Role } from "../shared/soldier";
+
+const VOICE: Record<Role, { tone: number; length: number; gain: number }> = {
+  assault: { tone: 1500, length: 0.16, gain: 0.32 },
+  medic: { tone: 1900, length: 0.13, gain: 0.28 },
+  gunner: { tone: 1050, length: 0.18, gain: 0.36 },
+  sniper: { tone: 700, length: 0.55, gain: 0.55 },
+};
+
+/** Placeholder gunfire made from filtered noise. */
+export class Sound {
+  private context: AudioContext | null = null;
+  private noise: AudioBuffer | null = null;
+
+  /** Must run from a click or key press, or the browser keeps audio muted. */
+  unlock(): void {
+    this.context ??= new AudioContext();
+    void this.context.resume();
+    if (this.noise) return;
+    this.noise = this.context.createBuffer(1, this.context.sampleRate, this.context.sampleRate);
+    const data = this.noise.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
+
+  /** `pan` runs from -1 (left) to 1 (right). */
+  shot(role: Role, distance: number, pan: number): void {
+    const c = this.context;
+    if (!c || !this.noise || distance > 160) return;
+    const v = VOICE[role];
+    const far = 1 / (1 + distance / 14);
+    const source = c.createBufferSource();
+    source.buffer = this.noise;
+    source.playbackRate.value = 0.85 + Math.random() * 0.25;
+    const filter = c.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = v.tone * (0.35 + far * 1.6);
+    const gain = c.createGain();
+    const length = v.length * (1 + (1 - far) * 0.8);
+    const at = c.currentTime + distance / 340;
+    gain.gain.setValueAtTime(v.gain * far, at);
+    gain.gain.exponentialRampToValueAtTime(0.0005, at + length);
+    const panner = c.createStereoPanner();
+    panner.pan.value = pan * 0.7;
+    source.connect(filter).connect(gain).connect(panner).connect(c.destination);
+    source.start(at, Math.random() * 0.4, length);
+  }
+}

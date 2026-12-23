@@ -1,0 +1,73 @@
+:root {
+  --line: #6f97ad;
+  --glow: #a9d4e8;
+  --warn: #e8c530;
+  --bad: #d5573b;
+  --panel: rgb(8 18 26 / 0.72);
+  color-scheme: dark;
+  font-family: "Bahnschrift", "DIN Alternate", "Roboto Condensed", "Arial Narrow", sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#hud { position: fixed; inset: 0; pointer-events: none; user-select: none; text-shadow: 0 1px 2px #000; }
+
+#reticle { position: absolute; left: 50%; top: 50%; --gap: 12px; }
+#reticle i, #reticle b { position: absolute; background: var(--warn); box-shadow: 0 0 2px #000; }
+#reticle i:nth-child(1), #reticle i:nth-child(2) { width: 2px; height: 11px; left: -1px; }
+#reticle i:nth-child(3), #reticle i:nth-child(4) { width: 11px; height: 2px; top: -1px; }
+#reticle i:nth-child(1) { bottom: var(--gap); }
+#reticle i:nth-child(2) { top: var(--gap); }
+#reticle i:nth-child(3) { right: var(--gap); }
+#reticle i:nth-child(4) { left: var(--gap); }
+#reticle b { width: 2px; height: 2px; left: -1px; top: -1px; }
+#hitmark {
+  position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px; opacity: 0;
+  background: linear-gradient(45deg, transparent 47%, #fff 47% 53%, transparent 53%),
+    linear-gradient(-45deg, transparent 47%, #fff 47% 53%, transparent 53%);
+}
+#top { position: absolute; top: 14px; left: 18px; right: 18px; display: flex; justify-content: space-between; font-size: 15px; }
+#link { color: var(--glow); }
+#feed { position: absolute; top: 40px; right: 18px; margin: 0; padding: 0; list-style: none; text-align: right; font-size: 14px; }
+#banner { position: absolute; top: 24%; width: 100%; text-align: center; font-size: 32px; }
+#prompt { position: absolute; top: 60%; width: 100%; text-align: center; font-size: 16px; color: var(--warn); }
+
+#squad { position: absolute; left: 16px; bottom: 16px; display: flex; gap: 6px; }
+.card { width: 112px; padding: 6px 8px; background: var(--panel); border: 1px solid rgb(111 151 173 / 0.45); font-size: 13px; }
+.card.mine { border-color: var(--warn); }
+.card .who { display: flex; justify-content: space-between; }
+.card .role { color: var(--glow); font-size: 12px; }
+.card .hp { height: 5px; margin-top: 5px; background: rgb(255 255 255 / 0.14); }
+.card .hp i { display: block; height: 100%; background: #7fb56b; }
+.card.hurt .hp i { background: var(--warn); }
+.card.down .role { color: var(--bad); }
+#threat { position: absolute; left: 50%; bottom: 14px; width: 88px; height: 88px; margin-left: -44px; }
+#weapon { position: absolute; right: 16px; bottom: 16px; width: 170px; padding: 8px 12px; background: var(--panel); border: 1px solid rgb(111 151 173 / 0.45); text-align: right; }
+#weapon-name, #stance { font-size: 13px; color: var(--glow); }
+#ammo { font-size: 26px; font-variant-numeric: tabular-nums; }
+
+#menu {
+  position: fixed; inset: 0 auto 0 0; width: min(400px, 100%); overflow: auto; padding: 36px 32px;
+  background: rgb(8 14 19 / 0.88); display: flex; flex-direction: column; gap: 16px; font-size: 16px;
+}
+#menu h1 { margin: 0 0 8px; font-size: 34px; line-height: 1; font-weight: 600; }
+#menu small { display: block; margin-top: 6px; font-size: 18px; font-weight: 400; color: var(--warn); }
+#menu fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
+#menu legend { padding: 0; margin-bottom: 6px; color: var(--glow); }
+#menu input:not([type="radio"]) { display: block; width: 100%; margin-top: 6px; padding: 10px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); }
+#menu #room { text-transform: uppercase; }
+#menu button { padding: 12px; font: inherit; font-weight: 600; color: #14110c; background: var(--warn); border: 0; cursor: pointer; }
+#menu :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
+#notice { margin: 0; min-height: 1.3em; color: #f0a48f; }
+#menu dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }
+#menu dt { color: var(--glow); }
+#menu dd { margin: 0; }
+@media (max-width: 1100px) {
+  .card { width: 88px; }
+}
+@media (max-width: 760px) {
+  .card { width: 64px; }
+  .card .role, #weapon-name, #stance { display: none; }
+  #weapon { width: 110px; }
+}

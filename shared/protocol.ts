@@ -1,0 +1,154 @@
+import {
+  ALL_BUTTONS,
+  type Body,
+  type HitZone,
+  type Input,
+  type LifeId,
+  type Role,
+  type StanceId,
+} from "./soldier";
+
+export type Mode = "coop" | "versus";
+export type Team = 0 | 1;
+export type Order = "follow" | "hold";
+export type Phase = "playing" | "won0" | "won1";
+
+/** Snapshots go out every second tick (15 per second). */
+export const SNAPSHOT_EVERY = 2;
+export const MAX_MESSAGE_BYTES = 8192;
+export const MAX_PLAYERS: Record<Mode, number> = { coop: 4, versus: 8 };
+
+export interface RosterEntry {
+  id: number;
+  team: Team;
+  role: Role;
+  name: string;
+  /** Centre and radius the AI patrols. Only enemies in co-op have one. */
+  zone?: { x: number; z: number; radius: number };
+}
+
+export interface PlayerInfo {
+  id: number;
+  name: string;
+  team: Team;
+}
+
+/** [id, x, y, z, yaw, pitch, stance, life, buttons, hp, controller, reloading, useProgress] */
+export type SoldierRow = [
+  number, number, number, number, number, number,
+  StanceId, LifeId, number, number, number, 0 | 1, number,
+];
+
+export type GameEvent =
+  | { k: "shot"; id: number; from: [number, number, number]; to: [number, number, number]; hit: string }
+  | { k: "hit"; id: number; by: number; zone: HitZone; dmg: number }
+  | { k: "down"; id: number; by: number; dead: boolean; zone: HitZone }
+  | { k: "revived"; id: number; by: number };
+
+export interface OwnState extends Body {
+  id: number;
+  /** Last input of ours that the server applied. */
+  ack: number;
+}
+
+export type ServerMessage =
+  | { t: "welcome"; you: number; room: string; mode: Mode; tick: number }
+  | { t: "roster"; round: number; soldiers: RosterEntry[] }
+  | { t: "players"; players: PlayerInfo[] }
+  | {
+      t: "snap";
+      tick: number;
+      host: number;
+      phase: Phase;
+      orders: [Order, Order];
+      s: SoldierRow[];
+      e: GameEvent[];
+      me: OwnState | null;
+    };
+
+export type ClientMessage =
+  | { t: "in"; input: Input; view: number }
+  | { t: "ai"; inputs: { id: number; input: Input }[] }
+  | { t: "switch"; id: number }
+  | { t: "order"; order: Order };
+
+// -- Validation. Everything from a socket is untrusted. ----------------------
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const inRange = (v: unknown, lo: number, hi: number): v is number =>
+  typeof v === "number" && v >= lo && v <= hi;
+const isId = (v: unknown): v is number => Number.isInteger(v) && inRange(v, 0, 1e9);
+
+/** Wire form: [seq, mx, mz, yaw, pitch, buttons, stance] */
+export const packInput = (i: Input): number[] => [
+  i.seq,
+  round(i.mx, 2),
+  round(i.mz, 2),
+  round(i.yaw, 4),
+  round(i.pitch, 4),
+  i.buttons,
+  i.stance,
+];
+
+function parseInput(v: unknown): Input | null {
+  if (!Array.isArray(v) || v.length !== 7) return null;
+  const [seq, mx, mz, yaw, pitch, buttons, stance] = v as unknown[];
+  if (
+    !isId(seq) ||
+    !inRange(mx, -1, 1) ||
+    !inRange(mz, -1, 1) ||
+    !inRange(yaw, -1e4, 1e4) ||
+    !inRange(pitch, -1.5, 1.5) ||
+    !isId(buttons) ||
+    buttons > ALL_BUTTONS ||
+    (stance !== 0 && stance !== 1 && stance !== 2)
+  ) {
+    return null;
+  }
+  return { seq, mx, mz, yaw, pitch, buttons, stance };
+}
+
+/** Returns null for anything malformed. */
+export function parseClientMessage(raw: string): ClientMessage | null {
+  let m: unknown;
+  try {
+    m = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isObject(m)) return null;
+  switch (m.t) {
+    case "in": {
+      const input = parseInput(m.i);
+      return input && inRange(m.v, 0, 1e9) ? { t: "in", input, view: m.v } : null;
+    }
+    case "ai": {
+      if (!Array.isArray(m.i) || m.i.length > 32) return null;
+      const inputs: { id: number; input: Input }[] = [];
+      for (const row of m.i as unknown[]) {
+        if (!Array.isArray(row) || !isId(row[0])) return null;
+        const input = parseInput(row[1]);
+        if (!input) return null;
+        inputs.push({ id: row[0], input });
+      }
+      return { t: "ai", inputs };
+    }
+    case "switch":
+      return isId(m.id) ? { t: "switch", id: m.id } : null;
+    case "order":
+      return m.order === "follow" || m.order === "hold" ? { t: "order", order: m.order } : null;
+    default:
+      return null;
+  }
+}
+
+export function round(v: number, digits: number): number {
+  const f = 10 ** digits;
+  return Math.round(v * f) / f;
+}
+
+export const cleanName = (v: string | null) =>
+  (v ?? "").replace(/[^\p{L}\p{N} _.-]/gu, "").trim().slice(0, 16) || "Soldier";
+
+export const isRoomCode = (v: string) => /^[A-Z0-9]{4,12}$/.test(v);

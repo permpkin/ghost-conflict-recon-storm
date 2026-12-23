@@ -1,0 +1,172 @@
+import { AI_INTERVAL, AiDirector } from "../shared/ai";
+import type { GameMap } from "../shared/map";
+import { angleDelta, lerp } from "../shared/math";
+import {
+  type GameEvent,
+  type Mode,
+  type Order,
+  type OwnState,
+  packInput,
+  type Phase,
+  type PlayerInfo,
+  type RosterEntry,
+  type ServerMessage,
+  type SoldierRow,
+} from "../shared/protocol";
+import { type Input, TICK_RATE } from "../shared/soldier";
+import type { SoldierState } from "./soldier-view";
+
+/** Other soldiers are drawn this far in the past, so there are always two snapshots to blend. */
+const DELAY_TICKS = 3.5;
+
+type Snapshot = Extract<ServerMessage, { t: "snap" }>;
+
+export interface NetHandlers {
+  roster(soldiers: RosterEntry[]): void;
+  events(events: GameEvent[]): void;
+  own(state: OwnState | null): void;
+  closed(reason: string): void;
+}
+
+export class Connection {
+  you = 0;
+  room = "";
+  mode: Mode = "coop";
+  roster: RosterEntry[] = [];
+  players: PlayerInfo[] = [];
+  latest: Snapshot | null = null;
+  private readonly socket: WebSocket;
+  private snapshots: Snapshot[] = [];
+  private clock: number | null = null;
+  private readonly ai: AiDirector;
+  private readonly aiTimer: ReturnType<typeof setInterval>;
+  private rosterStale = false;
+
+  constructor(
+    map: GameMap,
+    options: { room: string; mode: Mode; name: string },
+    private readonly on: NetHandlers,
+  ) {
+    this.ai = new AiDirector(map);
+    const url = new URL(`/ws/${options.room}`, location.href);
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set("mode", options.mode);
+    url.searchParams.set("name", options.name);
+    this.socket = new WebSocket(url);
+    this.socket.addEventListener("message", (e) => this.receive(JSON.parse(String(e.data)) as ServerMessage));
+    this.socket.addEventListener("close", (e) => {
+      clearInterval(this.aiTimer);
+      on.closed(e.reason || (this.you ? "Connection lost" : "Couldn't connect to the match"));
+    });
+    this.aiTimer = setInterval(() => this.runAi(), AI_INTERVAL * 1000);
+  }
+
+  get isHost(): boolean {
+    return this.latest !== null && this.latest.host === this.you;
+  }
+
+  get phase(): Phase {
+    return this.latest?.phase ?? "playing";
+  }
+
+  order(team: 0 | 1): Order {
+    return this.latest?.orders[team] ?? "follow";
+  }
+
+  private receive(m: ServerMessage): void {
+    switch (m.t) {
+      case "welcome":
+        this.you = m.you;
+        this.room = m.room;
+        this.mode = m.mode;
+        break;
+      case "players":
+        this.players = m.players;
+        break;
+      case "roster":
+        this.roster = m.soldiers;
+        this.snapshots = [];
+        this.latest = null;
+        this.ai.reset();
+        this.rosterStale = true;
+        break;
+      case "snap": {
+        if (this.rosterStale) {
+          this.rosterStale = false;
+          this.on.roster(this.roster);
+        }
+        const measured = m.tick - (performance.now() / 1000) * TICK_RATE;
+        if (this.clock === null || Math.abs(measured - this.clock) > 8) this.clock = measured;
+        else this.clock += (measured - this.clock) * 0.08;
+        this.latest = m;
+        this.snapshots.push(m);
+        if (this.snapshots.length > 20) this.snapshots.shift();
+        if (this.isHost) this.ai.hear(m.e);
+        this.on.own(m.me);
+        this.on.events(m.e);
+        break;
+      }
+    }
+  }
+
+  private runAi(): void {
+    if (!this.latest || !this.isHost || this.phase !== "playing") return;
+    // A hidden tab's timers slow down. Going quiet lets the server hand the AI to someone else.
+    if (document.hidden && this.players.length > 1) return;
+    const inputs = this.ai.think(AI_INTERVAL, this.roster, this.latest.s, this.latest.orders);
+    this.send({ t: "ai", i: inputs.map(({ id, input }) => [id, packInput(input)]) });
+  }
+
+  /** Server tick currently on screen. Sent with shots so the server can rewind targets. */
+  get viewTick(): number {
+    const now = (performance.now() / 1000) * TICK_RATE + (this.clock ?? 0) - DELAY_TICKS;
+    return Math.max(0, Math.min(now, (this.latest?.tick ?? 0) + 2));
+  }
+
+  /** Every soldier at the current view time. */
+  sample(): SoldierState[] {
+    const view = this.viewTick;
+    const list = this.snapshots;
+    if (list.length === 0) return [];
+    let i = list.length - 1;
+    while (i > 0 && list[i].tick > view) i--;
+    const a = list[i];
+    const b = list[Math.min(i + 1, list.length - 1)];
+    const t = b.tick > a.tick ? Math.min(1, Math.max(0, (view - a.tick) / (b.tick - a.tick))) : 0;
+    return a.s.map((row, k) => blend(row, b.s[k], t));
+  }
+
+  sendInput(input: Input): void {
+    this.send({ t: "in", i: packInput(input), v: Math.round(this.viewTick * 10) / 10 });
+  }
+
+  switchTo(id: number): void {
+    this.send({ t: "switch", id });
+  }
+
+  setOrder(order: Order): void {
+    this.send({ t: "order", order });
+  }
+
+  close(): void {
+    this.socket.close(1000);
+  }
+
+  private send(m: object): void {
+    if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(m));
+  }
+}
+
+function blend(a: SoldierRow, b: SoldierRow, t: number): SoldierState {
+  return {
+    x: lerp(a[1], b[1], t),
+    y: lerp(a[2], b[2], t),
+    z: lerp(a[3], b[3], t),
+    yaw: a[4] + angleDelta(a[4], b[4]) * t,
+    pitch: lerp(a[5], b[5], t),
+    stance: b[6],
+    life: b[7],
+    buttons: b[8],
+    reloading: b[11] === 1,
+  };
+}
