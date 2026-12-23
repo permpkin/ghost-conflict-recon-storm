@@ -60,10 +60,10 @@ export class NavGrid {
     return i >= 0 && this.blocked[i] === 0;
   }
 
-  /** Nearest open cell centre, searching outward up to 6 m. */
-  nearestOpen(p: Point): Point | null {
+  /** Nearest open cell centre, searching outward up to `reach` metres. */
+  nearestOpen(p: Point, reach = 6): Point | null {
     if (this.isOpen(p.x, p.z)) return p;
-    for (let r = 1; r <= 6; r++) {
+    for (let r = 1; r <= reach; r++) {
       let best: Point | null = null;
       let bestD = Infinity;
       for (let dz = -r; dz <= r; dz++) {
