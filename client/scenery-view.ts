@@ -3,7 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Box, BoxKind, Look, TreeKind } from "../shared/map";
 import { seededRandom } from "../shared/math";
 import type { GameEvent } from "../shared/protocol";
-import { type Break, cellBox, cellIndex, gapTo, type Piece, type Scenery } from "../shared/scenery";
+import { type Break, cellBox, cellIndex, FOOTING, gapTo, hasFooting, type Piece, type Scenery, withFooting } from "../shared/scenery";
 import { Life } from "../shared/soldier";
 import { Debris } from "./debris";
 import type { SoldierState } from "./soldier-view";
@@ -107,7 +107,11 @@ export class SceneryView {
     this.buildStatic();
     for (const p of scenery.pieces) if (LOOSE.has(p.whole.kind)) this.addLoose(p);
     this.refreshAll();
-    scenery.listen((_area, change) => (change ? this.onBreak(change) : this.refreshAll()));
+    scenery.listen((_area, change) => {
+      if (typeof change === "object") this.onBreak(change);
+      else this.debris.groundMoved();
+      if (change === "reload") this.refreshAll();
+    });
   }
 
   // -- Building meshes ---------------------------------------------------------
@@ -123,7 +127,7 @@ export class SceneryView {
     for (const piece of this.scenery.pieces) {
       const { whole } = piece;
       if (LOOSE.has(whole.kind)) continue;
-      const geometry = whole.kind === "rock" ? boulder(whole, random) : boxGeometry(whole, whole);
+      const geometry = whole.kind === "rock" ? boulder(whole, random) : boxGeometry(hasFooting(piece) ? withFooting(whole) : whole, whole);
       const material = this.materialOf(whole);
       const list = parts.get(material);
       if (list) list.push({ piece, geometry });
@@ -190,8 +194,8 @@ export class SceneryView {
     const masonry = isMasonry(p.whole);
     const isRough = (i: number) => masonry && besideHole(p, i);
     for (const i of cellsLeft(p)) {
-      const cell = cellBox(p, i);
-      if (isRough(i)) rough.push(...raggedBricks(p, i, cell));
+      const cell = drawnCell(p, i);
+      if (isRough(i)) rough.push(...raggedBricks(p, i));
       // Faces between two smooth cells would show as seams.
       else smooth.push(boxGeometry(cell, p.whole, undefined, facesHidden(p, i, (k) => !p.broken[k] && !isRough(k))));
     }
@@ -221,7 +225,7 @@ export class SceneryView {
 
     let geometry: THREE.BufferGeometry;
     if (kind === "trunk") {
-      geometry = trunkGeometry(b.hy * 2, 0, standing(piece) / piece.ny);
+      geometry = trunkGeometry(b.hy * 2, piece.broken[0] ? 0 : -FOOTING / (b.hy * 2), standing(piece) / piece.ny);
       if (!damaged) {
         t.crown = this.makeCrown(b);
         t.crown.position.y = b.hy * 2;
@@ -230,7 +234,7 @@ export class SceneryView {
     } else if (kind === "barrel") {
       geometry = new THREE.CylinderGeometry(b.hx, b.hx, b.hy * 2, 10).translate(0, b.hy, 0);
     } else {
-      const parts = damaged ? cellsLeft(piece).map((i) => boxGeometry(cellBox(piece, i), b)) : [boxGeometry(b, b)];
+      const parts = damaged ? cellsLeft(piece).map((i) => boxGeometry(drawnCell(piece, i), b)) : [boxGeometry(hasFooting(piece) ? withFooting(b) : b, b)];
       geometry = mergeGeometries(parts).translate(-b.x, b.hy - b.y, -b.z);
     }
     t.mesh = new THREE.Mesh(geometry, this.materials[kind]);
@@ -473,6 +477,12 @@ function standing(p: Piece): number {
   return cut < 0 ? p.ny : cut;
 }
 
+/** A cell as drawn: the bottom row of anything built on the ground carries on below it. */
+const drawnCell = (p: Piece, i: number): Box => {
+  const cell = cellBox(p, i);
+  return hasFooting(p) && cellIndex(p, i)[1] === 0 ? withFooting(cell) : cell;
+};
+
 const cellsLeft = (p: Piece): number[] => [...p.broken.keys()].filter((i) => !p.broken[i]);
 
 /** Chunk velocity: outward from an explosion, or along the hit with some scatter. */
@@ -515,7 +525,8 @@ function besideHole(p: Piece, i: number): boolean {
 }
 
 /** Three courses of bricks filling one cell, with random gaps where they face a hole. */
-function raggedBricks(p: Piece, cell: number, box: Box): THREE.BufferGeometry[] {
+function raggedBricks(p: Piece, cell: number): THREE.BufferGeometry[] {
+  const box = cellBox(p, cell);
   const random = seededRandom(p.id * 7919 + cell);
   const out: THREE.BufferGeometry[] = [];
   const alongZ = p.whole.hz > p.whole.hx;
@@ -526,6 +537,10 @@ function raggedBricks(p: Piece, cell: number, box: Box): THREE.BufferGeometry[] 
     c >= 0 && r >= 0 && c < columns && r < p.ny && p.broken[alongZ ? p.nx * (r + p.ny * c) : c + p.nx * r] === 1;
   const [courses, across] = [3, 3];
   const half = alongZ ? box.hz : box.hx;
+  if (iy === 0 && hasFooting(p)) {
+    const footing = { ...box, y: box.y - box.hy - FOOTING / 2, hy: FOOTING / 2 };
+    out.push(boxGeometry(footing, p.whole, TILE.brick));
+  }
   for (let r = 0; r < courses; r++) {
     for (let c = 0; c < across; c++) {
       const exposed =
@@ -640,7 +655,8 @@ function boulder(b: Box, random: () => number): THREE.BufferGeometry {
       to = [x * (pinch + j()), y * (y > 0 ? 1 + j() * 0.5 : 1), z * (pinch + j())];
       moved.set(key, to);
     }
-    p.setXYZ(i, ...to);
+    // The underside reaches below any crater dug beside it.
+    p.setXYZ(i, to[0], y < -h * 0.4 ? to[1] - FOOTING : to[1], to[2]);
   }
   g.computeVertexNormals();
   return g.translate(b.x, b.y, b.z);

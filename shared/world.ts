@@ -716,6 +716,8 @@ export class World {
       caught.push([s, (1 - d / blast.radius) * (open ? 1 : 0.2)]);
     }
     this.report(this.scenery.blast(at, blast.radius, blast.power), by);
+    const rows = this.scenery.dig(at, blast.radius);
+    if (rows.length > 0) this.events.push({ k: "dig", rows });
     for (const [s, share] of caught) {
       const { x, y, z } = s.body;
       const dir = normalize({ x: x - at.x, y: 0.5, z: z - at.z });
@@ -723,6 +725,11 @@ export class World {
       this.damage(s, blast.damage * share, "body", by, { at: chest, dir, force: 6 * share });
     }
     this.fleet.shock(at, blast.radius, blast.damage, by);
+    // The fallen don't move on their own, so set them down on the new ground.
+    for (const { life, body: b } of this.soldiers) {
+      if (life !== Life.Active) b.y = Math.min(b.y, standingHeight(this.map, b.x, b.z, b.y));
+    }
+    this.marks = this.marks.map((m) => ({ ...m, y: Math.min(m.y, round(standingHeight(this.map, m.x, m.z, m.y), 2)) }));
   }
 
   private report(breaks: Break[], by: Soldier): void {

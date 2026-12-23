@@ -149,7 +149,7 @@ export class Match extends DurableObject<Env> {
       map,
     });
     this.send(server, { t: "roster", round: world.round, soldiers: world.roster() });
-    this.send(server, { t: "scenery", rows: world.scenery.state() });
+    this.send(server, { t: "scenery", rows: world.scenery.state(), ground: world.scenery.groundState() });
     leaveOthers();
     this.sendPlayers(world);
     this.start();
@@ -265,7 +265,7 @@ export class Match extends DurableObject<Env> {
       if (world.round !== this.sentRound) {
         this.sentRound = world.round;
         this.broadcast({ t: "roster", round: world.round, soldiers: world.roster() });
-        this.broadcast({ t: "scenery", rows: world.scenery.state() });
+        this.broadcast({ t: "scenery", rows: world.scenery.state(), ground: world.scenery.groundState() });
         this.listingChanged = true;
       }
       if (world.over !== this.resultSent) {

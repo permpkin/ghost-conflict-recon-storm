@@ -124,7 +124,10 @@ crashes, damage and explosions.
   server decides which cells break, and drops any that nothing holds up. Rocks never break.
 - **What is solid:** `map.boxes` always lists what still stands, on the server and on every client. Read it
   each time you need it, because it is replaced when something breaks.
-- **Joining late:** a `scenery` message with all damage so far follows every roster.
+- **Craters:** explosions lower `map.heights` itself (`shared/ground.ts`), so read the terrain each time too.
+  A spot never sinks more than 0.8 m. Built things have footings that deep, and the ground under crates and
+  drums stays put, so nothing is left hanging. Each match has its own heights, and a new round restores them.
+- **Joining late:** a `scenery` message with all damage and craters so far follows every roster.
 - **Vehicles and explosives:** call `world.ram()` and `world.explode()`. `scenery.wouldBreak()` predicts a ram.
 - **Loose pieces:** `client/debris.ts` simulates bricks, planks and felled trunks with Rapier. They are
   visual only, so each player's rubble settles a little differently. `client/sway.ts` bends trees and rocks

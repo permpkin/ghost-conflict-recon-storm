@@ -1,19 +1,28 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { type Biome, type GameMap, terrainHeight, waterDepth } from "../shared/map";
+import { MAX_DIG } from "../shared/ground";
 import { clamp, lerp, seededRandom } from "../shared/math";
+import type { Area } from "../shared/scenery";
 import { type Atmosphere, atmosphere } from "./atmosphere";
 import { cardGeometry } from "./scenery-view";
 import { grassTexture, groundTexture, leafTexture, rippleTexture, roadTexture } from "./textures";
 
 /** Ground, sky, plants and light for one map. SceneryView draws everything solid. */
-export function buildScene(map: GameMap): { scene: THREE.Scene; sun: THREE.DirectionalLight } {
+export function buildScene(map: GameMap): {
+  scene: THREE.Scene;
+  sun: THREE.DirectionalLight;
+  /** Redraw the ground in an area where its height changed. */
+  reshape: (area: Area) => void;
+} {
   const air = atmosphere(map.biome, map.hour);
   const scene = new THREE.Scene();
   scene.background = air.haze;
   scene.fog = new THREE.Fog(air.haze, air.near, air.far);
-  scene.add(sky(air), terrain(map), new THREE.HemisphereLight(air.sky, air.ground, air.fill));
-  if (map.roads.length > 0) scene.add(roads(map));
+  const ground = terrain(map);
+  const coverings: Covering[] = [];
+  scene.add(sky(air), ground.mesh, new THREE.HemisphereLight(air.sky, air.ground, air.fill));
+  if (map.roads.length > 0) coverings.push(roads(map));
   if (map.water !== null) scene.add(water(map, map.water, air));
   const line = treeLine(map);
   if (line) scene.add(line);
@@ -30,8 +39,14 @@ export function buildScene(map: GameMap): { scene: THREE.Scene; sun: THREE.Direc
   c.far = 140;
   scene.add(sun, sun.target);
 
-  addPlants(scene, map);
-  return { scene, sun };
+  const grass = plants(map);
+  if (grass) coverings.push(grass);
+  scene.add(...coverings.map((c) => c.mesh));
+  const reshape = (area: Area) => {
+    ground.refresh(area);
+    for (const c of coverings) settle(c, map, area);
+  };
+  return { scene, sun, reshape };
 }
 
 /** Keep the shadow area around the camera's subject. Snapping stops shadow edges crawling. */
@@ -89,7 +104,10 @@ function sky(air: Atmosphere): THREE.Mesh {
 /** How far the ground is drawn past the edge of the map, to meet the fog. */
 const SKIRT = 170;
 
-function terrain(map: GameMap): THREE.Mesh {
+/** Craters are dark with turned earth and soot. Returns a brightness for ground that sank by `depth`. */
+const soot = (depth: number) => 1 - 0.68 * clamp(depth / (MAX_DIG * 0.4), 0, 1);
+
+function terrain(map: GameMap): { mesh: THREE.Mesh; refresh: (area: Area) => void } {
   // One extra ring of vertices carries the edge heights outward.
   const n = map.samples + 2;
   const cell = map.size / (map.samples - 1);
@@ -98,20 +116,26 @@ function terrain(map: GameMap): THREE.Mesh {
   const uv = new Float32Array(n * n * 2);
   const color = new Float32Array(n * n * 3);
   const index: number[] = [];
+  const undisturbed = map.heights.slice();
+  const setVertex = (ix: number, iz: number) => {
+    const i = iz * n + ix;
+    const [x, z] = [place(ix), place(iz)];
+    const sample = clamp(iz - 1, 0, n - 3) * map.samples + clamp(ix - 1, 0, n - 3);
+    const h = map.heights[sample];
+    position.set([x, h, z], i * 3);
+    const slope = Math.hypot(
+      terrainHeight(map, x + 1, z) - terrainHeight(map, x - 1, z),
+      terrainHeight(map, x, z + 1) - terrainHeight(map, x, z - 1),
+    );
+    const wet = map.water === null ? 1 : lerp(0.55, 1, clamp((h - map.water + 0.1) / 0.6, 0, 1));
+    const shade = clamp(1.02 - slope * 0.22, 0.6, 1) * wet * soot(undisturbed[sample] - h);
+    color.set([shade, shade * 0.97, shade * 0.92], i * 3);
+  };
   for (let iz = 0; iz < n; iz++) {
     for (let ix = 0; ix < n; ix++) {
       const i = iz * n + ix;
-      const [x, z] = [place(ix), place(iz)];
-      const h = map.heights[clamp(iz - 1, 0, n - 3) * map.samples + clamp(ix - 1, 0, n - 3)];
-      position.set([x, h, z], i * 3);
-      uv.set([x / 5, z / 5], i * 2);
-      const slope = Math.hypot(
-        terrainHeight(map, x + 1, z) - terrainHeight(map, x - 1, z),
-        terrainHeight(map, x, z + 1) - terrainHeight(map, x, z - 1),
-      );
-      const wet = map.water === null ? 1 : lerp(0.55, 1, clamp((h - map.water + 0.1) / 0.6, 0, 1));
-      const shade = clamp(1.02 - slope * 0.22, 0.6, 1) * wet;
-      color.set([shade, shade * 0.97, shade * 0.92], i * 3);
+      uv.set([place(ix) / 5, place(iz) / 5], i * 2);
+      setVertex(ix, iz);
       // Same diagonal as terrainHeight(), so feet meet the surface.
       if (ix < n - 1 && iz < n - 1) index.push(i, i + n, i + 1, i + 1, i + n, i + n + 1);
     }
@@ -124,11 +148,55 @@ function terrain(map: GameMap): THREE.Mesh {
   g.computeVertexNormals();
   const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: groundTexture(map.biome), vertexColors: true }));
   mesh.receiveShadow = true;
-  return mesh;
+  const refresh = (area: Area) => {
+    const first = (v: number) => clamp(Math.floor((v + map.size / 2) / cell), 0, n - 1);
+    const last = (v: number) => clamp(Math.ceil((v + map.size / 2) / cell) + 2, 0, n - 1);
+    for (let iz = first(area.minZ); iz <= last(area.maxZ); iz++) {
+      for (let ix = first(area.minX); ix <= last(area.maxX); ix++) setVertex(ix, iz);
+    }
+    for (const name of ["position", "color"]) g.attributes[name].needsUpdate = true;
+    g.computeVertexNormals();
+  };
+  return { mesh, refresh };
+}
+
+/** Something lying on or growing from the ground, which sinks when the ground does. */
+interface Covering {
+  mesh: THREE.Mesh;
+  /** For each vertex, the spot on the ground that carries it (x, z) and its height above that spot,
+   *  then how high that spot was to begin with. */
+  anchors: Float32Array;
+}
+
+function covering(mesh: THREE.Mesh, map: GameMap, spot: (vertex: number) => [number, number]): Covering {
+  const p = mesh.geometry.attributes.position;
+  const anchors = new Float32Array(p.count * 4);
+  for (let i = 0; i < p.count; i++) {
+    const [x, z] = spot(i);
+    const ground = terrainHeight(map, x, z);
+    anchors.set([x, z, p.getY(i) - ground, ground], i * 4);
+  }
+  mesh.geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(p.count * 3).fill(1), 3));
+  mesh.receiveShadow = true;
+  return { mesh, anchors };
+}
+
+function settle({ mesh, anchors }: Covering, map: GameMap, area: Area): void {
+  const { position: p, color } = mesh.geometry.attributes;
+  for (let i = 0; i < p.count; i++) {
+    const [x, z, above, before] = anchors.subarray(i * 4, i * 4 + 4);
+    if (x < area.minX || x > area.maxX || z < area.minZ || z > area.maxZ) continue;
+    const ground = terrainHeight(map, x, z);
+    p.setY(i, ground + above);
+    const shade = soot(before - ground);
+    color.setXYZ(i, shade, shade, shade);
+  }
+  p.needsUpdate = true;
+  color.needsUpdate = true;
 }
 
 /** Strips that follow the ground closely enough to look painted on. */
-function roads(map: GameMap): THREE.Mesh {
+function roads(map: GameMap): Covering {
   const strips = map.roads.map(({ x, z, w, d }, i) => {
     const g = new THREE.PlaneGeometry(w, d, Math.ceil(w), Math.ceil(d)).rotateX(-Math.PI / 2).translate(x, 0, z);
     const { position: p, uv } = g.attributes;
@@ -144,11 +212,11 @@ function roads(map: GameMap): THREE.Mesh {
     return g;
   });
   const material = new THREE.MeshLambertMaterial({
-    map: roadTexture(), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    map: roadTexture(), vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   const mesh = new THREE.Mesh(mergeGeometries(strips), material);
-  mesh.receiveShadow = true;
-  return mesh;
+  const p = mesh.geometry.attributes.position;
+  return covering(mesh, map, (i) => [p.getX(i), p.getZ(i)]);
 }
 
 function water(map: GameMap, level: number, air: Atmosphere): THREE.Mesh {
@@ -183,9 +251,10 @@ function treeLine(map: GameMap): THREE.Mesh | null {
 
 const TUFTS: Record<Biome, number> = { desert: 1100, forest: 2600, swamp: 2200, city: 260 };
 
-function addPlants(scene: THREE.Scene, map: GameMap): void {
+function plants(map: GameMap): Covering | null {
   const random = seededRandom(8);
   const grass: THREE.BufferGeometry[] = [];
+  const roots: [number, number][] = [];
   const count = Math.round(TUFTS[map.biome] * (map.size / 180) ** 2);
   for (let i = 0; i < count; i++) {
     const x = (random() - 0.5) * (map.size - 16);
@@ -199,15 +268,16 @@ function addPlants(scene: THREE.Scene, map: GameMap): void {
       card.rotateY(turn + i);
       card.translate(x, terrainHeight(map, x, z) + s * 0.44, z);
       grass.push(card);
+      roots.push([x, z]);
     }
   }
-  if (grass.length === 0) return;
+  if (grass.length === 0) return null;
   const mesh = new THREE.Mesh(
     cardGeometry(grass),
-    new THREE.MeshLambertMaterial({ map: grassTexture(map.biome), alphaTest: 0.4 }),
+    new THREE.MeshLambertMaterial({ map: grassTexture(map.biome), alphaTest: 0.4, vertexColors: true }),
   );
-  mesh.receiveShadow = true;
-  scene.add(mesh);
+  // Four corners to a card. The second half of the mesh repeats every card for its back.
+  return covering(mesh, map, (i) => roots[Math.floor(i / 4) % roots.length]);
 }
 
 /** Free the graphics memory of a scene that is no longer shown. */

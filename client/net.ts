@@ -148,7 +148,7 @@ export class Connection {
         this.rosterStale = true;
         break;
       case "scenery":
-        this.scenery?.load(m.rows);
+        this.scenery?.load(m.rows, m.ground);
         break;
       case "snap": {
         if (this.rosterStale) {
@@ -165,7 +165,10 @@ export class Connection {
         // Explosions come first, so debris already lying there is thrown before new debris appears.
         this.on.events(m.e);
         // Solids must match the server before our own movement is replayed over its state.
-        for (const e of m.e) if (e.k === "break") this.scenery?.apply(e);
+        for (const e of m.e) {
+          if (e.k === "break") this.scenery?.apply(e);
+          else if (e.k === "dig") this.scenery?.applyGround(e.rows);
+        }
         this.on.own(m.me);
         break;
       }

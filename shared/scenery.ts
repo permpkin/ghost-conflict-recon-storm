@@ -1,3 +1,4 @@
+import { Ground, type GroundRow, MAX_DIG } from "./ground";
 import { type Box, type BoxKind, type GameMap, terrainHeight } from "./map";
 import { clamp, type Vec3 } from "./math";
 
@@ -30,6 +31,9 @@ export const MATERIALS: Partial<Record<BoxKind, Material>> = {
 /** Materials that hold each other up where they touch. */
 const STRUCTURAL: ReadonlySet<BoxKind> = new Set(["wall", "brick", "fence", "metal", "roof"]);
 const TOUCH = 0.06;
+/** Things that only rest on the ground. Everything else has footings that reach below any crater. */
+const RESTING: ReadonlySet<BoxKind> = new Set(["crate", "barrel"]);
+export const FOOTING = MAX_DIG + 0.1;
 
 export interface Area {
   minX: number;
@@ -47,6 +51,8 @@ export interface Piece {
   readonly ny: number;
   readonly nz: number;
   readonly broken: Uint8Array;
+  /** Built on the ground, before any explosion moved it. */
+  readonly grounded: boolean;
   /** Solid boxes covering the cells that remain. */
   boxes: Box[];
 }
@@ -67,7 +73,9 @@ export interface Break {
 /** [piece, broken cells as hex, last push x, last push z] */
 export type SceneryRow = [number, string, number, number];
 
-export type SceneryListener = (area: Area, change: Break | null) => void;
+/** What changed: one break, the shape of the ground, or everything at once. */
+export type SceneryChange = Break | "ground" | "reload";
+export type SceneryListener = (area: Area, change: SceneryChange) => void;
 
 interface Link {
   piece: number;
@@ -83,6 +91,7 @@ interface Link {
  */
 export class Scenery {
   readonly pieces: Piece[];
+  private readonly ground: Ground;
   private readonly health: Float32Array[];
   private readonly pushes: Vec3[];
   /** Links between touching pieces, by piece and cell. */
@@ -91,10 +100,11 @@ export class Scenery {
   private readonly listeners = new Set<SceneryListener>();
 
   constructor(readonly map: GameMap) {
+    this.ground = new Ground(map);
     this.pieces = map.boxes.map((box, id) => {
       const whole = { ...box, piece: id };
       const [nx, ny, nz] = gridOf(box);
-      return { id, whole, nx, ny, nz, broken: new Uint8Array(nx * ny * nz), boxes: [whole] };
+      return { id, whole, nx, ny, nz, broken: new Uint8Array(nx * ny * nz), grounded: onGround(map, box), boxes: [] };
     });
     this.health = this.pieces.map((p) => new Float32Array(p.broken.length));
     this.pushes = this.pieces.map(() => ({ x: 0, y: 0, z: 0 }));
@@ -104,14 +114,14 @@ export class Scenery {
     this.reset();
   }
 
-  /** Calls back after every change. `change` is null after a full reload. Returns an unsubscribe function. */
+  /** Calls back after every change. Returns an unsubscribe function. */
   listen(fn: SceneryListener): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   }
 
   reset(): void {
-    this.load([]);
+    this.load([], []);
   }
 
   // -- Damage (server) ---------------------------------------------------------
@@ -184,6 +194,19 @@ export class Scenery {
     return { ...result, breaks: this.settle(new Map([[p.id, cells]]), () => push) };
   }
 
+  /** Dent the ground under an explosion. Call it after `blast`, so things it destroyed don't shield the ground. */
+  dig(at: Vec3, radius: number): GroundRow[] {
+    const cell = this.map.size / (this.map.samples - 1);
+    const resting = this.pieces.filter((p) => p.grounded && RESTING.has(p.whole.kind) && p.boxes.length > 0);
+    const rows = this.ground.dig(at, radius, (x, z) => {
+      // Crates and drums would hang in the air over a dent.
+      const under = resting.some(({ whole: b }) => Math.abs(x - b.x) < b.hx + cell && Math.abs(z - b.z) < b.hz + cell);
+      return under ? 0 : MAX_DIG;
+    });
+    this.groundMoved(rows);
+    return rows;
+  }
+
   // -- Replication (clients) ---------------------------------------------------
 
   /** Replay a break from the server. Cells that are already gone are skipped. */
@@ -193,6 +216,23 @@ export class Scenery {
     const fresh = (cells: number[]) => cells.filter((i) => p.broken[i] === 0);
     const change = { ...b, cells: fresh(b.cells), fell: fresh(b.fell) };
     if (change.cells.length + change.fell.length > 0) this.commit(change);
+  }
+
+  applyGround(rows: readonly GroundRow[]): void {
+    this.ground.apply(rows);
+    this.groundMoved(rows);
+  }
+
+  private groundMoved(rows: readonly GroundRow[]): void {
+    if (rows.length === 0) return;
+    // A new list tells anything lying still that what it rests on has changed.
+    this.rebuild();
+    const area = this.ground.areaOf(rows);
+    for (const fn of this.listeners) fn(area, "ground");
+  }
+
+  groundState(): GroundRow[] {
+    return this.ground.state();
   }
 
   /** Everything broken so far, for players who join late. */
@@ -212,10 +252,11 @@ export class Scenery {
   }
 
   /** Replace all damage with a state from the server. */
-  load(rows: readonly SceneryRow[]): void {
+  load(rows: readonly SceneryRow[], ground: readonly GroundRow[]): void {
+    this.ground.load(ground);
     for (const p of this.pieces) {
       p.broken.fill(0);
-      p.boxes = [p.whole];
+      p.boxes = remainingBoxes(p);
       this.health[p.id].fill(MATERIALS[p.whole.kind]?.hp ?? Infinity);
       this.pushes[p.id] = { x: 0, y: 0, z: 0 };
     }
@@ -228,7 +269,7 @@ export class Scenery {
     }
     this.rebuild();
     const half = this.map.size / 2;
-    for (const fn of this.listeners) fn({ minX: -half, maxX: half, minZ: -half, maxZ: half }, null);
+    for (const fn of this.listeners) fn({ minX: -half, maxX: half, minZ: -half, maxZ: half }, "reload");
   }
 
   pushOn(piece: number): Vec3 {
@@ -308,8 +349,8 @@ export class Scenery {
       queue.push([p, cell]);
     };
     for (const p of members) {
-      const { whole, nx, ny, nz } = p;
-      if (whole.y - whole.hy > terrainHeight(this.map, whole.x, whole.z) + 0.3) continue;
+      const { nx, ny, nz } = p;
+      if (!p.grounded) continue;
       for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) offer(p, ix + nx * ny * iz, 0);
     }
     for (let head = 0; head < queue.length; head++) {
@@ -435,8 +476,16 @@ export function cellBox(p: Piece, cell: number): Box {
   return cellRange(p, x, x + 1, y, y + 1, z, z + 1);
 }
 
+const onGround = (map: GameMap, b: Box) => b.y - b.hy <= terrainHeight(map, b.x, b.z) + 0.3;
+
+export const hasFooting = (p: Piece) => p.grounded && !RESTING.has(p.whole.kind);
+
+/** Extend the bottom of a solid downward. */
+export const withFooting = (b: Box): Box => ({ ...b, y: b.y - FOOTING / 2, hy: b.hy + FOOTING / 2 });
+
 /** Cover the remaining cells with few boxes by growing each one as far as it goes. */
 function remainingBoxes(p: Piece): Box[] {
+  if (!p.broken.includes(1)) return [hasFooting(p) ? withFooting(p.whole) : p.whole];
   const { nx, ny, nz } = p;
   const used = p.broken.slice();
   const free = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
@@ -454,7 +503,8 @@ function remainingBoxes(p: Piece): Box[] {
     while (z1 < nz && free(x, x1, y, y1, z1, z1 + 1)) z1++;
     for (let c = z; c < z1; c++)
       for (let b = y; b < y1; b++) for (let a = x; a < x1; a++) used[a + nx * (b + ny * c)] = 1;
-    out.push(cellRange(p, x, x1, y, y1, z, z1));
+    const box = cellRange(p, x, x1, y, y1, z, z1);
+    out.push(y === 0 && hasFooting(p) ? withFooting(box) : box);
   }
   return out;
 }

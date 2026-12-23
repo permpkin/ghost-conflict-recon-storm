@@ -1,6 +1,7 @@
 import type { Biome } from "./map";
 import type { MapFile } from "./map-file";
 import type { Vec3 } from "./math";
+import type { GroundRow } from "./ground";
 import type { Break, SceneryRow } from "./scenery";
 import {
   ALL_BUTTONS,
@@ -155,6 +156,8 @@ export type GameEvent =
   | ({ k: "break" } & Break)
   /** An explosion. Its breaks follow as separate events. */
   | { k: "blast"; at: Vec3; radius: number; by: number }
+  /** The ground sank. Depths are totals, not changes. */
+  | { k: "dig"; rows: GroundRow[] }
   /** Something solid was hit too softly to break. */
   | { k: "bump"; piece: number; at: Vec3; push: Vec3 };
 
@@ -168,7 +171,7 @@ export type ServerMessage =
   | { t: "welcome"; you: number; room: string; mode: Mode; open: boolean; invite: string; tick: number; map: MapFile }
   | { t: "roster"; round: number; soldiers: RosterEntry[] }
   /** All damage so far. Follows every roster. */
-  | { t: "scenery"; rows: SceneryRow[] }
+  | { t: "scenery"; rows: SceneryRow[]; ground: GroundRow[] }
   | { t: "players"; players: PlayerInfo[] }
   | { t: "result"; match: MatchSummary }
   | { t: "notice"; text: string }

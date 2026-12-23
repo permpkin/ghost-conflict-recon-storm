@@ -58,9 +58,12 @@ class TestClient {
     if (m.t === "players") this.players = m.players;
     if (m.t === "notice") this.notices.push(m.text);
     if (m.t === "roster") this.roster = m.soldiers;
-    if (m.t === "scenery") this.scenery.load(m.rows);
+    if (m.t === "scenery") this.scenery.load(m.rows, m.ground);
     if (m.t !== "snap") return;
-    for (const e of m.e) if (e.k === "break") this.scenery.apply(e);
+    for (const e of m.e) {
+      if (e.k === "break") this.scenery.apply(e);
+      else if (e.k === "dig") this.scenery.applyGround(e.rows);
+    }
     this.latest = m;
     this.arrivals.push(performance.now());
     this.bytes += text.length;

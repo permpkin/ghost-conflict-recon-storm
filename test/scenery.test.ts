@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { Rocker, TreeSway } from "../client/sway";
 import { AiDirector } from "../shared/ai";
 import { nearestCover } from "../shared/cover";
-import { type BoxKind, hasLineOfSight, raycastWorld, terrainHeight } from "../shared/map";
+import { MAX_DIG } from "../shared/ground";
+import { type BoxKind, hasLineOfSight, MAX_WADE, raycastWorld, terrainHeight, waterDepth } from "../shared/map";
 import { createDesertMap } from "../shared/maps";
 import { aimAngles, seededRandom, type Vec3 } from "../shared/math";
 import { NavGrid } from "../shared/nav";
@@ -101,7 +102,7 @@ describe("breaking scenery", () => {
       for (const b of server.blast(at, 6, 1000)) seen.apply(JSON.parse(JSON.stringify(b)) as Break);
     }
     const late = fresh();
-    late.load(JSON.parse(JSON.stringify(server.state())));
+    late.load(JSON.parse(JSON.stringify(server.state())), []);
     expect(server.map.boxes.length).not.toBe(fresh().map.boxes.length);
     expect(seen.map.boxes).toEqual(server.map.boxes);
     expect(late.map.boxes).toEqual(server.map.boxes);
@@ -135,6 +136,69 @@ describe("breaking scenery", () => {
     expect({ broke: fast.broke, loss: fast.loss }).toEqual(predicted);
     expect(fast.loss).toBeLessThan(2);
     expect(p.boxes.every((b) => Math.abs(b.x - p.whole.x) > 0.9)).toBe(true);
+  });
+});
+
+describe("craters", () => {
+  const OPEN = { x: 0, z: 30 };
+  const onGround = (s: Scenery, { x, z } = OPEN) => ({ x, y: terrainHeight(s.map, x, z), z });
+
+  it("sink the ground a little, and never past the limit", () => {
+    const s = fresh();
+    const before = s.map.heights.slice();
+    const at = onGround(s);
+    s.dig(at, 6);
+    const first = at.y - onGround(s).y;
+    expect(first).toBeGreaterThan(0.15);
+    expect(first).toBeLessThan(MAX_DIG);
+    for (let i = 0; i < 50; i++) s.dig(onGround(s), 6);
+    const deepest = Math.max(...before.map((h, i) => h - s.map.heights[i]));
+    expect(deepest).toBeGreaterThan(first);
+    expect(deepest).toBeLessThanOrEqual(MAX_DIG + 1e-5);
+  });
+
+  it("need the blast to be near the ground", () => {
+    const s = fresh();
+    const at = onGround(s);
+    expect(s.dig({ ...at, y: at.y + 4 }, 6)).toEqual([]);
+  });
+
+  it("are the same for witnesses and late joiners, and go away on reset", () => {
+    const [server, seen, late] = [fresh(), fresh(), fresh()];
+    const original = server.map.heights.slice();
+    const random = seededRandom(4);
+    for (let i = 0; i < 40; i++) {
+      const at = onGround(server, { x: random() * 60 - 30, z: random() * 60 - 30 });
+      for (const b of server.blast(at, 6, 1000)) seen.apply(b);
+      seen.applyGround(JSON.parse(JSON.stringify(server.dig(at, 6))));
+    }
+    late.load(server.state(), JSON.parse(JSON.stringify(server.groundState())));
+    expect(server.map.heights).not.toEqual(original);
+    expect(seen.map.heights).toEqual(server.map.heights);
+    expect(late.map.heights).toEqual(server.map.heights);
+    expect(late.map.boxes).toEqual(server.map.boxes);
+    server.reset();
+    expect(server.map.heights).toEqual(original);
+  });
+
+  it("leave nothing hanging in the air", () => {
+    const s = fresh();
+    for (const p of s.pieces) for (const dx of [-1, 1]) s.dig(onGround(s, { x: p.whole.x + dx * (p.whole.hx + 0.5), z: p.whole.z }), 6);
+    for (const p of s.pieces.filter((q) => q.grounded)) {
+      expect(s.unsupported(p.id)).toEqual([]);
+      const { x, z, hx, hz } = p.whole;
+      const bottom = Math.min(...p.boxes.map((b) => b.y - b.hy));
+      for (const [i, k] of [[0, 0], [-1, -1], [1, 1]]) expect(bottom).toBeLessThan(terrainHeight(s.map, x + i * hx, z + k * hz) + 0.31);
+    }
+  });
+
+  it("stay shallow enough to wade out of", () => {
+    const map = createDesertMap();
+    map.water = terrainHeight(map, OPEN.x, OPEN.z) + 0.8;
+    const s = new Scenery(map);
+    for (let i = 0; i < 50; i++) s.dig(onGround(s), 6);
+    expect(s.groundState().length).toBeGreaterThan(0);
+    expect(waterDepth(s.map, OPEN.x, OPEN.z)).toBeLessThan(MAX_WADE);
   });
 });
 
@@ -201,11 +265,27 @@ describe("explosions in a match", () => {
 
   it("does not leak damage into another match on the same map", () => {
     const map = createDesertMap();
-    const boxes = map.boxes;
+    const { boxes, heights } = map;
+    const before = heights.slice();
     const a = new World("coop", seededRandom(1), map);
-    a.explode({ x: 10, y: 5, z: 50 }, a.soldiers[0]);
+    a.explode({ x: 10, y: terrainHeight(map, 10, 50), z: 50 }, a.soldiers[0]);
+    expect(a.scenery.groundState()).not.toEqual([]);
     expect(map.boxes).toBe(boxes);
+    expect(map.heights).toBe(heights);
+    expect(heights).toEqual(before);
     expect(new World("coop", seededRandom(1), map).scenery.state()).toEqual([]);
+  });
+
+  it("digs a crater that everyone is told about, and lowers the fallen into it", () => {
+    const { w, me } = setup();
+    const at = { x: 0, y: terrainHeight(w.map, 0, 30), z: 30 };
+    const foe = w.soldiers.find((s) => s.team === 1)!;
+    Object.assign(foe.body, at);
+    w.explode({ ...at, y: at.y + 0.2 }, me);
+    expect(w.takeEvents().find((e) => e.k === "dig")).toEqual({ k: "dig", rows: w.scenery.groundState() });
+    expect(foe.life).toBe(Life.Dead);
+    expect(foe.body.y).toBeLessThan(at.y - 0.1);
+    expect(foe.body.y).toBeCloseTo(terrainHeight(w.map, 0, 30));
   });
 
   it("keeps AI matches running while the map falls apart", () => {
@@ -219,9 +299,13 @@ describe("explosions in a match", () => {
       if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1)));
       if (i % 40 === 0) w.explode({ x: random() * 36 - 18, y: 5, z: -random() * 36 }, w.soldiers[0]);
       w.step();
-      for (const e of w.takeEvents()) if (e.k === "break") seen.apply(e);
+      for (const e of w.takeEvents()) {
+        if (e.k === "break") seen.apply(e);
+        else if (e.k === "dig") seen.applyGround(e.rows);
+      }
     }
     expect(seen.map.boxes).toEqual(w.map.boxes);
+    expect(seen.map.heights).toEqual(w.map.heights);
   });
 });
 

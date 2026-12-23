@@ -55,6 +55,8 @@ export class Debris {
   private readonly soldiers: RAPIER.RigidBody[] = [];
   private readonly cars: RAPIER.RigidBody[] = [];
   private readonly waiting: (() => void)[] = [];
+  private ground: RAPIER.Collider | null = null;
+  private groundStale = false;
   private owed = 0;
   private disposed = false;
 
@@ -85,13 +87,27 @@ export class Debris {
     this.physics = physics;
     this.world = new physics.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = STEP;
+    this.layGround();
+    for (const run of this.waiting.splice(0)) run();
+  }
+
+  /** The terrain changed. It is rebuilt before the next step, once for any number of explosions. */
+  groundMoved(): void {
+    this.groundStale = true;
+  }
+
+  private layGround(): void {
+    const physics = this.physics!;
+    const world = this.world!;
+    this.groundStale = false;
+    // Removing the old ground wakes whatever rested on it.
+    if (this.ground) world.removeCollider(this.ground, true);
     const { samples: n, heights, size } = this.map;
     // The engine wants columns first: every z for the first x, then the next x.
     const columns = new Float32Array(n * n);
     for (let iz = 0; iz < n; iz++) for (let ix = 0; ix < n; ix++) columns[ix * n + iz] = heights[iz * n + ix];
     const ground = physics.ColliderDesc.heightfield(n - 1, n - 1, columns, { x: size, y: 1, z: size });
-    this.world.createCollider(ground.setFriction(0.9).setCollisionGroups(group(GROUND, CHUNK | LOG)));
-    for (const run of this.waiting.splice(0)) run();
+    this.ground = world.createCollider(ground.setFriction(0.9).setCollisionGroups(group(GROUND, CHUNK | LOG)));
   }
 
   /** Free the physics world. The scene frees the meshes. */
@@ -258,6 +274,7 @@ export class Debris {
     const { world } = this;
     if (!world || !this.physics) return;
     if (this.chunks.length > 0 || this.logs.length > 0) {
+      if (this.groundStale) this.layGround();
       this.owed = Math.min(this.owed + dt, STEP * 4);
       if (this.owed >= STEP) {
         this.moveSoldiers(states);

@@ -112,8 +112,11 @@ interface Stage {
 }
 
 function openStage(map: GameMap): Stage {
-  const { scene, sun } = buildScene(map);
+  const { scene, sun, reshape } = buildScene(map);
   const scenery = new Scenery(map);
+  scenery.listen((area, change) => {
+    if (typeof change === "string") reshape(area);
+  });
   const sceneryView = new SceneryView(scene, scenery);
   sceneryView.debris.start().catch((error: unknown) => {
     // The match still works: damage is decided by the server, only the loose pieces are missing.
