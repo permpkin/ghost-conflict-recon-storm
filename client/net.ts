@@ -4,7 +4,9 @@ import {
   type GameEvent,
   type GrenadeRow,
   type Mode,
+  type HeardRow,
   type Mark,
+  type MatchSummary,
   type OrderRow,
   ORDERS,
   type Order,
@@ -16,7 +18,9 @@ import {
   round,
   type ServerMessage,
   type SoldierRow,
+  type Team,
   type VehicleRow,
+  type Visit,
 } from "../shared/protocol";
 import type { MapFile } from "../shared/map-file";
 import type { Scenery } from "../shared/scenery";
@@ -30,12 +34,25 @@ const DELAY_TICKS = 3.5;
 
 type Snapshot = Extract<ServerMessage, { t: "snap" }>;
 
+export interface JoinOptions {
+  room: string;
+  mode: Mode;
+  name: string;
+  map: string;
+  visit: Visit;
+  team: Team | null;
+  invite: string;
+}
+
 export interface NetHandlers {
   /** Build the world for this match. */
   map(file: MapFile): Scenery;
   roster(soldiers: RosterEntry[]): void;
   events(events: GameEvent[]): void;
   own(state: OwnState | null): void;
+  welcome(): void;
+  result(match: MatchSummary): void;
+  notice(text: string): void;
   closed(reason: string): void;
 }
 
@@ -43,6 +60,10 @@ export class Connection {
   you = 0;
   room = "";
   mode: Mode = "coop";
+  /** Strangers can find this match in the public list. */
+  open = false;
+  /** Lets friends without an account join a public match. */
+  invite = "";
   roster: RosterEntry[] = [];
   players: PlayerInfo[] = [];
   latest: Snapshot | null = null;
@@ -55,7 +76,7 @@ export class Connection {
   private rosterStale = false;
 
   constructor(
-    options: { room: string; mode: Mode; name: string; map: string },
+    options: JoinOptions,
     private readonly on: NetHandlers,
   ) {
     const url = new URL(`/ws/${options.room}`, location.href);
@@ -63,6 +84,9 @@ export class Connection {
     url.searchParams.set("mode", options.mode);
     url.searchParams.set("name", options.name);
     url.searchParams.set("map", options.map);
+    url.searchParams.set("visit", options.visit);
+    url.searchParams.set("invite", options.invite);
+    if (options.team !== null) url.searchParams.set("team", String(options.team));
     this.socket = new WebSocket(url);
     this.socket.addEventListener("message", (e) => this.receive(JSON.parse(String(e.data)) as ServerMessage));
     this.socket.addEventListener("close", (e) => {
@@ -72,8 +96,13 @@ export class Connection {
     this.aiTimer = setInterval(() => this.runAi(), AI_INTERVAL * 1000);
   }
 
-  get isHost(): boolean {
-    return this.latest !== null && this.latest.host === this.you;
+  /** Sides whose AI this browser runs. */
+  private get hosting(): Team[] {
+    return ([0, 1] as const).filter((team) => this.latest?.hosts[team] === this.you);
+  }
+
+  get heard(): HeardRow[] {
+    return this.latest?.heard ?? [];
   }
 
   get phase(): Phase {
@@ -95,12 +124,21 @@ export class Connection {
         this.you = m.you;
         this.room = m.room;
         this.mode = m.mode;
+        this.open = m.open;
+        this.invite = m.invite;
         this.scenery = this.on.map(m.map);
         this.ai = new AiDirector(this.scenery.map);
         this.scenery.listen((area) => this.ai?.mapChanged(area));
+        this.on.welcome();
         break;
       case "players":
         this.players = m.players;
+        break;
+      case "result":
+        this.on.result(m.match);
+        break;
+      case "notice":
+        this.on.notice(m.text);
         break;
       case "roster":
         this.roster = m.soldiers;
@@ -123,7 +161,7 @@ export class Connection {
         this.latest = m;
         this.snapshots.push(m);
         if (this.snapshots.length > 20) this.snapshots.shift();
-        if (this.isHost) this.ai?.hear(m.e);
+        if (this.hosting.length > 0) this.ai?.hear(m.e);
         // Explosions come first, so debris already lying there is thrown before new debris appears.
         this.on.events(m.e);
         // Solids must match the server before our own movement is replayed over its state.
@@ -135,10 +173,11 @@ export class Connection {
   }
 
   private runAi(): void {
-    if (!this.ai || !this.latest || !this.isHost || this.phase !== "playing") return;
+    if (!this.ai || !this.latest || this.hosting.length === 0 || this.phase !== "playing") return;
     // A hidden tab's timers slow down. Going quiet lets the server hand the AI to someone else.
     if (document.hidden && this.players.length > 1) return;
-    const inputs = this.ai.think(AI_INTERVAL, this.roster, this.latest.s, this.latest.orders, this.latest.v, this.latest.g);
+    const { s, orders, v, g } = this.latest;
+    const inputs = this.ai.think(AI_INTERVAL, this.roster, s, orders, v, g, this.hosting);
     this.send({ t: "ai", i: inputs.map(({ id, input }) => [id, packInput(input)]) });
   }
 
@@ -198,6 +237,18 @@ export class Connection {
     this.send({ t: "mark", x: round(at.x, 2), y: round(at.y, 2), z: round(at.z, 2), to });
   }
 
+  chooseTeam(team: Team): void {
+    this.send({ t: "team", team });
+  }
+
+  voteRemove(id: number): void {
+    this.send({ t: "remove", id });
+  }
+
+  report(id: number): void {
+    this.send({ t: "report", id });
+  }
+
   close(): void {
     this.socket.close(1000);
   }
@@ -229,7 +280,10 @@ function blendCar(a: VehicleRow, b: VehicleRow, t: number): CarState {
 }
 
 function blend(a: SoldierRow, b: SoldierRow, t: number): SoldierState {
+  // Someone coming into view has no earlier position to blend from, and someone leaving has no later one.
+  if (a[21] !== b[21]) [a, b] = a[21] ? [a, a] : [b, b];
   return {
+    hidden: a[21] === 0,
     x: lerp(a[1], b[1], t),
     y: lerp(a[2], b[2], t),
     z: lerp(a[3], b[3], t),

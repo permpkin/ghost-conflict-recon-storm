@@ -24,6 +24,12 @@ import {
   type OrderRow,
   ORDERS,
   type OwnState,
+  type HeardRow,
+  MAX_ROUNDS,
+  ROUND_SECONDS,
+  ROUNDS_TO_WIN,
+  type Tally,
+  TEAM_SIZE,
   type Phase,
   type PlayerInfo,
   type RosterEntry,
@@ -32,6 +38,7 @@ import {
   type Team,
 } from "./protocol";
 import { type Break, Scenery } from "./scenery";
+import { Sightings } from "./sight";
 import {
   applyKick,
   type Body,
@@ -76,6 +83,8 @@ const VEHICLE_BLAST: Blast = { radius: 8, power: 1000, damage: 160 };
 const DRUM_BLAST: Blast = { radius: 6, power: 1000, damage: 150 };
 /** How far a single placed enemy strolls from their spot. */
 const GUARD_RADIUS = 4;
+/** Reach of the threat ring for enemies out of sight. */
+const HEARING = 44;
 const MARK_TICKS = 20 * TICK_RATE;
 /** Keeps clear of the map edge, which AI can't walk on. */
 const MARK_MARGIN = 6;
@@ -111,7 +120,22 @@ export interface Soldier {
   aiInputTick: number;
 }
 
-interface Player extends PlayerInfo {
+/** What `World` knows about a match that just ended. */
+export interface Result {
+  winner: Team | null;
+  score: [number, number];
+  seconds: number;
+  /** Everyone who took part, by player id, including those who left. */
+  tallies: Map<number, Tally>;
+}
+
+interface Player {
+  id: number;
+  name: string;
+  team: Team;
+  /** Side to move to when the next round starts. */
+  next: Team | null;
+  tally: Tally;
   soldier: number | null;
   queue: { input: Input; view: number }[];
   credit: number;
@@ -133,11 +157,24 @@ export class World {
   tick = 0;
   round = 0;
   phase: Phase = "playing";
-  host = NOBODY;
+  /** Each side's AI runs in the browser of someone on that side, so nobody controls an opponent's bots. */
+  hosts: [number, number] = [NOBODY, NOBODY];
+  score: [number, number] = [0, 0];
+  /** The round that just ended decided the match. */
+  over = false;
+  /** Set when the player list changed and clients should get it again. */
+  playersChanged = false;
 
-  private hostSince = 0;
-  private hostHeardAt = 0;
+  private hostSince = [0, 0];
+  private hostHeardAt = [0, 0];
   private roundEndTick = 0;
+  private roundStartTick = 0;
+  private matchStartTick = 0;
+  /** Rounds started in this match. */
+  private matchRound = 0;
+  private tallies = new Map<number, Tally>();
+  private readonly votes = new Map<number, Set<number>>();
+  private readonly sightings: Sightings;
   private marks: (Mark & { team: Team; until: number })[] = [];
   private nextMark = 1;
   private events: GameEvent[] = [];
@@ -150,23 +187,43 @@ export class World {
     readonly mode: Mode,
     private readonly random: () => number = Math.random,
     map: GameMap,
+    /** Strangers may join, so keep the number of people on each side even. */
+    private readonly balanced = false,
   ) {
     // Damage belongs to this match, so never share the list of solids.
     this.map = { ...map };
     this.scenery = new Scenery(this.map);
+    this.sightings = new Sightings(this.map);
     this.startRound();
   }
 
   // -- Players ---------------------------------------------------------------
 
-  addPlayer(id: number, name: string): boolean {
+  /** People on a side once pending moves are done. */
+  private headcount(team: Team, except = NOBODY): number {
+    return [...this.players.values()].filter((p) => p.id !== except && (p.next ?? p.team) === team).length;
+  }
+
+  private canTake(team: Team, except = NOBODY): boolean {
+    const [here, there] = [this.headcount(team, except), this.headcount(other(team), except)];
+    return here < TEAM_SIZE && (!this.balanced || here <= there);
+  }
+
+  /** `wanted` is a preference. The other side is used when there is no room. */
+  addPlayer(id: number, name: string, wanted: Team | null = null): boolean {
     if (this.players.size >= MAX_PLAYERS[this.mode]) return false;
-    const onTeam = (t: Team) => [...this.players.values()].filter((p) => p.team === t).length;
-    const team: Team = this.mode === "versus" && onTeam(1) < onTeam(0) ? 1 : 0;
+    let team: Team = 0;
+    if (this.mode === "versus") {
+      team = wanted !== null && this.canTake(wanted) ? wanted : this.headcount(1) < this.headcount(0) ? 1 : 0;
+    }
+    const tally: Tally = { name, team, kills: 0, downs: 0, revives: 0 };
+    this.tallies.set(id, tally);
     this.players.set(id, {
       id,
       name,
       team,
+      next: null,
+      tally,
       soldier: null,
       queue: [],
       credit: 0,
@@ -175,7 +232,8 @@ export class World {
       heardAt: this.tick,
     });
     this.assignFreeSoldier(this.players.get(id)!);
-    if (this.host === NOBODY) this.setHost(id);
+    this.assignHosts();
+    this.playersChanged = true;
     return true;
   }
 
@@ -184,11 +242,56 @@ export class World {
     if (!p) return;
     this.release(p);
     this.players.delete(id);
-    if (this.host === id) this.setHost(this.pickHost());
+    this.votes.delete(id);
+    for (const by of this.votes.values()) by.delete(id);
+    this.assignHosts();
+    this.playersChanged = true;
+  }
+
+  /**
+   * Change sides. Waits for the next round while there are opponents over there to spy on.
+   * Returns false when that side has no room.
+   */
+  chooseTeam(id: number, team: Team): boolean {
+    const p = this.players.get(id);
+    if (!p || this.mode !== "versus") return false;
+    if (team === p.team) p.next = null;
+    else if (!this.canTake(team, id)) return false;
+    else p.next = team;
+    this.playersChanged = true;
+    if (p.next !== null && ![...this.players.values()].some((o) => o.team === team)) {
+      this.changeSide(p);
+      this.assignFreeSoldier(p);
+      this.assignHosts();
+    }
+    return true;
+  }
+
+  private changeSide(p: Player): void {
+    if (p.next === null) return;
+    this.release(p);
+    p.team = p.tally.team = p.next;
+    p.next = null;
+    this.playersChanged = true;
+  }
+
+  /** Returns true once more than half of the others, and at least two, want this player gone. */
+  voteRemove(by: number, target: number): boolean {
+    if (by === target || !this.players.has(by) || !this.players.has(target)) return false;
+    const votes = this.votes.get(target) ?? new Set();
+    votes.add(by);
+    this.votes.set(target, votes);
+    this.playersChanged = true;
+    return votes.size >= 2 && votes.size > (this.players.size - 1) / 2;
   }
 
   playerList(): PlayerInfo[] {
-    return [...this.players.values()].map(({ id, name, team }) => ({ id, name, team }));
+    return [...this.players.values()].map(({ id, next, tally }) => ({
+      ...tally,
+      id,
+      next,
+      votes: this.votes.get(id)?.size ?? 0,
+    }));
   }
 
   queueInput(playerId: number, input: Input, view: number): void {
@@ -202,11 +305,12 @@ export class World {
   }
 
   setAiInputs(playerId: number, inputs: { id: number; input: Input }[]): void {
-    if (playerId !== this.host) return;
-    this.hostHeardAt = this.tick;
+    this.hosts.forEach((host, team) => {
+      if (host === playerId) this.hostHeardAt[team] = this.tick;
+    });
     for (const { id, input } of inputs) {
       const s = this.soldiers[id];
-      if (!s || s.controller !== NOBODY) continue;
+      if (!s || s.controller !== NOBODY || this.hosts[s.team] !== playerId) continue;
       s.aiInput = input;
       s.aiInputTick = this.tick;
     }
@@ -279,15 +383,29 @@ export class World {
 
   // -- AI host ---------------------------------------------------------------
 
-  private setHost(id: number): void {
-    this.host = id;
-    this.hostSince = this.tick;
-    this.hostHeardAt = this.tick;
+  private setHost(team: Team, id: number): void {
+    this.hosts[team] = id;
+    this.hostSince[team] = this.tick;
+    this.hostHeardAt[team] = this.tick;
+  }
+
+  /** Who may run a side's AI: that side's own players, or anyone while it has none. */
+  private candidates(team: Team): Player[] {
+    const all = [...this.players.values()];
+    const own = all.filter((p) => p.team === team);
+    return this.mode === "versus" && own.length > 0 ? own : all;
+  }
+
+  private assignHosts(): void {
+    for (const team of [0, 1] as const) {
+      const pool = this.candidates(team);
+      if (!pool.some((p) => p.id === this.hosts[team])) this.setHost(team, this.pickHost(pool));
+    }
   }
 
   /** Longest-connected player who is still sending input, ignoring `except` when possible. */
-  private pickHost(except = NOBODY): number {
-    const ranked = [...this.players.values()].sort((a, b) => {
+  private pickHost(pool: Player[], except = NOBODY): number {
+    const ranked = pool.sort((a, b) => {
       const quiet = (p: Player) =>
         (p.id === except ? 2 : 0) + (this.tick - p.heardAt > HOST_SILENCE_TICKS ? 1 : 0);
       return quiet(a) - quiet(b) || a.joined - b.joined || a.id - b.id;
@@ -297,15 +415,37 @@ export class World {
 
   private checkHost(): void {
     // A hidden browser tab stops sending AI, so hand the job to someone who is still active.
-    const silent = this.tick - this.hostHeardAt > HOST_SILENCE_TICKS;
-    if (!silent || this.players.size < 2 || this.tick - this.hostSince <= HOST_SILENCE_TICKS) return;
-    this.setHost(this.pickHost(this.host));
+    for (const team of [0, 1] as const) {
+      const pool = this.candidates(team);
+      const silent = this.tick - this.hostHeardAt[team] > HOST_SILENCE_TICKS;
+      if (!silent || pool.length < 2 || this.tick - this.hostSince[team] <= HOST_SILENCE_TICKS) continue;
+      this.setHost(team, this.pickHost(pool, this.hosts[team]));
+    }
   }
 
   // -- Rounds ----------------------------------------------------------------
 
+  private startMatch(): void {
+    this.score = [0, 0];
+    this.over = false;
+    this.matchRound = 0;
+    this.matchStartTick = this.tick;
+    this.tallies.clear();
+    for (const p of this.players.values()) {
+      p.tally = { name: p.name, team: p.team, kills: 0, downs: 0, revives: 0 };
+      this.tallies.set(p.id, p.tally);
+    }
+    this.playersChanged = true;
+  }
+
   private startRound(): void {
+    if (this.over) this.startMatch();
     this.round++;
+    this.matchRound++;
+    this.roundStartTick = this.tick;
+    for (const p of this.players.values()) this.changeSide(p);
+    this.assignHosts();
+    this.sightings.reset();
     this.phase = "playing";
     this.soldiers = [];
     this.history = [];
@@ -350,7 +490,8 @@ export class World {
   }
 
   private addSquad(team: Team): void {
-    const spawn = this.map.spawns[team];
+    // Sides swap ends every round, because maps aren't symmetrical.
+    const spawn = this.map.spawns[(team + this.matchRound - 1) % 2];
     SQUAD_ROLES.forEach((role, i) =>
       this.addSoldier(team, role, SQUAD_NAMES[team][i], spawn.x + (i - 1.5) * SQUAD_SPACING, spawn.z, spawn.yaw),
     );
@@ -418,6 +559,7 @@ export class World {
     this.burnFuses();
     this.dropFinishedMarks();
     this.remember();
+    if (this.mode === "versus") this.sightings.update(this.soldiers, this.tick);
     if (this.phase === "playing") this.checkRoundEnd();
   }
 
@@ -431,7 +573,8 @@ export class World {
       p.credit--;
       p.ack = input.seq;
       const s = p.soldier === null ? null : this.soldiers[p.soldier];
-      if (s?.life === Life.Active) this.applyInput(s, input, view);
+      // Inputs still on their way from the last round would turn the soldier away from where the new one starts.
+      if (s?.life === Life.Active && view >= this.roundStartTick) this.applyInput(s, input, view);
     }
   }
 
@@ -504,6 +647,7 @@ export class World {
       patient.body.stance = Stance.Crouch;
       patient.body.knock = RISE_TIME;
       this.events.push({ k: "revived", id: patient.id, by: s.id });
+      this.count(s, "revives");
     }
     return true;
   }
@@ -667,6 +811,15 @@ export class World {
     this.fleet.eject(s);
     Object.assign(s.body, { vx: 0, vz: 0, buttons: 0, lean: 0, twist: 0, tilt: 0, stagger: 0, knock: 0, windup: 0, coverX: 0, coverZ: 0 });
     this.events.push({ k: "down", id: s.id, by: by.id, dead, zone });
+    this.count(s, "downs");
+    if (by.team !== s.team) this.count(by, "kills");
+  }
+
+  private count(s: Soldier, what: "kills" | "downs" | "revives"): void {
+    const p = this.players.get(s.controller);
+    if (!p) return;
+    p.tally[what]++;
+    this.playersChanged = true;
   }
 
   private remember(): void {
@@ -694,11 +847,36 @@ export class World {
   }
 
   private checkRoundEnd(): void {
-    const standing = (t: Team) => this.soldiers.some((s) => s.team === t && s.life === Life.Active);
+    const standing = (t: Team) => this.soldiers.filter((s) => s.team === t && s.life === Life.Active).length;
     const [a, b] = [standing(0), standing(1)];
-    if (a && b) return;
-    this.phase = a ? "won0" : "won1";
+    if (a > 0 && b > 0 && this.secondsLeft() !== 0) return;
     this.roundEndTick = this.tick + ROUND_BREAK_TICKS;
+    if (this.mode === "coop") {
+      this.phase = a > 0 ? "won0" : "won1";
+      this.over = true;
+      return;
+    }
+    // When time runs out, the side with more soldiers standing takes the round.
+    this.phase = a > b ? "won0" : b > a ? "won1" : "draw";
+    if (a !== b) this.score[a > b ? 0 : 1]++;
+    this.over = Math.max(...this.score) >= ROUNDS_TO_WIN || this.matchRound >= MAX_ROUNDS;
+  }
+
+  /** Seconds left in the round, or null when it isn't timed. */
+  secondsLeft(): number | null {
+    if (this.mode !== "versus") return null;
+    return Math.max(0, ROUND_SECONDS - Math.floor((this.tick - this.roundStartTick) / TICK_RATE));
+  }
+
+  /** The finished match, while its last round's banner is showing. */
+  result(): Result | null {
+    if (!this.over) return null;
+    const [a, b] = this.score;
+    const winner = this.mode === "coop" ? (this.phase === "won0" ? 0 : 1) : a === b ? null : a > b ? 0 : 1;
+    const tallies = new Map(
+      [...this.tallies].filter(([id, t]) => this.players.has(id) || t.kills + t.downs + t.revives > 0),
+    );
+    return { winner, score: [a, b], seconds: Math.round((this.tick - this.matchStartTick) / TICK_RATE), tallies };
   }
 
   // -- Snapshots -------------------------------------------------------------
@@ -709,8 +887,42 @@ export class World {
     return e;
   }
 
-  rows(): SoldierRow[] {
-    return this.soldiers.map((s) => [
+  /** The side a player's view is limited to, or null for someone who may see everything. */
+  viewOf(playerId: number): Team | null {
+    const team = this.players.get(playerId)?.team;
+    if (this.mode !== "versus" || team === undefined) return null;
+    // Running the other side's AI takes a full view. That only happens while nobody plays on that side.
+    return this.hosts[other(team)] === playerId ? null : team;
+  }
+
+  /** Every soldier, with enemies that `view` can't see blanked out. */
+  rows(view: Team | null = null): SoldierRow[] {
+    return this.soldiers.map((s) =>
+      view === null || s.team === view || s.life !== Life.Active || this.sightings.sees(view, s.id, this.tick)
+        ? this.fullRow(s)
+        : [s.id, 0, 0, 0, 0, 0, 0, s.life, 0, 0, s.controller, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    );
+  }
+
+  /** Enemies near a player but out of sight, as roughly as the threat ring shows them. */
+  heardBy(playerId: number): HeardRow[] {
+    const view = this.viewOf(playerId);
+    const mine = this.players.get(playerId)?.soldier ?? null;
+    if (view === null || mine === null) return [];
+    const me = this.soldiers[mine].body;
+    const out: HeardRow[] = [];
+    for (const s of this.soldiers) {
+      if (s.team === view || s.life !== Life.Active || this.sightings.sees(view, s.id, this.tick)) continue;
+      const d = distance2d(s.body, me);
+      if (d > HEARING) continue;
+      const turn = Math.atan2(me.x - s.body.x, me.z - s.body.z) / (Math.PI / 4);
+      out.push([(Math.round(turn) + 8) % 8, Math.ceil(d / 11) * 11]);
+    }
+    return out;
+  }
+
+  private fullRow(s: Soldier): SoldierRow {
+    return [
       s.id,
       round(s.body.x, 3),
       round(s.body.y, 3),
@@ -732,7 +944,8 @@ export class World {
       round(s.body.fall, 2),
       round(s.body.coverX, 2),
       round(s.body.coverZ, 2),
-    ]);
+      1,
+    ];
   }
 
   carState(playerId: number): VehicleState | null {
@@ -740,14 +953,14 @@ export class World {
     return soldier === null ? null : this.fleet.carOf(soldier);
   }
 
-  /** Orders a player should know about: their team's, or everyone's for the AI host. */
+  /** Orders a player should know about: their team's, and those of any side whose AI they run. */
   orderRows(playerId: number): OrderRow[] {
     const team = this.players.get(playerId)?.team;
     const out: OrderRow[] = [];
     for (const s of this.soldiers) {
       const { kind, by, x, z } = s.order;
       if (kind === "follow" && by === NOBODY) continue;
-      if (s.team === team || playerId === this.host) out.push([s.id, ORDERS.indexOf(kind), by, x, z]);
+      if (s.team === team || playerId === this.hosts[s.team]) out.push([s.id, ORDERS.indexOf(kind), by, x, z]);
     }
     return out;
   }
@@ -766,6 +979,8 @@ export class World {
     return { ...this.soldiers[p.soldier].body, id: p.soldier, ack: p.ack };
   }
 }
+
+const other = (team: Team): Team => (team === 0 ? 1 : 0);
 
 const followOrder = (by: number) => ({ kind: "follow" as Order, by, x: 0, z: 0 });
 

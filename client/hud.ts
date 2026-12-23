@@ -1,16 +1,10 @@
 import type { Order, PlayerInfo, RosterEntry, SoldierRow, Team } from "../shared/protocol";
-import { type Body, Life, MAX_HP, type Role, WEAPONS } from "../shared/soldier";
-import type { SoldierState } from "./soldier-view";
+import { type Body, Life, type LifeId, MAX_HP, type Role, WEAPONS } from "../shared/soldier";
+import { find } from "./dom";
 
 const ROLE: Record<Role, string> = { assault: "Assault", gunner: "Gunner", sniper: "Sniper", medic: "Medic" };
 const ORDER: Record<Order, string> = { follow: "Following", hold: "Holding", go: "To marker" };
 const STANCE = ["Standing", "Crouched", "Prone"];
-
-function find<T extends HTMLElement>(id: string): T {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`Missing #${id}`);
-  return el as T;
-}
 
 function setText(el: HTMLElement, text: string): void {
   if (el.textContent !== text) el.textContent = text;
@@ -29,6 +23,7 @@ export class Hud {
   private readonly reticle = find("reticle");
   private readonly hitmark = find("hitmark");
   private readonly objective = find("objective");
+  private readonly score = find("score");
   private readonly link = find("link");
   private readonly feed = find("feed");
   private readonly banner = find("banner");
@@ -123,7 +118,8 @@ export class Hud {
     setText(this.stance, `Condition ${Math.round(hp * 100)}%`);
   }
 
-  setStatus(objective: string, link: string): void {
+  setStatus(objective: string, score: string, link: string): void {
+    setText(this.score, score);
     setText(this.objective, objective);
     setText(this.link, link);
   }
@@ -150,7 +146,7 @@ export class Hud {
   }
 
   /** Round indicator: segments light toward nearby enemies, the centre when one is very close. */
-  drawThreat(self: { x: number; z: number; yaw: number } | null, enemies: SoldierState[]): void {
+  drawThreat(self: { x: number; z: number; yaw: number } | null, enemies: { x: number; z: number; life: LifeId }[]): void {
     const g = this.ring;
     const c = 66;
     const lit = new Array<number>(8).fill(0);

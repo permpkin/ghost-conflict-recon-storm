@@ -8,11 +8,11 @@
   },
   "scripts": {
     "dev": "vite",
-    "dev:server": "npm run db && wrangler dev",
+    "dev:server": "npm run db && wrangler dev --var TEST_ACCOUNTS:true",
     "db": "wrangler d1 migrations apply DB --local",
     "start": "vite build && npm run dev:server",
     "build": "vite build",
-    "deploy": "vite build && wrangler deploy",
+    "deploy": "npm run typecheck && npm test && vite build && wrangler d1 migrations apply DB --remote && wrangler deploy",
     "typecheck": "tsc --noEmit && tsc --noEmit -p worker",
     "test": "vitest run",
     "test:online": "ONLINE_URL=ws://localhost:8787 vitest run test/online.test.ts"

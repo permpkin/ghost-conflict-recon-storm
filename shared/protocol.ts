@@ -18,7 +18,14 @@ export type Mode = "coop" | "versus";
 export type Team = 0 | 1;
 export type Order = "follow" | "hold" | "go";
 export const ORDERS: readonly Order[] = ["follow", "hold", "go"];
-export type Phase = "playing" | "won0" | "won1";
+export type Phase = "playing" | "won0" | "won1" | "draw";
+export const TEAM_NAMES = ["Alpha", "Bravo"] as const;
+export const TEAM_SIZE = 4;
+
+/** A versus match goes to the first side to win this many rounds, or the leader after `MAX_ROUNDS`. */
+export const ROUNDS_TO_WIN = 3;
+export const MAX_ROUNDS = 7;
+export const ROUND_SECONDS = 300;
 
 /** Id used where no player is meant, such as an AI soldier's controller. */
 export const NOBODY = 0;
@@ -37,21 +44,76 @@ export interface RosterEntry {
   zone?: { x: number; z: number; radius: number };
 }
 
-export interface PlayerInfo {
-  id: number;
+/** What a player has done in the current match. */
+export interface Tally {
   name: string;
   team: Team;
+  kills: number;
+  /** Times this player went down. */
+  downs: number;
+  revives: number;
+}
+
+export interface PlayerInfo extends Tally {
+  id: number;
+  /** Side this player moves to when the next round starts. */
+  next: Team | null;
+  /** How many others want this player removed. */
+  votes: number;
+}
+
+/** A finished match. In co-op, team 0 is the squad and every mission is a match. */
+export interface MatchSummary {
+  id: string;
+  mode: Mode;
+  map: string;
+  open: boolean;
+  ended: number;
+  seconds: number;
+  winner: Team | null;
+  score: [number, number];
+  players: Tally[];
+  /** Index of the reader in `players`. */
+  you: number | null;
+}
+
+/** One public match that is running now. */
+export interface RoomInfo {
+  room: string;
+  mode: Mode;
+  map: string;
+  players: number;
+  max: number;
+  round: number;
+  score: [number, number];
+}
+
+/**
+ * Why someone is connecting. `private` and `public` open the match when nobody is there yet.
+ * `listed` comes from the public list and only joins a match that is still running.
+ */
+export const VISITS = ["private", "public", "listed"] as const;
+export type Visit = (typeof VISITS)[number];
+
+export interface Me {
+  account: { name: string } | null;
+  /** Ways to sign in that this server is set up for. */
+  providers: { id: string; label: string }[];
 }
 
 /**
  * [id, x, y, z, yaw, pitch, stance, life, buttons, hp, controller, reloading, useProgress,
- *  lean, twist, tilt, stagger, knock, fall, coverX, coverZ]
+ *  lean, twist, tilt, stagger, knock, fall, coverX, coverZ, seen]
+ * When `seen` is 0 our side can't see this enemy, and everything except id, life and controller is blank.
  */
 export type SoldierRow = [
   number, number, number, number, number, number,
   StanceId, LifeId, number, number, number, 0 | 1, number,
-  number, number, number, number, number, number, number, number,
+  number, number, number, number, number, number, number, number, 0 | 1,
 ];
+
+/** Rough direction in eighths of a turn and distance in metres of an enemy nearby but out of sight. */
+export type HeardRow = [number, number];
 
 /** [id, kind, x, y, z, qx, qy, qz, qw, steer, hp 0-1, status, soldier in each seat] */
 export type VehicleRow = [
@@ -103,16 +165,24 @@ export interface OwnState extends Body {
 }
 
 export type ServerMessage =
-  | { t: "welcome"; you: number; room: string; mode: Mode; tick: number; map: MapFile }
+  | { t: "welcome"; you: number; room: string; mode: Mode; open: boolean; invite: string; tick: number; map: MapFile }
   | { t: "roster"; round: number; soldiers: RosterEntry[] }
   /** All damage so far. Follows every roster. */
   | { t: "scenery"; rows: SceneryRow[] }
   | { t: "players"; players: PlayerInfo[] }
+  | { t: "result"; match: MatchSummary }
+  | { t: "notice"; text: string }
   | {
       t: "snap";
       tick: number;
-      host: number;
+      /** The player whose browser runs the AI, for each side. */
+      hosts: [number, number];
       phase: Phase;
+      score: [number, number];
+      /** This round decided the match. */
+      over: boolean;
+      /** Seconds left in the round, or null when it isn't timed. */
+      left: number | null;
       s: SoldierRow[];
       g: GrenadeRow[];
       e: GameEvent[];
@@ -120,8 +190,9 @@ export type ServerMessage =
       me: OwnState | null;
       /** The vehicle this player is driving. */
       car: VehicleState | null;
-      /** Orders for our own team. The host gets both teams, because it runs all the AI. */
+      /** Orders for our own team, and for any team whose AI we run. */
       orders: OrderRow[];
+      heard: HeardRow[];
       marks: Mark[];
     };
 
@@ -130,7 +201,11 @@ export type ClientMessage =
   | { t: "ai"; inputs: { id: number; input: Input }[] }
   | { t: "switch"; id: number }
   | { t: "order"; order: "follow" | "hold"; to: number | null }
-  | { t: "mark"; x: number; y: number; z: number; to: number | null };
+  | { t: "mark"; x: number; y: number; z: number; to: number | null }
+  | { t: "team"; team: Team }
+  /** Vote to remove a player. */
+  | { t: "remove"; id: number }
+  | { t: "report"; id: number };
 
 /** One entry in the list of saved maps. */
 export interface MapInfo {
@@ -141,12 +216,18 @@ export interface MapInfo {
   size: number;
   enemies: number;
   updated: number;
+  /** Belongs to the account asking. */
+  mine: boolean;
+  /** Belongs to an account, so only that account can change it. */
+  owned: boolean;
 }
 
 /** What a browser keeps after saving a map. The key allows changing it later. */
 export interface SavedMap {
   id: string;
   key: string;
+  /** In the public list, because it belongs to an account. */
+  listed: boolean;
 }
 
 // -- Validation. Everything from a socket is untrusted. ----------------------
@@ -223,6 +304,11 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return isPosition(m.x) && isPosition(m.y) && isPosition(m.z) && isRecipient(m.to)
         ? { t: "mark", x: m.x, y: m.y, z: m.z, to: m.to }
         : null;
+    case "team":
+      return m.team === 0 || m.team === 1 ? { t: "team", team: m.team } : null;
+    case "remove":
+    case "report":
+      return isId(m.id) ? { t: m.t, id: m.id } : null;
     default:
       return null;
   }

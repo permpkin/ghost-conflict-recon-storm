@@ -222,7 +222,7 @@ export class Debris {
         this.soldiers[i] = body;
       }
       const at = body.translation();
-      const upright = s.life === Life.Active && eyeHeight(s.stance) > 0.5;
+      const upright = !s.hidden && s.life === Life.Active && eyeHeight(s.stance) > 0.5;
       body.setEnabled(upright);
       // A respawn or soldier switch is a jump, not a kick.
       if (Math.hypot(at.x - s.x, at.y - y, at.z - s.z) > 2) body.setTranslation({ x: s.x, y, z: s.z }, true);

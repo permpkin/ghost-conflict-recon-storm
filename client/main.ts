@@ -5,7 +5,16 @@ import { type GameMap, raycastWorld } from "../shared/map";
 import { buildMap } from "../shared/map-build";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
 import { aimDirection, angleDelta, damp, pointAlong } from "../shared/math";
-import { type GameEvent, type GrenadeRow, isRoomCode, type Mode, type OwnState, type RosterEntry, type Team } from "../shared/protocol";
+import {
+  type GameEvent,
+  type GrenadeRow,
+  isRoomCode,
+  type MapInfo,
+  type OwnState,
+  type RosterEntry,
+  type Team,
+  TEAM_NAMES,
+} from "../shared/protocol";
 import {
   type Body,
   Button,
@@ -23,15 +32,17 @@ import {
 import { headingOf } from "../shared/quat";
 import { isOverturned, seatPoint, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
 import { cellBox, Scenery } from "../shared/scenery";
+import { Board } from "./board";
 import { Controls } from "./controls";
 import { Effects } from "./effects";
 import { GrenadeView } from "./grenades";
 import { Hud } from "./hud";
 import { DrivePredictor, quat } from "./driving";
-import { Connection } from "./net";
+import { Menu } from "./menu";
+import { Connection, type JoinOptions } from "./net";
 import { SquadOrders } from "./orders";
 import { Predictor } from "./prediction";
-import { fetchMap, fillMapMenu } from "./maps";
+import { fetchMap, fillMapMenu, reportMap } from "./maps";
 import { buildScene, disposeScene, moveSun } from "./scene";
 import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
@@ -188,7 +199,7 @@ function onEvents(events: GameEvent[]): void {
       case "shot": {
         const view = views[e.id];
         const mine = e.id === predictor.soldier;
-        const from = view ? view.muzzleWorld() : new THREE.Vector3(...e.from);
+        const from = view?.group.visible ? view.muzzleWorld() : new THREE.Vector3(...e.from);
         const to = new THREE.Vector3(...e.to);
         if (!mine) {
           view?.fired();
@@ -476,18 +487,44 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   const armed = driving ? null : own;
   hud.updateWeapon(own && mine !== null ? (roster(mine)?.role ?? null) : null, armed, cam.fov, armed ? reticleOffset(armed) : null);
   if (driving) hud.updateDriving(VEHICLES[ride.kind].name, carViews[ride.id]?.speed ?? 0, net.latest.v[ride.id][10]);
-  hud.drawThreat(own && { ...own, yaw: controls.yaw }, states.filter((_, i) => roster(i)?.team !== team));
-  hud.setStatus(`Enemies left: ${enemies}`, `Room ${net.room}, ${net.players.length} online`);
+  const foes = states.filter((s, i) => roster(i)?.team !== team && !s.hidden);
+  const heard = own ? net.heard.map(([turn, d]) => heardSpot(own, turn, d)) : [];
+  hud.drawThreat(own && { ...own, yaw: controls.yaw }, [...foes, ...heard]);
+  hud.setStatus(`Enemies left: ${enemies}`, scoreLine(), `Room ${net.room}, ${net.players.length} online`);
   hud.setBanner(
-    phase === "playing" ? (own ? "" : "You're down. Waiting for a revive") : phase === `won${team}` ? "Area secured" : "Squad lost",
+    phase === "playing" ? (own ? "" : "You're down. Waiting for a revive") : roundBanner(team),
   );
+  board.update({ free: !controls.captured, held: controls.scoreboard });
   const danger = own && thrown.some(([, x, , z]) => Math.hypot(x - own.x, z - own.z) < GRENADE_BLAST.radius + 1);
   hud.setPrompt(danger ? "Grenade!" : promptFor(own, mine));
 }
 
+/** Where to light the threat ring for an enemy we only know roughly. */
+function heardSpot(own: Body, turn: number, d: number) {
+  const a = (turn * Math.PI) / 4;
+  return { x: own.x - Math.sin(a) * d, z: own.z - Math.cos(a) * d, life: Life.Active };
+}
+
+function scoreLine(): string {
+  if (net?.mode !== "versus" || !net.latest) return "";
+  const { score, left } = net.latest;
+  const clock = left === null ? "" : `   ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  return `${TEAM_NAMES[0]} ${score[0]}   ${TEAM_NAMES[1]} ${score[1]}${clock}`;
+}
+
+function roundBanner(team: Team): string {
+  if (!net?.latest) return "";
+  const { phase, over, score } = net.latest;
+  if (net.mode === "coop") return phase === "won0" ? "Area secured" : "Squad lost";
+  if (over && score[0] === score[1]) return "Match drawn";
+  if (over) return score[team] > score[team === 0 ? 1 : 0] ? "Match won" : "Match lost";
+  return phase === "draw" ? "Round drawn" : phase === `won${team}` ? "Round won" : "Round lost";
+}
+
 function promptFor(own: Body | null, mine: number | null): string {
   if (!own || mine === null || !net?.latest) return "";
-  if (!controls.captured) return "Click to take control";
+  // The panel with the way back in is open.
+  if (!controls.captured) return "";
   const ride = currentRide(mine);
   if (ride) {
     const row = net.latest.v[ride.id];
@@ -535,17 +572,40 @@ function randomRoom(): string {
 function showMenu(message: string): void {
   menu.hidden = false;
   hud.show(false);
+  board.reset();
   notice.textContent = message;
   controls.enabled = false;
   document.exitPointerLock();
 }
 
-function join(mode: Mode, room: string, name: string, mapId: string): void {
+/** Address that brings a friend straight into this match, without an account. */
+function inviteLink(connection: Connection, map: string): string {
+  const query = new URLSearchParams({ room: connection.room, mode: connection.mode });
+  if (map) query.set("map", map);
+  if (connection.open) query.set("invite", connection.invite);
+  return `${location.origin}/?${query}`;
+}
+
+function join(choice: Omit<JoinOptions, "name" | "team" | "invite"> & Partial<JoinOptions>): void {
+  localStorage.setItem("name", nameField.value);
+  sound.unlock();
+  controls.capture();
   net?.close();
   notice.textContent = "";
+  board.reset();
   const connection: Connection = new Connection(
-    { mode, room, name, map: mapId },
+    { name: nameField.value, team: null, invite: "", ...choice },
     {
+      welcome() {
+        shareLink = inviteLink(connection, choice.map);
+        roomField.value = connection.room;
+        history.replaceState(null, "", shareLink);
+      },
+      result(match) {
+        menuPanel.remember(match);
+        board.finished(match);
+      },
+      notice: (text) => hud.addFeed(text),
       map(file) {
         changeMap(buildMap(file));
         return scenery;
@@ -568,14 +628,71 @@ function join(mode: Mode, room: string, name: string, mapId: string): void {
   hud.show(true);
   controls.enabled = true;
   controls.stance = Stance.Stand;
-  history.replaceState(null, "", `?${new URLSearchParams({ room, mode, map: mapId })}`);
+}
+
+let shareLink = "";
+
+const board = new Board({
+  net: () => net,
+  resume: () => controls.capture(),
+  leave() {
+    net?.close();
+    net = null;
+    clearViews();
+    predictor.reconcile(null);
+    orders.reset();
+    showMenu("");
+  },
+  link: () => shareLink,
+});
+
+const menuPanel = new Menu({
+  notice: (text) => (notice.textContent = text),
+  joinListed: ({ room, mode }) => join({ room, mode, map: "", visit: "listed" }),
+  openPublic: () => join({ ...chosen(), room: randomRoom(), visit: "public" }),
+});
+
+/** What the first tab says. */
+function chosen(): Omit<JoinOptions, "room" | "name" | "invite"> {
+  const data = new FormData(menu);
+  const team = data.get("team");
+  const mode = data.get("mode") === "versus" ? "versus" : "coop";
+  return {
+    mode,
+    map: mapField.value,
+    visit: data.get("visit") === "public" ? "public" : "private",
+    team: mode === "versus" && team ? (Number(team) as Team) : null,
+  };
 }
 
 roomField.value = query.get("room")?.toUpperCase() ?? randomRoom();
 nameField.value = localStorage.getItem("name") ?? "";
 if (query.get("mode") === "versus") menu.querySelector<HTMLInputElement>('[value="versus"]')!.checked = true;
 
-fillMapMenu(mapField, linkedMap).catch((error: unknown) => {
+const sides = document.querySelector<HTMLElement>("#sides")!;
+const showSides = () => (sides.hidden = chosen().mode !== "versus");
+menu.addEventListener("change", showSides);
+showSides();
+
+let savedMaps: MapInfo[] = [];
+const reportButton = document.querySelector<HTMLButtonElement>("#report-map")!;
+const showReport = () => {
+  const map = savedMaps.find((m) => m.id === mapField.value);
+  reportButton.hidden = !map || map.mine || menuPanel.me.account === null;
+};
+reportButton.addEventListener("click", () => {
+  reportMap(mapField.value).then(
+    () => (notice.textContent = "Thanks. The map was reported."),
+    (error: unknown) => (notice.textContent = error instanceof Error ? error.message : "The report couldn't be sent."),
+  );
+});
+mapField.addEventListener("change", showReport);
+menuPanel.loadAccount().then(showReport, (error: unknown) => console.error("Couldn't load the account", error));
+
+fillMapMenu(mapField, linkedMap).then((maps) => {
+  savedMaps = maps;
+  showReport();
+}, (error: unknown) => {
   console.error("Couldn't list saved maps", error);
   notice.textContent = "Saved maps couldn't be loaded. The built-in maps still work.";
 });
@@ -598,10 +715,7 @@ menu.addEventListener("submit", (e) => {
     notice.textContent = "Room codes are 4 to 12 letters or numbers.";
     return;
   }
-  localStorage.setItem("name", nameField.value);
-  sound.unlock();
-  controls.capture();
-  join(new FormData(menu).get("mode") === "versus" ? "versus" : "coop", room, nameField.value, mapField.value);
+  join({ ...chosen(), room, invite: query.get("invite") ?? "" });
 });
 
 function resize(): void {

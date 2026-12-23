@@ -21,8 +21,8 @@ terminals and open http://localhost:5173.
 
 | Command | What it checks |
 | --- | --- |
-| `npm test` | Game rules, maps, message validation and AI |
-| `npm run test:online` | Eight real connections against a running local server |
+| `npm test` | Game rules, maps, message validation, AI and sign-in |
+| `npm run test:online` | Real connections, accounts, public matches and maps against a running local server |
 | `npm run typecheck` | Client, shared and Worker code |
 
 ## How it works
@@ -31,10 +31,51 @@ terminals and open http://localhost:5173.
 - `worker/` has one Durable Object per room. It owns movement, hits, health and rounds, at 30 ticks per second.
 - `client/` draws the game, predicts your own soldier and blends everyone else between snapshots.
 
-The first player in a room is the **host**. Their browser runs the AI and sends an input for each AI
-soldier, in the same form a player would. The server still applies those inputs, so a host can't
-fake hits or health. If the host leaves or hides their tab, another player's browser takes over and
-the round continues.
+Each side has a **host**, the player on that side who has been there longest. Their browser runs the AI for
+their side and sends an input for each AI soldier, in the same form a player would. The server still applies
+those inputs, so a host can't fake hits or health. If a host leaves or hides their tab, another player on that
+side takes over and the round continues. While a side has no players, the other side's host runs its AI.
+
+## Versus
+
+- First side to win 3 rounds takes the match, or whoever leads after 7. A round lasts up to 5 minutes, then the
+  side with more soldiers standing wins it. Sides swap ends every round. The numbers are in `shared/protocol.ts`.
+- Players pick a side when they join, or change it from the Esc panel. A change waits for the next round when
+  there are opponents over there to spy on. Public matches keep the sides even.
+- `shared/sight.ts` works out which enemies each side can see. The server blanks out the rest, so a modified
+  client can't show them. The threat ring gets only a rough direction and distance for enemies out of sight.
+
+## Friends, public matches and accounts
+
+- **Friends** join with the link or room code and never need an account.
+- **Public matches** are listed in D1 (`rooms`) and need an account. Their invite link carries a key that also
+  lets in friends without one.
+- **Sign-in** is set up in `worker/providers.ts`. Discord and Google are ready and appear once their client id
+  and secret are set. To add another, add an entry there. Only the provider's user id and display name are kept.
+- **History:** matches with a signed-in player are saved in D1. Guests keep their own list in the browser.
+- **Bad behaviour:** more than half of the others, and at least two, can vote a player out. Players with accounts can report
+  each other, and a map leaves the public list after three reports. To see reports and ban an account:
+
+  ```sh
+  npx wrangler d1 execute DB --remote --command "SELECT target, name, COUNT(*) AS reports FROM reports WHERE kind = 'player' GROUP BY target ORDER BY reports DESC"
+  npx wrangler d1 execute DB --remote --command "UPDATE accounts SET banned_at = unixepoch() * 1000 WHERE id = '<target>'"
+  ```
+
+`npm start` offers a test account in place of Discord. It works only on localhost and is never deployed.
+
+## Put it online
+
+1. `npx wrangler login`
+2. `npx wrangler d1 create ghost-conflict` and let it add the id to `wrangler.jsonc` under the `DB` binding.
+3. `npx wrangler r2 bucket create ghost-conflict-maps`
+4. `npm run deploy`. Friends can play from here on.
+5. For public matches, create an application at https://discord.com/developers/applications. Under OAuth2, add
+   the redirect `https://<your address>/auth/discord/callback`. Then set its two values:
+
+   ```sh
+   npx wrangler secret put DISCORD_CLIENT_ID
+   npx wrangler secret put DISCORD_CLIENT_SECRET
+   ```
 
 ## Maps
 
@@ -45,8 +86,9 @@ vehicles. Work in progress is kept in the browser until you save.
   can be placed and which solids each item is made of. `shared/map-build.ts` turns a file into the world, levels
   the ground under buildings, and lists what makes a map unplayable.
 - **Built-in maps** are in `shared/maps/`, in the same format, so the editor can open them.
-- **Storage:** `worker/maps.ts` keeps files in R2 and the list in D1. The browser that saves a map gets a key,
-  and only that key can change or delete it. The `owner` column is for accounts, which don't exist yet.
+- **Storage:** `worker/maps.ts` keeps files in R2 and the list in D1. A map saved while signed in
+  belongs to that account and is listed for everyone. A guest's map is unlisted, and only the browser that saved
+  it can change it. Saving it again while signed in claims it for the account.
 - **In a match:** the first player in a room picks the map. The server sends it to everyone who joins.
 - **Time of day and landscape** set the light, sky and fog in `client/atmosphere.ts`, and how far AI can see.
 - **Water** slows soldiers and vehicles. Soldiers can't go deeper than 1.2 m.
@@ -91,7 +133,7 @@ crashes, damage and explosions.
 ## Current limits
 
 - A match lives in memory, so redeploying or restarting the server ends it.
-- Every client receives every soldier's position, and in versus the host's browser also runs the
-  other team's AI. Both need attention before public matches.
-- Anyone can save maps, limited only by a rate limit per address, and all saved maps are listed publicly.
+- Nothing stops a modified client from aiming for its player, or a host from aiming too well for their own AI.
+- While one side has no players, the other side's host sees everything, because it runs both sides' AI.
+- Discord sign-in has only been tested against a stand-in, and Google sign-in hasn't been tried.
 - All models, textures and sounds are generated placeholders.

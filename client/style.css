@@ -29,7 +29,9 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
     linear-gradient(-45deg, transparent 47%, #fff 47% 53%, transparent 53%);
 }
 #top { position: absolute; top: 14px; left: 18px; right: 18px; display: flex; justify-content: space-between; font-size: 15px; }
-#link { color: var(--glow); }
+#top span { flex: 1; }
+#score { white-space: pre; text-align: center; font-variant-numeric: tabular-nums; }
+#link { text-align: right; color: var(--glow); }
 #feed { position: absolute; top: 40px; right: 18px; margin: 0; padding: 0; list-style: none; text-align: right; font-size: 14px; }
 #banner { position: absolute; top: 24%; width: 100%; text-align: center; font-size: 32px; }
 #orders { position: absolute; left: 16px; bottom: 116px; font-size: 14px; color: var(--order); }
@@ -67,9 +69,46 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 #menu a { color: var(--glow); }
 #menu select, #menu input:not([type="radio"]) { display: block; width: 100%; margin-top: 6px; padding: 10px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); }
 #menu #room { text-transform: uppercase; }
-#menu button { padding: 12px; font: inherit; font-weight: 600; color: #14110c; background: var(--warn); border: 0; cursor: pointer; }
-#menu :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
-#notice { margin: 0; min-height: 1.3em; color: #f0a48f; }
+button { padding: 7px 12px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--glow); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { padding: 12px; font-weight: 600; color: #14110c; background: var(--warn); border-color: var(--warn); }
+#menu [type="submit"] { position: sticky; bottom: -20px; }
+button.quiet { align-self: start; padding: 0; font-size: 14px; background: none; border: 0; text-decoration: underline; }
+button[aria-pressed="true"] { border-color: var(--warn); color: var(--warn); }
+p.row { margin: 0; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#account { font-size: 14px; color: var(--glow); }
+#tabs button { flex: 1; padding-inline: 6px; white-space: nowrap; }
+.tab { display: flex; flex-direction: column; gap: 16px; }
+#public-note { margin: 0; }
+.room { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid rgb(111 151 173 / 0.45); }
+.room strong { overflow-wrap: anywhere; }
+.match { padding: 10px 0; border-top: 1px solid rgb(111 151 173 / 0.45); }
+#menu summary { cursor: pointer; }
+#menu .room small, #menu .match small { margin-top: 2px; font-size: 14px; color: var(--glow); }
+
+#board {
+  position: fixed; left: 50%; top: 50%; translate: -50% -50%; width: min(620px, calc(100% - 32px)); max-height: calc(100% - 32px);
+  overflow: auto; padding: 22px 26px; background: rgb(8 14 19 / 0.92); border: 1px solid var(--line); font-size: 15px;
+}
+#board h2 { margin: 0 0 14px; font-size: 24px; font-weight: 600; }
+#board-actions { display: grid; gap: 16px; margin-top: 18px; }
+#board-side { margin: 0; }
+#board-side button { margin-left: 6px; }
+#board-link { flex: 1; min-width: 0; padding: 8px 10px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); }
+#board label .row { margin-top: 6px; }
+.tally { width: 100%; border-collapse: collapse; font-size: 14px; }
+.tally th { padding: 4px 6px; text-align: left; font-weight: 400; color: var(--glow); }
+.tally td { padding: 5px 6px; border-top: 1px solid rgb(111 151 173 / 0.25); overflow-wrap: anywhere; }
+.tally .number { font-variant-numeric: tabular-nums; }
+.tally .side th { padding-top: 12px; font-weight: 600; color: inherit; }
+.tally .you td:first-child { color: var(--warn); }
+.tally button { padding: 3px 8px; font-size: 13px; }
+
+:is(#menu, #board) :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
+#notice { margin: 0; color: #f0a48f; }
+#notice:empty { display: none; }
 #menu dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }
 #menu dt { color: var(--glow); }
 #menu dd { margin: 0; }

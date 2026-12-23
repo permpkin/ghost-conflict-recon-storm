@@ -12,7 +12,7 @@
     <div id="hud" hidden>
       <div id="reticle"><i></i><i></i><i></i><i></i><b></b></div>
       <div id="hitmark"></div>
-      <div id="top"><span id="objective"></span><span id="link"></span></div>
+      <div id="top"><span id="objective"></span><span id="score"></span><span id="link"></span></div>
       <ol id="feed"></ol>
       <div id="banner" role="status"></div>
       <div id="prompt"></div>
@@ -27,19 +27,61 @@
         <div id="grenades"></div>
       </div>
     </div>
+    <section id="board" aria-label="Scoreboard" hidden>
+      <h2 id="board-title"></h2>
+      <div id="board-table"></div>
+      <div id="board-actions">
+        <p id="board-side"></p>
+        <label>Invite link <span class="row"><input id="board-link" readonly /><button type="button" id="board-copy">Copy</button></span></label>
+        <p class="row">
+          <button type="button" id="board-resume" class="primary">Back to the fight</button>
+          <button type="button" id="board-leave">Leave match</button>
+        </p>
+      </div>
+    </section>
     <form id="menu">
       <h1>Ghost Conflict<small>Recon Storm</small></h1>
+      <p id="account" class="row"></p>
       <label>Name <input id="name" maxlength="16" autocomplete="nickname" /></label>
-      <fieldset>
-        <legend>Mode</legend>
-        <label><input type="radio" name="mode" value="coop" checked /> Co-op, 1–4 players</label>
-        <label><input type="radio" name="mode" value="versus" /> Versus, 4 vs 4</label>
-      </fieldset>
-      <label>Map <select id="map"></select></label>
-      <label>Room code <input id="room" maxlength="12" autocomplete="off" spellcheck="false" /></label>
-      <button type="submit">Deploy</button>
-      <a href="/editor.html">Open the map editor</a>
+      <div id="tabs" class="row">
+        <button type="button" data-tab="play" aria-pressed="true">Play</button>
+        <button type="button" data-tab="public" aria-pressed="false">Public matches</button>
+        <button type="button" data-tab="history" aria-pressed="false">History</button>
+      </div>
       <p id="notice" role="alert"></p>
+      <div id="tab-play" class="tab">
+        <fieldset>
+          <legend>Mode</legend>
+          <label><input type="radio" name="mode" value="coop" checked /> Co-op, 1–4 players</label>
+          <label><input type="radio" name="mode" value="versus" /> Versus, 4 vs 4, first to 3 rounds</label>
+        </fieldset>
+        <fieldset id="sides" hidden>
+          <legend>Side</legend>
+          <label><input type="radio" name="team" value="" checked /> Whichever needs players</label>
+          <label><input type="radio" name="team" value="0" /> Alpha</label>
+          <label><input type="radio" name="team" value="1" /> Bravo</label>
+        </fieldset>
+        <fieldset>
+          <legend>Who can join</legend>
+          <label><input type="radio" name="visit" value="private" checked /> Friends with the link or room code</label>
+          <label><input type="radio" name="visit" value="public" disabled /> Anyone signed in</label>
+        </fieldset>
+        <label>Map <select id="map"></select></label>
+        <button type="button" id="report-map" class="quiet" hidden>Report this map</button>
+        <label>Room code <input id="room" maxlength="12" autocomplete="off" spellcheck="false" /></label>
+        <button type="submit" class="primary">Deploy</button>
+        <a href="/editor.html">Open the map editor</a>
+      </div>
+      <div id="tab-public" class="tab" hidden>
+        <p id="public-note"></p>
+        <button type="button" id="quick" class="primary" disabled>Quick match</button>
+        <div id="rooms"></div>
+      </div>
+      <div id="tab-history" class="tab" hidden>
+        <div id="history"></div>
+      </div>
+      <details>
+      <summary>Controls</summary>
       <dl>
         <dt>WASD</dt><dd>move</dd>
         <dt>Shift</dt><dd>sprint</dd>
@@ -55,7 +97,10 @@
         <dt>G</dt><dd>revive, heal (medic), get in or out of a vehicle</dd>
         <dt>R</dt><dd>reload</dd>
         <dt>Space</dt><dd>handbrake, or take the wheel</dd>
+        <dt>Hold V</dt><dd>scoreboard</dd>
+        <dt>Esc</dt><dd>invite link, change side, leave</dd>
       </dl>
+      </details>
     </form>
     <script type="module" src="/client/main.ts"></script>
   </body>

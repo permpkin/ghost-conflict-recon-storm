@@ -3,27 +3,37 @@ import { buildMap } from "../shared/map-build";
 import type { MapFile } from "../shared/map-file";
 import {
   MAX_MESSAGE_BYTES,
+  MAX_PLAYERS,
+  type MatchSummary,
   type Mode,
   parseClientMessage,
   type ServerMessage,
   SNAPSHOT_EVERY,
+  type Team,
 } from "../shared/protocol";
 import { TICK_RATE } from "../shared/soldier";
 import { World } from "../shared/world";
+import { newKey } from "./http";
 import type { Env } from "./index";
 import { loadMap } from "./maps";
+import { publishRoom, REFRESH_MS, saveMatch, saveReport, unpublishRoom } from "./records";
 
 const TICK_MS = 1000 / TICK_RATE;
 /** Inputs (30/s) plus AI (10/s) with headroom for jitter. */
 const MAX_MESSAGES_PER_SECOND = 90;
 /** A ticking match is billed while it runs, so drop players who walked away. */
 const IDLE_LIMIT_MS = 5 * 60_000;
+/** Shortest time between changes to the public list. */
+const PUBLISH_GAP_MS = 2_000;
 
 type Snapshot = Extract<ServerMessage, { t: "snap" }>;
-type Personal = Pick<Snapshot, "me" | "car" | "orders" | "marks">;
+type Personal = Pick<Snapshot, "me" | "car" | "orders" | "marks" | "heard">;
 
 interface Connection {
   id: number;
+  account: string | null;
+  /** Names this person again if they are removed and come back. */
+  person: string;
   windowStart: number;
   messages: number;
   activeAt: number;
@@ -42,6 +52,17 @@ export class Match extends DurableObject<Env> {
   private lastTime = 0;
   private owed = 0;
   private sentRound = 0;
+  /** Listed for strangers, who need an account to join. */
+  private open = false;
+  /** In the link players pass on, so friends can join a public match without an account. */
+  private invite = "";
+  private accounts = new Map<number, string>();
+  private readonly removed = new Set<string>();
+  private resultSent = false;
+  private listedAt = 0;
+  private listingChanged = false;
+  /** Runs list changes in order, so a late refresh can't bring back a match that ended. */
+  private listing: Promise<void> = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -53,13 +74,26 @@ export class Match extends DurableObject<Env> {
     const params = new URL(request.url).searchParams;
     const { 0: client, 1: server } = new WebSocketPair();
 
+    const [visit, account] = [params.get("visit"), params.get("account")];
+    const refuse = (code: number, reason: string) => this.refuse(client, server, code, reason);
+
     if (!this.world) {
+      if (visit === "listed") return refuse(4005, "That match has ended");
+      if (visit === "public" && !account) return refuse(4003, "Sign in to open a public match");
+      if (visit === "public" && params.has("banned")) return refuse(4003, "This account can't join public matches");
       const file = await loadMap(this.env, params.get("map") ?? "");
       // Someone else may have opened the match during the wait. Then theirs counts.
-      if (!this.world && !file) return this.refuse(client, server, 4004, "That map no longer exists");
-      if (!this.world && file) this.open(file, params);
+      if (!this.world && !file) return refuse(4004, "That map no longer exists");
+      if (!this.world && file) this.begin(file, params);
     }
-    return this.admit(client, server, params.get("name") ?? "Soldier");
+    if (this.open) {
+      if (params.has("banned")) return refuse(4003, "This account can't join public matches");
+      if (!account && params.get("invite") !== this.invite) {
+        return refuse(4003, "Sign in to join this public match, or ask a player for their invite link");
+      }
+    }
+    if (this.removed.has(personIn(params))) return refuse(4006, "The other players removed you from this match");
+    return this.admit(client, server, params);
   }
 
   private refuse(client: WebSocket, server: WebSocket, code: number, reason: string): Response {
@@ -69,26 +103,55 @@ export class Match extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** The first player in a room picks its mode and map. */
-  private open(file: MapFile, params: URLSearchParams): void {
-    this.world = new World((params.get("mode") ?? "coop") as Mode, Math.random, buildMap(file));
+  /** The first player in a room picks its mode, its map, and whether strangers can join. */
+  private begin(file: MapFile, params: URLSearchParams): void {
+    this.open = params.get("visit") === "public";
+    this.world = new World((params.get("mode") ?? "coop") as Mode, Math.random, buildMap(file), this.open);
+    this.invite = newKey(12);
+    this.accounts.clear();
+    this.removed.clear();
+    this.resultSent = false;
+    this.listedAt = 0;
     this.map = file;
     this.room = params.get("room") ?? "";
     this.sentRound = this.world.round;
   }
 
-  private admit(client: WebSocket, server: WebSocket, name: string): Response {
+  private admit(client: WebSocket, server: WebSocket, params: URLSearchParams): Response {
     const { world, map } = this;
     if (!world || !map) throw new Error("Match isn't open");
     const id = this.nextId++;
-    if (!world.addPlayer(id, name)) return this.refuse(client, server, 4001, "This match is full");
+    const account = params.get("account");
+    const person = personIn(params);
+    // One seat per account, so nobody fills a public match with their own windows.
+    const leaveOthers = () => {
+      if (!this.open || !account) return;
+      for (const [ws, c] of this.connections) {
+        if (c.account === account && c.id !== id) this.drop(ws, 4007, "You joined from another window");
+      }
+    };
+    // Only when it is needed first, because the match ends when nobody is left.
+    if (world.players.size >= MAX_PLAYERS[world.mode]) leaveOthers();
+    const team = params.has("team") ? (Number(params.get("team")) as Team) : null;
+    if (!world.addPlayer(id, params.get("name") ?? "Soldier", team)) return this.refuse(client, server, 4001, "This match is full");
     this.ctx.acceptWebSocket(server);
     const now = Date.now();
-    this.connections.set(server, { id, windowStart: now, messages: 0, activeAt: now, lastIntent: "" });
-    this.send(server, { t: "welcome", you: id, room: this.room, mode: world.mode, tick: world.tick, map });
+    this.connections.set(server, { id, account, person, windowStart: now, messages: 0, activeAt: now, lastIntent: "" });
+    if (account) this.accounts.set(id, account);
+    this.send(server, {
+      t: "welcome",
+      you: id,
+      room: this.room,
+      mode: world.mode,
+      open: this.open,
+      invite: this.invite,
+      tick: world.tick,
+      map,
+    });
     this.send(server, { t: "roster", round: world.round, soldiers: world.roster() });
     this.send(server, { t: "scenery", rows: world.scenery.state() });
-    this.broadcast({ t: "players", players: world.playerList() });
+    leaveOthers();
+    this.sendPlayers(world);
     this.start();
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -131,7 +194,46 @@ export class Match extends DurableObject<Env> {
       case "mark":
         this.world.placeMark(c.id, m, m.to);
         break;
+      case "team":
+        if (!this.world.chooseTeam(c.id, m.team)) {
+          this.send(ws, { t: "notice", text: "That side has no room for you right now" });
+        }
+        break;
+      case "remove":
+        if (this.world.voteRemove(c.id, m.id)) this.remove(m.id);
+        break;
+      case "report":
+        this.report(ws, c, m.id);
+        break;
     }
+  }
+
+  private remove(id: number): void {
+    for (const [ws, c] of this.connections) {
+      if (c.id !== id) continue;
+      this.removed.add(c.person);
+      this.drop(ws, 4006, "The other players removed you from this match");
+      return;
+    }
+  }
+
+  private report(ws: WebSocket, by: Connection, id: number): void {
+    const target = this.accounts.get(id);
+    const name = this.world?.playerList().find((p) => p.id === id)?.name;
+    if (!by.account || !target || !name || target === by.account) {
+      this.send(ws, { t: "notice", text: "Only players with accounts can report and be reported. You can vote to remove anyone" });
+      return;
+    }
+    const saved = saveReport(this.env, { kind: "player", target, reporter: by.account, name, room: this.room });
+    this.ctx.waitUntil(
+      saved.then(
+        () => this.send(ws, { t: "notice", text: `Reported ${name}` }),
+        (error: unknown) => {
+          console.error("Report wasn't saved", error);
+          this.send(ws, { t: "notice", text: "The report couldn't be saved. Try again" });
+        },
+      ),
+    );
   }
 
   override webSocketClose(ws: WebSocket): void {
@@ -164,35 +266,102 @@ export class Match extends DurableObject<Env> {
         this.sentRound = world.round;
         this.broadcast({ t: "roster", round: world.round, soldiers: world.roster() });
         this.broadcast({ t: "scenery", rows: world.scenery.state() });
+        this.listingChanged = true;
       }
+      if (world.over !== this.resultSent) {
+        this.resultSent = world.over;
+        this.finish(world);
+      }
+      if (world.playersChanged) this.sendPlayers(world);
       if (world.tick % SNAPSHOT_EVERY === 0) this.sendSnapshot(world);
     }
     for (const [ws, c] of this.connections) {
       if (now - c.activeAt > IDLE_LIMIT_MS) this.drop(ws, 4002, "Disconnected for inactivity");
     }
+    this.publish(now);
+  }
+
+  private sendPlayers(world: World): void {
+    world.playersChanged = false;
+    this.listingChanged = true;
+    this.broadcast({ t: "players", players: world.playerList() });
+  }
+
+  /** Tell everyone how the match went and add it to the history of players with accounts. */
+  private finish(world: World): void {
+    const result = world.result();
+    if (!result || !this.map) return;
+    const ids = [...result.tallies.keys()];
+    const match = {
+      id: crypto.randomUUID(),
+      mode: world.mode,
+      map: this.map.name,
+      open: this.open,
+      ended: Date.now(),
+      seconds: result.seconds,
+      winner: result.winner,
+      score: result.score,
+      players: [...result.tallies.values()].map((t) => ({ ...t })),
+    } satisfies Omit<MatchSummary, "you">;
+    for (const [ws, c] of this.connections) {
+      const you = ids.indexOf(c.id);
+      this.send(ws, { t: "result", match: { ...match, you: you < 0 ? null : you } });
+    }
+    const accounts = ids.map((id) => this.accounts.get(id) ?? null);
+    this.ctx.waitUntil(
+      saveMatch(this.env, this.room, match, accounts).catch((error: unknown) => console.error("Match wasn't saved", error)),
+    );
+  }
+
+  /** Keep a public match's entry in the list fresh. */
+  private publish(now: number): void {
+    const { world, map } = this;
+    if (!world || !map || !this.open) return;
+    const wait = this.listingChanged ? PUBLISH_GAP_MS : REFRESH_MS;
+    if (now - this.listedAt < wait) return;
+    this.listedAt = now;
+    this.listingChanged = false;
+    const { mode, round, score, players } = world;
+    const entry = { room: this.room, mode, map: map.name, players: players.size, max: MAX_PLAYERS[mode], round };
+    this.changeListing(() => publishRoom(this.env, { ...entry, score: [...score] }));
+  }
+
+  private changeListing(change: () => Promise<void>): void {
+    this.listing = this.listing.then(change).catch((error: unknown) => console.error("Public list wasn't updated", error));
+    this.ctx.waitUntil(this.listing);
   }
 
   private sendSnapshot(world: World): void {
-    const shared = JSON.stringify({
+    const shared = {
       t: "snap",
       tick: world.tick,
-      host: world.host,
+      hosts: world.hosts,
       phase: world.phase,
-      s: world.rows(),
+      score: world.score,
+      over: world.over,
+      left: world.secondsLeft(),
       g: world.grenadeRows(),
       e: world.takeEvents(),
       v: world.fleet.rows(),
-    } satisfies Omit<Snapshot, keyof Personal>);
-    const head = shared.slice(0, -1);
-    // Most of the snapshot is identical for everyone, so encode that part once.
+    } satisfies Omit<Snapshot, keyof Personal | "s">;
+    // Most of the snapshot is identical for everyone on a side, so encode that part once per side.
+    const heads = new Map<Team | null, string>();
+    const headFor = (view: Team | null) => {
+      const known = heads.get(view);
+      if (known !== undefined) return known;
+      const head = JSON.stringify({ ...shared, s: world.rows(view) }).slice(0, -1);
+      heads.set(view, head);
+      return head;
+    };
     for (const [ws, c] of this.connections) {
       const personal: Personal = {
         me: world.ownState(c.id),
         car: world.carState(c.id),
         orders: world.orderRows(c.id),
         marks: world.marksFor(c.id),
+        heard: world.heardBy(c.id),
       };
-      this.sendRaw(ws, `${head},${JSON.stringify(personal).slice(1)}`);
+      this.sendRaw(ws, `${headFor(world.viewOf(c.id))},${JSON.stringify(personal).slice(1)}`);
     }
   }
 
@@ -221,8 +390,12 @@ export class Match extends DurableObject<Env> {
     this.connections.delete(ws);
     this.world.removePlayer(c.id);
     if (this.connections.size > 0) {
-      this.broadcast({ t: "players", players: this.world.playerList() });
+      this.sendPlayers(this.world);
       return;
+    }
+    if (this.open) {
+      const room = this.room;
+      this.changeListing(() => unpublishRoom(this.env, room));
     }
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
@@ -230,3 +403,6 @@ export class Match extends DurableObject<Env> {
     this.map = null;
   }
 }
+
+/** Accounts are recognised anywhere. Guests only by address, which their household may share. */
+const personIn = (params: URLSearchParams) => params.get("account") ?? `guest ${params.get("address")}`;

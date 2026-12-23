@@ -1,0 +1,130 @@
+import { type MatchSummary, type PlayerInfo, type Tally, type Team, TEAM_NAMES } from "../shared/protocol";
+import { find, make, makeButton } from "./dom";
+import type { Connection } from "./net";
+
+export interface BoardLinks {
+  net(): Connection | null;
+  resume(): void;
+  leave(): void;
+  /** Address that brings a friend into this match. */
+  link(): string;
+}
+
+const LEAD_IN: Record<Team, string> = { 0: "a", 1: "b" };
+
+/** Table of what each player did, grouped by side. */
+export function tallyTable(players: Tally[], mode: string, you: number | null, extra?: (index: number) => Node): HTMLElement {
+  const table = make("table", "tally");
+  const head = make("tr", "");
+  for (const text of ["Player", "Downed", "Went down", "Revived", ...(extra ? [""] : [])]) head.append(make("th", "", text));
+  table.append(make("thead", "", head));
+  for (const team of [0, 1] as const) {
+    const here = players.map((p, i) => ({ p, i })).filter(({ p }) => p.team === team);
+    if (here.length === 0) continue;
+    const body = make("tbody", LEAD_IN[team]);
+    if (mode === "versus") {
+      const title = make("th", "", TEAM_NAMES[team]);
+      title.colSpan = extra ? 5 : 4;
+      body.append(make("tr", "side", title));
+    }
+    for (const { p, i } of here.sort((x, y) => y.p.kills - x.p.kills)) {
+      const row = make("tr", i === you ? "you" : "", make("td", "", p.name));
+      for (const n of [p.kills, p.downs, p.revives]) row.append(make("td", "number", String(n)));
+      if (extra) row.append(make("td", "", extra(i)));
+      body.append(row);
+    }
+    table.append(body);
+  }
+  return table;
+}
+
+/** The panel shown while the mouse is free, while the scoreboard key is held, and after a match. */
+export class Board {
+  private readonly root = find("board");
+  private readonly title = find("board-title");
+  private readonly table = find("board-table");
+  private readonly side = find("board-side");
+  private readonly actions = find("board-actions");
+  private readonly link = find<HTMLInputElement>("board-link");
+  private readonly copy = find<HTMLButtonElement>("board-copy");
+  private drawn = "";
+  private result: MatchSummary | null = null;
+
+  constructor(private readonly links: BoardLinks) {
+    find("board-resume").addEventListener("click", links.resume);
+    find("board-leave").addEventListener("click", links.leave);
+    this.link.addEventListener("focus", () => this.link.select());
+    this.copy.addEventListener("click", () => {
+      navigator.clipboard.writeText(this.link.value).then(
+        () => (this.copy.textContent = "Copied"),
+        () => this.link.focus(),
+      );
+      setTimeout(() => (this.copy.textContent = "Copy"), 2000);
+    });
+  }
+
+  finished(match: MatchSummary): void {
+    this.result = match;
+  }
+
+  reset(): void {
+    this.result = null;
+    this.drawn = "";
+    this.root.hidden = true;
+  }
+
+  /** Called every frame. Redraws only when something changed, so buttons keep their focus. */
+  update(show: { free: boolean; held: boolean }): void {
+    const net = this.links.net();
+    const latest = net?.latest;
+    if (!net || !latest) {
+      this.root.hidden = true;
+      return;
+    }
+    if (!latest.over) this.result = null;
+    this.root.hidden = !(show.free || show.held || latest.over);
+    if (this.root.hidden) return;
+    this.actions.hidden = !show.free;
+    this.link.value = this.links.link();
+    const state = JSON.stringify([net.players, latest.score, latest.over, show.free, net.you, this.result?.id]);
+    if (state === this.drawn) return;
+    this.drawn = state;
+    this.draw(net, net.players, show.free);
+  }
+
+  private draw(net: Connection, players: PlayerInfo[], free: boolean): void {
+    const { score, over, phase } = net.latest!;
+    const me = players.find((p) => p.id === net.you);
+    if (net.mode === "versus") {
+      this.title.textContent = `${over ? "Final score: " : ""}${TEAM_NAMES[0]} ${score[0]}, ${TEAM_NAMES[1]} ${score[1]}`;
+    } else {
+      this.title.textContent = over ? (phase === "won0" ? "Mission complete" : "Mission failed") : "Co-op mission";
+    }
+    // After a match, include the people who already left.
+    if (this.result && !free) {
+      this.table.replaceChildren(tallyTable(this.result.players, net.mode, this.result.you));
+    } else {
+      const you = players.findIndex((p) => p.id === net.you);
+      this.table.replaceChildren(tallyTable(players, net.mode, you, free ? (i) => this.playerActions(net, players[i]) : undefined));
+    }
+    this.side.hidden = net.mode !== "versus" || !me;
+    if (!me) return;
+    const target: Team = (me.next ?? me.team) === 0 ? 1 : 0;
+    const waiting = me.next !== null ? ` You move to ${TEAM_NAMES[me.next]} next round.` : "";
+    this.side.replaceChildren(
+      `You're on ${TEAM_NAMES[me.team]}.${waiting} `,
+      makeButton(me.next !== null ? `Stay on ${TEAM_NAMES[me.team]}` : `Switch to ${TEAM_NAMES[target]}`, () => net.chooseTeam(target)),
+    );
+  }
+
+  private playerActions(net: Connection, p: PlayerInfo): Node {
+    const box = make("span", "row");
+    if (p.id === net.you) return box;
+    // Removing someone takes at least two votes, so it needs a third person.
+    if (net.players.length > 2) {
+      box.append(makeButton(p.votes ? `Vote to remove (${p.votes})` : "Vote to remove", () => net.voteRemove(p.id)));
+    }
+    if (net.open) box.append(makeButton("Report", () => net.report(p.id)));
+    return box;
+  }
+}

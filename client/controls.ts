@@ -74,6 +74,10 @@ export class Controls {
     Promise.resolve(this.canvas.requestPointerLock()).catch(() => undefined);
   }
 
+  get scoreboard(): boolean {
+    return this.keys.has("KeyV");
+  }
+
   get captured(): boolean {
     return document.pointerLockElement === this.canvas;
   }

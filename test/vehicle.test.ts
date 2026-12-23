@@ -341,7 +341,7 @@ describe("AI squad", () => {
     const ai = new AiDirector(map, seededRandom(9));
     const run = (ticks: number, more: Partial<Input> = {}) => {
       for (let i = 0; i < ticks; i++) {
-        if (i % 3 === 0) w.setAiInputs(w.host, ai.think(0.1, w.roster(), w.rows(), w.orderRows(w.host), w.fleet.rows()));
+        if (i % 3 === 0) w.setAiInputs(w.hosts[0], ai.think(0.1, w.roster(), w.rows(), w.orderRows(w.hosts[0]), w.fleet.rows()));
         send(1, more);
         w.step();
       }

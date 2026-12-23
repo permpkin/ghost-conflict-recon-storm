@@ -1,0 +1,189 @@
+import { type MatchSummary, type Me, type RoomInfo, TEAM_NAMES } from "../shared/protocol";
+import { ApiError, call } from "./api";
+import { tallyTable } from "./board";
+import { find, make, makeButton } from "./dom";
+
+const HISTORY = "matches";
+const HISTORY_LIMIT = 20;
+const REFRESH_MS = 5000;
+
+const SIGN_IN_PROBLEMS: Record<string, string> = {
+  expired: "That sign-in took too long. Try again.",
+  cancelled: "Sign-in was cancelled.",
+  failed: "Sign-in didn't work. Try again.",
+};
+
+type Tab = "play" | "public" | "history";
+
+export interface MenuLinks {
+  notice(text: string): void;
+  joinListed(room: RoomInfo): void;
+  /** Open a public match with the choices on the first tab. */
+  openPublic(): void;
+}
+
+/** Account, public matches and history, in the panel shown outside a match. */
+export class Menu {
+  me: Me = { account: null, providers: [] };
+  private readonly root = find("menu");
+  private readonly account = find("account");
+  private readonly rooms = find("rooms");
+  private readonly history = find("history");
+  private tab: Tab = "play";
+  private listed: RoomInfo[] = [];
+
+  constructor(private readonly links: MenuLinks) {
+    for (const b of this.root.querySelectorAll<HTMLButtonElement>("[data-tab]")) {
+      b.addEventListener("click", () => this.show(b.dataset.tab as Tab));
+    }
+    find("quick").addEventListener("click", () => this.quickMatch());
+    setInterval(() => {
+      if (this.tab === "public" && !this.root.hidden && !document.hidden) void this.loadRooms();
+    }, REFRESH_MS);
+    const query = new URLSearchParams(location.search);
+    const problem = query.get("signin");
+    if (problem) {
+      links.notice(SIGN_IN_PROBLEMS[problem] ?? SIGN_IN_PROBLEMS.failed);
+      query.delete("signin");
+      history.replaceState(null, "", `?${query}`);
+    }
+  }
+
+  async loadAccount(): Promise<void> {
+    this.me = await call<Me>("/me");
+    this.drawAccount();
+  }
+
+  private show(tab: Tab): void {
+    this.tab = tab;
+    for (const b of this.root.querySelectorAll<HTMLButtonElement>("[data-tab]")) {
+      b.setAttribute("aria-pressed", String(b.dataset.tab === tab));
+    }
+    for (const name of ["play", "public", "history"]) find(`tab-${name}`).hidden = name !== tab;
+    if (tab === "public") void this.loadRooms();
+    if (tab === "history") void this.loadHistory();
+  }
+
+  // -- Account ---------------------------------------------------------------
+
+  private drawAccount(): void {
+    const { account, providers } = this.me;
+    find("public-note").hidden = account !== null;
+    find("public-note").textContent = providers.length
+      ? "Sign in to play with strangers. Friends with an invite link don't need to."
+      : "Sign-in isn't set up on this server yet, so public matches are closed.";
+    find<HTMLButtonElement>("quick").disabled = account === null;
+    const open = this.root.querySelector<HTMLInputElement>('[name="visit"][value="public"]')!;
+    open.disabled = account === null;
+    if (account) {
+      this.account.replaceChildren(`Signed in as ${account.name} `, makeButton("Sign out", () => void this.signOut()));
+      return;
+    }
+    if (open.checked) this.root.querySelector<HTMLInputElement>('[name="visit"][value="private"]')!.checked = true;
+    this.account.replaceChildren(
+      "Playing as a guest ",
+      ...providers.map(({ id, label }) =>
+        makeButton(`Sign in with ${label}`, () => {
+          location.href = `/auth/${id}/start?${new URLSearchParams({ next: location.pathname + location.search })}`;
+        }),
+      ),
+    );
+  }
+
+  private async signOut(): Promise<void> {
+    try {
+      await call("/sign-out", { method: "POST" });
+      await this.loadAccount();
+      if (this.tab === "public") this.drawRooms();
+    } catch (error) {
+      this.links.notice(problemOf(error));
+    }
+  }
+
+  // -- Public matches ----------------------------------------------------------
+
+  private async loadRooms(): Promise<void> {
+    try {
+      const rooms = await call<RoomInfo[]>("/rooms");
+      // Leave the buttons alone while nothing changed, so a click never lands on one being replaced.
+      if (this.rooms.childNodes.length > 0 && JSON.stringify(rooms) === JSON.stringify(this.listed)) return;
+      this.listed = rooms;
+      this.drawRooms();
+    } catch (error) {
+      this.rooms.replaceChildren(problemOf(error));
+    }
+  }
+
+  private drawRooms(): void {
+    if (this.listed.length === 0) {
+      this.rooms.replaceChildren("No public matches right now. Quick match opens one.");
+      return;
+    }
+    this.rooms.replaceChildren(
+      ...this.listed.map((r) => {
+        const what = r.mode === "versus" ? `Versus, ${r.score[0]} to ${r.score[1]}` : "Co-op";
+        const join = makeButton("Join", () => this.links.joinListed(r));
+        join.disabled = this.me.account === null || r.players >= r.max;
+        join.setAttribute("aria-label", `Join ${r.map}, ${what}`);
+        return make(
+          "div",
+          "room",
+          make("div", "", make("strong", "", r.map), make("small", "", `${what}. ${r.players} of ${r.max} players`)),
+          join,
+        );
+      }),
+    );
+  }
+
+  /** The fullest match that still has room, or a new one. */
+  private quickMatch(): void {
+    call<RoomInfo[]>("/rooms").then(
+      (rooms) => {
+        const room = rooms.find((r) => r.players < r.max);
+        if (room) this.links.joinListed(room);
+        else this.links.openPublic();
+      },
+      (error: unknown) => this.links.notice(problemOf(error)),
+    );
+  }
+
+  // -- History -----------------------------------------------------------------
+
+  /** Keep a finished match in this browser, for people playing as guests. */
+  remember(match: MatchSummary): void {
+    localStorage.setItem(HISTORY, JSON.stringify([match, ...this.remembered()].slice(0, HISTORY_LIMIT)));
+  }
+
+  private remembered(): MatchSummary[] {
+    return JSON.parse(localStorage.getItem(HISTORY) ?? "[]") as MatchSummary[];
+  }
+
+  private async loadHistory(): Promise<void> {
+    try {
+      const saved = this.me.account ? await call<MatchSummary[]>("/matches") : [];
+      const known = new Set(saved.map((m) => m.id));
+      const all = [...saved, ...this.remembered().filter((m) => !known.has(m.id))].sort((a, b) => b.ended - a.ended);
+      this.history.replaceChildren(...(all.length ? all.map(matchEntry) : ["Matches you finish appear here."]));
+    } catch (error) {
+      this.history.replaceChildren(problemOf(error));
+    }
+  }
+}
+
+function matchEntry(m: MatchSummary): HTMLElement {
+  const mine = m.you === null ? null : (m.players[m.you]?.team ?? null);
+  const outcome = m.winner === null ? "Draw" : mine === null ? `${TEAM_NAMES[m.winner]} won` : m.winner === mine ? "Won" : "Lost";
+  const score = m.mode === "versus" ? ` ${m.score[mine ?? 0]} to ${m.score[mine === 1 ? 0 : 1]}` : "";
+  const when = new Date(m.ended).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const minutes = Math.max(1, Math.round(m.seconds / 60));
+  const kind = `${m.mode === "versus" ? "Versus" : "Co-op"}, ${m.open ? "public" : "friends"}`;
+  return make(
+    "details",
+    "match",
+    make("summary", "", make("strong", "", `${outcome}${score}, ${m.map}`), make("small", "", `${kind}. ${when}, ${minutes} min`)),
+    tallyTable(m.players, m.mode, m.you),
+  );
+}
+
+const problemOf = (error: unknown) =>
+  error instanceof ApiError ? error.message : "Couldn't reach the server. Try again in a moment.";

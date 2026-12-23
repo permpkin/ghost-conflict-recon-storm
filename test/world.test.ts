@@ -5,7 +5,7 @@ import { terrainHeight } from "../shared/map";
 import { createDesertMap } from "../shared/maps";
 import { aimAngles, seededRandom } from "../shared/math";
 import { NavGrid } from "../shared/nav";
-import { type GameEvent, packInput, parseClientMessage } from "../shared/protocol";
+import { type GameEvent, MAX_ROUNDS, packInput, parseClientMessage, ROUND_SECONDS } from "../shared/protocol";
 import {
   Button,
   createBody,
@@ -297,9 +297,12 @@ describe("squads", () => {
     expect(w.addPlayer(9, "late")).toBe(false);
     expect(w.playerList().filter((p) => p.team === 1)).toHaveLength(4);
     expect(new Set(w.soldiers.map((s) => s.controller)).size).toBe(8);
-    expect(w.host).toBe(1);
-    w.removePlayer(1);
-    expect(w.host).toBe(2);
+    const teamOf = (id: number) => w.playerList().find((p) => p.id === id)?.team;
+    expect(w.hosts.map(teamOf)).toEqual([0, 1]);
+    const [first, second] = w.hosts;
+    w.removePlayer(first);
+    expect(teamOf(w.hosts[0])).toBe(0);
+    expect(w.hosts[1]).toBe(second);
   });
 
   it("replaces a host that goes silent and ignores AI input from anyone else", () => {
@@ -312,7 +315,154 @@ describe("squads", () => {
       w.queueInput(2, still(i), w.tick);
       w.step();
     }
-    expect(w.host).toBe(2);
+    expect(w.hosts[0]).toBe(2);
+  });
+});
+
+describe("versus matches", () => {
+  const wipe = (w: World, team: 0 | 1) => {
+    for (const s of w.soldiers) if (s.team === team) s.life = Life.Dead;
+    w.step();
+  };
+  const nextRound = (w: World) => {
+    const { round } = w;
+    for (let i = 0; i < 300 && w.round === round; i++) w.step();
+  };
+
+  it("plays first to three rounds, swaps ends, then starts again from nil", () => {
+    const w = world("versus");
+    w.addPlayer(1, "A");
+    const home = w.soldiers[0].body.z;
+    wipe(w, 1);
+    expect([w.phase, w.score, w.over]).toEqual(["won0", [1, 0], false]);
+    expect(w.result()).toBeNull();
+    nextRound(w);
+    expect(Math.sign(w.soldiers[0].body.z)).toBe(-Math.sign(home));
+    wipe(w, 1);
+    nextRound(w);
+    wipe(w, 1);
+    expect(w.over).toBe(true);
+    expect(w.result()).toMatchObject({ winner: 0, score: [3, 0] });
+    nextRound(w);
+    expect([w.phase, w.score, w.over]).toEqual(["playing", [0, 0], false]);
+    expect(Math.sign(w.soldiers[0].body.z)).toBe(Math.sign(home));
+  });
+
+  it("starts a round facing the right way, whatever was still on its way from the last one", () => {
+    const w = world("versus");
+    w.addPlayer(1, "A");
+    wipe(w, 1);
+    const before = w.tick;
+    nextRound(w);
+    const { body } = w.soldiers[w.players.get(1)!.soldier!];
+    const { yaw } = body;
+    w.queueInput(1, still(1, { yaw: yaw + 2 }), before);
+    w.step();
+    expect(body.yaw).toBeCloseTo(yaw);
+    w.queueInput(1, still(2, { yaw: yaw + 2 }), w.tick);
+    w.step();
+    expect(body.yaw).toBeCloseTo(yaw + 2);
+  });
+
+  it("ends a round on time for the side with more soldiers, and ends drawn matches", () => {
+    const w = world("versus");
+    w.addPlayer(1, "A");
+    w.soldiers[7].life = Life.Dead;
+    for (let i = 0; i < 30; i++) w.step();
+    w.tick = ROUND_SECONDS * 30 - 2;
+    w.step();
+    expect(w.phase).toBe("playing");
+    for (let i = 0; i < 3; i++) w.step();
+    expect(w.phase).toBe("won0");
+    for (let i = 1; i < MAX_ROUNDS; i++) {
+      nextRound(w);
+      for (const s of w.soldiers) s.life = Life.Dead;
+      w.step();
+      expect(w.phase).toBe("draw");
+    }
+    expect(w.result()).toMatchObject({ winner: 0, score: [1, 0] });
+  });
+
+  it("lets people pick a side, moves them safely, and keeps public sides even", () => {
+    const w = world("versus");
+    w.addPlayer(1, "A", 1);
+    w.addPlayer(2, "B", 1);
+    const teams = () => w.playerList().map((p) => p.team);
+    expect(teams()).toEqual([1, 1]);
+    // Nobody is over there to spy on, so this happens at once.
+    expect(w.chooseTeam(1, 0)).toBe(true);
+    expect(teams()).toEqual([0, 1]);
+    expect(w.soldiers[w.players.get(1)!.soldier!].team).toBe(0);
+    // Now it waits for the next round.
+    expect(w.chooseTeam(2, 0)).toBe(true);
+    expect(teams()).toEqual([0, 1]);
+    wipe(w, 0);
+    nextRound(w);
+    expect(teams()).toEqual([0, 0]);
+
+    const fair = new World("versus", seededRandom(5), map, true);
+    fair.addPlayer(1, "A", 0);
+    fair.addPlayer(2, "B", 0);
+    expect(fair.playerList().map((p) => p.team)).toEqual([0, 1]);
+    expect(fair.chooseTeam(2, 0)).toBe(false);
+  });
+
+  it("only takes AI input for a side from that side's host", () => {
+    const w = world("versus");
+    w.addPlayer(1, "A");
+    const bot = w.soldiers.find((s) => s.team === 1)!;
+    const orders = [{ id: bot.id, input: still(0, { mz: 1 }) }];
+    w.setAiInputs(1, orders);
+    expect(bot.aiInput, "nobody plays there yet").not.toBeNull();
+    w.addPlayer(2, "B");
+    const other = w.soldiers.find((s) => s.team === 1 && s.controller === 0)!;
+    w.setAiInputs(1, [{ id: other.id, input: still(0, { mz: 1 }) }]);
+    expect(other.aiInput).toBeNull();
+    w.setAiInputs(2, [{ id: other.id, input: still(0, { mz: 1 }) }]);
+    expect(other.aiInput).not.toBeNull();
+  });
+
+  it("hides enemies behind cover from a side's snapshots, and shows them in the open", () => {
+    const wall = { x: 0, y: 3, z: 0, hx: 30, hy: 3, hz: 0.5, kind: "wall" as const };
+    const flat = { ...map, heights: new Float32Array(map.heights.length), boxes: [wall] };
+    const w = new World("versus", seededRandom(3), flat);
+    w.addPlayer(1, "A");
+    expect(w.viewOf(1), "runs both sides' AI").toBeNull();
+    w.addPlayer(2, "B");
+    expect(w.viewOf(1)).toBe(0);
+    w.soldiers.forEach((s, i) => Object.assign(s.body, { x: i % 4, y: 0, z: s.team === 0 ? 12 : -12 }));
+    for (let i = 0; i < 60; i++) w.step();
+    const foes = () => w.rows(0).filter((r) => w.soldiers[r[0]].team === 1);
+    expect(foes().every((r) => r[21] === 0 && r[1] === 0 && r[3] === 0)).toBe(true);
+    expect(w.rows(0).filter((r) => r[21] === 1)).toHaveLength(4);
+    expect(w.heardBy(1).length).toBeGreaterThan(0);
+    w.soldiers[4].body.x = 45;
+    w.soldiers[0].body.x = 45;
+    for (let i = 0; i < 12; i++) w.step();
+    expect(foes().filter((r) => r[21] === 1).map((r) => r[0])).toEqual([4]);
+  });
+
+  it("removes a player once most of the others vote for it", () => {
+    const w = world("versus");
+    for (let i = 1; i <= 5; i++) w.addPlayer(i, `P${i}`);
+    expect(w.voteRemove(1, 5)).toBe(false);
+    expect(w.voteRemove(1, 5), "a second vote from the same player").toBe(false);
+    expect(w.voteRemove(5, 5)).toBe(false);
+    expect(w.voteRemove(2, 5)).toBe(false);
+    expect(w.playerList().find((p) => p.id === 5)?.votes).toBe(2);
+    expect(w.voteRemove(3, 5)).toBe(true);
+  });
+
+  it("counts what players did", () => {
+    const w = world("versus");
+    w.addPlayer(1, "A");
+    const { me, foe } = duel(w, 15);
+    foe.hp = 1;
+    for (let i = 1; i < 90 && foe.life === Life.Active; i++) {
+      w.queueInput(1, still(i, { ...aimAt(w, me, foe), buttons: Button.Fire | Button.Aim }), w.tick);
+      w.step();
+    }
+    expect(w.playerList()[0]).toMatchObject({ kills: 1, downs: 0 });
   });
 });
 
@@ -327,7 +477,7 @@ describe("messages", () => {
       '{"t":"in","v":1,"i":[1,0,0,0,0,1024,0]}',
       '{"t":"in","v":1,"i":[1,0,0,0,0,0,7]}',
       '{"t":"ai","i":[[1]]}', '{"t":"switch","id":-1}', '{"t":"order","order":"x","to":null}',
-      '{"t":"order","order":"hold"}', '{"t":"mark","x":1,"y":0,"z":null,"to":null}', '{"t":"mark","x":1,"y":0,"z":2,"to":"all"}',
+      '{"t":"order","order":"hold"}', '{"t":"team","team":2}', '{"t":"remove"}', '{"t":"report","id":"1"}', '{"t":"mark","x":1,"y":0,"z":null,"to":null}', '{"t":"mark","x":1,"y":0,"z":2,"to":"all"}',
     ];
     for (const m of bad) expect(parseClientMessage(m), m).toBeNull();
   });
@@ -347,7 +497,7 @@ describe("AI", () => {
     const ai = new AiDirector(map, seededRandom(9));
     const seen: GameEvent[] = [];
     for (let i = 0; i < seconds * 30 && w.phase === "playing"; i++) {
-      if (i % 3 === 0) w.setAiInputs(w.host, ai.think(0.1, w.roster(), w.rows(), w.orderRows(w.host), w.fleet.rows()));
+      if (i % 3 === 0) w.setAiInputs(w.hosts[0], ai.think(0.1, w.roster(), w.rows(), w.orderRows(w.hosts[0]), w.fleet.rows()));
       w.step();
       const e = w.takeEvents();
       ai.hear(e);

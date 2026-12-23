@@ -1,47 +1,92 @@
 import { BUILT_IN_IDS, isBuiltIn, isSavedId } from "../shared/maps";
-import { cleanName, isRoomCode } from "../shared/protocol";
+import { cleanName, isRoomCode, VISITS, type Visit } from "../shared/protocol";
+import { accountOf, handleAuth, handleMe, handleSignOut } from "./accounts";
+import { addressOf, fail, fromElsewhere, json } from "./http";
 import { handleMaps } from "./maps";
 import type { Match } from "./match";
+import type { SignInSettings } from "./providers";
+import { listMatches, listRooms } from "./records";
 
 export { Match } from "./match";
 
-export interface Env {
+export interface Env extends SignInSettings {
   MATCH: DurableObjectNamespace<Match>;
   MAPS: R2Bucket;
   DB: D1Database;
+  /** Saves and reports, per address. */
   MAP_WRITES: RateLimit;
+  /** Joining matches and signing in, per address. */
+  JOINS: RateLimit;
+  /** "true" only in local development. See `allowsTestAccounts`. */
+  TEST_ACCOUNTS?: string;
 }
 
-/** Browsers always send Origin with sockets and writes, so this stops other sites from acting for a visitor. */
-function fromElsewhere(request: Request, url: URL): boolean {
-  const origin = request.headers.get("Origin");
-  return origin !== null && (!URL.canParse(origin) || new URL(origin).host !== url.host);
+async function joinMatch(request: Request, env: Env, url: URL, room: string): Promise<Response> {
+  if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+    return new Response("Expected a WebSocket upgrade", { status: 426 });
+  }
+  if (!isRoomCode(room)) return new Response("Bad room code", { status: 400 });
+  const map = url.searchParams.get("map") || BUILT_IN_IDS[0];
+  if (!isBuiltIn(map) && !isSavedId(map)) return new Response("Bad map", { status: 400 });
+
+  const asked = url.searchParams;
+  const visit = VISITS.find((v) => v === asked.get("visit")) ?? ("private" satisfies Visit);
+  const team = asked.get("team");
+  const account = await accountOf(request, env);
+  // Built from scratch, so nothing the visitor sends can pose as an account.
+  const target = new URL(url.origin);
+  target.search = new URLSearchParams({
+    room,
+    mode: asked.get("mode") === "versus" ? "versus" : "coop",
+    name: cleanName(asked.get("name")),
+    map,
+    visit,
+    invite: asked.get("invite") ?? "",
+    address: addressOf(request),
+    ...((team === "0" || team === "1") && { team }),
+    ...(account && { account: account.id }),
+    ...(account?.banned && { banned: "1" }),
+  }).toString();
+  return env.MATCH.getByName(room).fetch(new Request(target, request));
+}
+
+async function route(request: Request, env: Env, url: URL): Promise<Response> {
+  const [, area, first, second, ...rest] = url.pathname.split("/");
+  if (rest.length > 0) return new Response("Not found", { status: 404 });
+  const joining = area === "ws" || area === "auth";
+  if (joining && !(await env.JOINS.limit({ key: addressOf(request) })).success) {
+    return new Response("Too many tries. Wait a minute", { status: 429 });
+  }
+  if (area === "ws" && first && second === undefined) return joinMatch(request, env, url, first);
+  if (area === "auth" && first && (second === "start" || second === "callback")) {
+    return handleAuth(request, env, url, first, second);
+  }
+  if (area !== "api") return new Response("Not found", { status: 404 });
+  if (first === "maps") return handleMaps(request, env, url, second);
+  if (second !== undefined) return fail(404, "Not found");
+  if (first === "sign-out") return handleSignOut(request, env, url);
+  if (request.method !== "GET") return fail(405, "Method not allowed");
+  switch (first) {
+    case "me":
+      return handleMe(request, env, url);
+    case "rooms":
+      return json(await listRooms(env));
+    case "matches": {
+      const account = await accountOf(request, env);
+      return account ? json(await listMatches(env, account.id)) : fail(401, "Sign in to see your matches");
+    }
+    default:
+      return fail(404, "Not found");
+  }
 }
 
 export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
-    const maps = url.pathname.match(/^\/api\/maps(?:\/([^/]+))?$/);
-    if (maps) {
-      if (request.method !== "GET" && fromElsewhere(request, url)) return new Response("Forbidden", { status: 403 });
-      return handleMaps(request, env, maps[1]);
+    const socket = request.headers.has("Upgrade");
+    if ((request.method !== "GET" || socket) && fromElsewhere(request, url)) {
+      return new Response("Forbidden", { status: 403 });
     }
-
-    const room = url.pathname.match(/^\/ws\/([^/]+)$/)?.[1];
-    if (!room) return new Response("Not found", { status: 404 });
-    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
-      return new Response("Expected a WebSocket upgrade", { status: 426 });
-    }
-    if (fromElsewhere(request, url)) return new Response("Forbidden", { status: 403 });
-    if (!isRoomCode(room)) return new Response("Bad room code", { status: 400 });
-    const map = url.searchParams.get("map") || BUILT_IN_IDS[0];
-    if (!isBuiltIn(map) && !isSavedId(map)) return new Response("Bad map", { status: 400 });
-
-    const target = new URL(url.origin);
-    target.searchParams.set("room", room);
-    target.searchParams.set("mode", url.searchParams.get("mode") === "versus" ? "versus" : "coop");
-    target.searchParams.set("name", cleanName(url.searchParams.get("name")));
-    target.searchParams.set("map", map);
-    return env.MATCH.getByName(room).fetch(new Request(target, request));
+    return route(request, env, url);
   },
 } satisfies ExportedHandler<Env>;

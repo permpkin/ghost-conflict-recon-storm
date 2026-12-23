@@ -10,6 +10,8 @@ import { ARM, boneOffset, createPose, createRig, createWeapon, LEG, type Pose, t
 import { STEERING_WHEEL } from "./vehicle-view";
 
 export interface SoldierState {
+  /** An enemy the server says we can't see. The rest is blank then. */
+  hidden: boolean;
   x: number;
   y: number;
   z: number;
@@ -140,6 +142,13 @@ export class SoldierView {
   }
 
   update(dt: number, state: SoldierState): void {
+    this.group.visible = !state.hidden;
+    if (state.hidden) {
+      // Appear in the right place next time, without gliding there.
+      this.started = false;
+      this.velocity.set(0, 0, 0);
+      return;
+    }
     this.ride = state.ride;
     const s = state.ride ? this.sit(dt, state, state.ride) : state;
     if (!state.ride) this.track(dt, s);

@@ -11,6 +11,7 @@ import {
   ORDERS,
   type RosterEntry,
   type SoldierRow,
+  type Team,
   type VehicleRow,
 } from "./protocol";
 import { headingOf } from "./quat";
@@ -22,6 +23,8 @@ import { outline, type Pose, rayVehicle, VEHICLE_KINDS, type VehicleKind, VEHICL
 export const AI_INTERVAL = 0.1;
 
 interface Unit extends RosterEntry {
+  /** False for an enemy our side has lost sight of. The rest of the unit is blank then. */
+  seen: boolean;
   x: number;
   y: number;
   z: number;
@@ -115,7 +118,7 @@ const headingTo = (from: Point, to: Point) => Math.atan2(from.x - to.x, from.z -
 const headOf = (u: Unit): Vec3 => bodyPoints(u).head;
 const chestOf = (u: Unit): Vec3 => bodyPoints(u).chest;
 
-/** Runs in the host player's browser and produces inputs for every soldier without a human. */
+/** Runs in a host player's browser and produces inputs for soldiers without a human, on the sides it is asked to run. */
 export class AiDirector {
   private readonly nav: NavGrid;
   private readonly brains = new Map<number, Brain>();
@@ -177,6 +180,7 @@ export class AiDirector {
     orders: readonly OrderRow[],
     vehicles: readonly VehicleRow[] = [],
     grenades: readonly GrenadeRow[] = [],
+    teams: readonly Team[] = [0, 1],
   ): { id: number; input: Input }[] {
     this.now += dt;
     this.plansLeft = 3;
@@ -195,13 +199,14 @@ export class AiDirector {
       lean: r[13],
       knock: r[17],
       fall: r[18],
+      seen: r[21] === 1,
     }));
     this.trackCars(vehicles);
     this.grenades = grenades;
     const given = new Map(orders.map(([id, kind, by, x, z]) => [id, { kind: ORDERS[kind], by, x, z }]));
     const out: { id: number; input: Input }[] = [];
     for (const u of this.units) {
-      if (u.human || u.life !== Life.Active) {
+      if (u.human || u.life !== Life.Active || !teams.includes(u.team)) {
         this.brains.delete(u.id);
         continue;
       }
@@ -388,7 +393,7 @@ export class AiDirector {
     let best: Unit | null = null;
     let bestD = Infinity;
     for (const o of this.units) {
-      if (o.team === u.team || o.life !== Life.Active) continue;
+      if (o.team === u.team || o.life !== Life.Active || !o.seen) continue;
       const d = distance2d(u, o);
       const known = b.target === o.id;
       // Low stances and distance make soldiers harder to notice.
@@ -657,8 +662,20 @@ export class AiDirector {
 
   /** With no human leading, an AI squad pushes toward the nearest enemy. */
   private hunt(u: Unit, b: Brain): Input {
-    const foes = this.units.filter((o) => o.team !== u.team && o.life === Life.Active);
-    if (foes.length === 0) return input(STILL, u.yaw, 0, Stance.Stand, 0);
+    const alive = this.units.filter((o) => o.team !== u.team && o.life === Life.Active);
+    if (alive.length === 0) return input(STILL, u.yaw, 0, Stance.Stand, 0);
+    const foes = alive.filter((o) => o.seen);
+    if (foes.length === 0 && !b.lead) {
+      // Nobody knows where they are, so search the middle of the map.
+      if (!b.goal || this.now > b.wanderAt || distance2d(u, b.goal) < 2) {
+        b.wanderAt = this.now + 25;
+        b.goal = this.pointIn({ x: 0, z: 0, radius: this.map.size / 4 });
+        b.path = [];
+        b.replanAt = 0;
+      }
+      return this.advance(u, b, b.goal, {});
+    }
+    if (foes.length === 0) return this.advance(u, b, b.lead!, { aim: true });
     const nearest = foes.reduce((a, o) => (distance2d(u, o) < distance2d(u, a) ? o : a));
     return this.advance(u, b, b.lead ?? nearest, { aim: b.lead !== null });
   }

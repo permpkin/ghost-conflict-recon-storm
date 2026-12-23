@@ -5,7 +5,8 @@ import { type Biome, BIOMES, type EnemyZone, type Spawn, type VehicleSpawn } fro
 import { buildMap, mapProblems } from "../../shared/map-build";
 import { cleanMapName, LIMITS, MAP_SIZES, type MapFile, type MapSize, MAX_ENEMIES, parseMapFile, WHITE } from "../../shared/map-file";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../../shared/maps";
-import { deleteMap, fetchMap, isMine, listMaps, MapError, saveMap } from "../maps";
+import { ApiError } from "../api";
+import { deleteMap, fetchMap, listMaps, saveMap } from "../maps";
 import { Artboard } from "./artboard";
 import { type Brush, dab } from "./brush";
 import { blankMap, MapDocument, type Ref, round } from "./document";
@@ -570,14 +571,15 @@ async function save(): Promise<string | null> {
   const buttons = ["save", "play"].map((id) => find<HTMLButtonElement>(id));
   for (const b of buttons) b.disabled = true;
   try {
-    doc.id = await saveMap(file, doc.id !== null && isMine(doc.id) ? doc.id : null);
+    const { id, listed } = await saveMap(file, doc.id);
+    doc.id = id;
     localStorage.setItem(DRAFT, JSON.stringify({ file, id: doc.id }));
-    say(`Saved “${file.name}”`);
+    say(listed ? `Saved “${file.name}” for everyone to play` : `Saved “${file.name}”. Only people with its link can play it`);
     return doc.id;
   } catch (error) {
-    if (error instanceof MapError) showProblems(error.problems);
+    if (error instanceof ApiError) showProblems(error.problems);
     else console.error("Save failed", error);
-    say(error instanceof MapError ? error.message : "Couldn't reach the server. Your work is kept in this browser", true);
+    say(error instanceof ApiError ? error.message : "Couldn't reach the server. Your work is kept in this browser", true);
     return null;
   } finally {
     for (const b of buttons) b.disabled = false;
@@ -597,8 +599,7 @@ find("open").addEventListener("click", () => showLibrary(false));
 /** Opening replaces the current map, so the list also offers a way back to it. */
 let replaced: { file: MapFile; id: string | null } | null = null;
 
-async function load(id: string): Promise<void> {
-  const mine = !isBuiltIn(id) && isMine(id);
+async function load(id: string, mine: boolean): Promise<void> {
   const file = await fetchMap(id);
   swap(mine ? file : { ...file, name: cleanMapName(`${file.name.slice(0, LIMITS.name - 5)} copy`) }, mine ? id : null);
   say(mine ? `Opened “${file.name}”` : `Opened a copy of “${file.name}”`);
@@ -631,7 +632,7 @@ function showLibrary(fresh: boolean): void {
     return li;
   };
   list.replaceChildren(
-    ...BUILT_IN_IDS.map((id) => entry(BUILT_IN[id]().name, "Built in. Opens as a copy", () => load(id))),
+    ...BUILT_IN_IDS.map((id) => entry(BUILT_IN[id]().name, "Built in. Opens as a copy", () => load(id, false))),
   );
   if (replaced) {
     const { file, id } = replaced;
@@ -640,10 +641,10 @@ function showLibrary(fresh: boolean): void {
   note.textContent = "Loading saved maps…";
   listMaps().then((maps) => {
     note.textContent = "";
-    for (const m of maps.sort((a, b) => Number(isMine(b.id)) - Number(isMine(a.id)))) {
-      const mine = isMine(m.id);
+    for (const m of maps.sort((a, b) => Number(b.mine) - Number(a.mine))) {
+      const { mine } = m;
       const about = `${BIOME_LABELS[m.biome]}, ${m.size} m, ${m.enemies} ${m.enemies === 1 ? "enemy" : "enemies"}`;
-      const li = entry(m.name, mine ? `Yours. ${about}` : `${about}. Opens as a copy`, () => load(m.id));
+      const li = entry(m.name, mine ? `Yours. ${about}` : `${about}. Opens as a copy`, () => load(m.id, mine));
       if (mine) li.append(deleteButton(m.id, li, fail));
       list.append(li);
     }
@@ -688,5 +689,6 @@ const draft = readDraft();
 if (draft) openFile(draft.file, draft.id);
 const linked = new URLSearchParams(location.search).get("map");
 if (linked) {
-  load(linked).catch((error: unknown) => say(error instanceof Error ? error.message : "That map couldn't be opened", true));
+  const mine = isBuiltIn(linked) ? Promise.resolve(false) : listMaps().then((maps) => maps.some((m) => m.id === linked && m.mine));
+  mine.then((own) => load(linked, own)).catch((error: unknown) => say(error instanceof Error ? error.message : "That map couldn't be opened", true));
 }

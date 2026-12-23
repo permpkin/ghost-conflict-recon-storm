@@ -181,11 +181,21 @@ export function raycastWorld(map: GameMap, o: Vec3, d: Vec3, max: number): World
   return ground < limit ? { t: ground, kind: "ground" } : best;
 }
 
+function between(from: Vec3, to: Vec3): { dir: Vec3; len: number } {
+  const [dx, dy, dz] = [to.x - from.x, to.y - from.y, to.z - from.z];
+  const len = Math.hypot(dx, dy, dz) || 1e-9;
+  return { dir: { x: dx / len, y: dy / len, z: dz / len }, len };
+}
+
+/** Whether the ground alone blocks the view between two points. */
+export function isBehindHill(map: GameMap, from: Vec3, to: Vec3): boolean {
+  const { dir, len } = between(from, to);
+  return rayTerrain(map, from, dir, len) < len;
+}
+
 export function hasLineOfSight(map: GameMap, from: Vec3, to: Vec3): boolean {
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const dz = to.z - from.z;
-  const len = Math.hypot(dx, dy, dz);
+  const { dir, len } = between(from, to);
   if (len < 0.01) return true;
-  return raycastWorld(map, from, { x: dx / len, y: dy / len, z: dz / len }, len) === null;
+  // Any hit settles it, and boxes are the cheaper half to check.
+  return !map.boxes.some((b) => rayBox(from, dir, b, len) < len) && rayTerrain(map, from, dir, len) >= len;
 }

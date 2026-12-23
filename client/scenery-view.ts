@@ -396,6 +396,10 @@ export class SceneryView {
   /** Soldiers who walk into something shove it once as they make contact. */
   private touch(states: readonly SoldierState[], dt: number): void {
     states.forEach((s, i) => {
+      if (s.hidden) {
+        delete this.last[i];
+        return;
+      }
       const was = this.last[i] ?? s;
       const [vx, vz] = [(s.x - was.x) / dt, (s.z - was.z) / dt];
       const speed = Math.hypot(vx, vz);
