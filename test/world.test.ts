@@ -378,6 +378,30 @@ describe("AI", () => {
     }
   });
 
+  it("leans out from behind something tall to shoot, and ducks back", () => {
+    const pillar = { x: 0, y: 2, z: 0, hx: 0.6, hy: 2, hz: 0.6, kind: "wall" as const };
+    const open = { ...map, heights: new Float32Array(map.heights.length), boxes: [pillar] };
+    const w = new World("versus", seededRandom(3), open);
+    w.addPlayer(1, "A");
+    const [me, bot] = [w.soldiers[0], w.soldiers[4]];
+    for (const s of w.soldiers) if (s !== me && s !== bot) s.life = Life.Dead;
+    Object.assign(me.body, { x: 0, y: 0, z: 25 });
+    Object.assign(bot.body, { x: 1.6, y: 0, z: -1.5, yaw: Math.PI });
+    const ai = new AiDirector(open, seededRandom(4));
+    let leaned = 0;
+    let ducked = 0;
+    for (let i = 0; i < 900; i++) {
+      me.hp = 100;
+      if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1)));
+      w.step();
+      const fired = w.takeEvents().some((e) => e.k === "shot" && e.id === bot.id);
+      if (fired && Math.abs(bot.body.lean) > 0.7) leaned++;
+      if (bot.body.stance === Stance.Crouch && Math.abs(bot.body.lean) < 0.1) ducked++;
+    }
+    expect(leaned).toBeGreaterThan(5);
+    expect(ducked).toBeGreaterThan(30);
+  });
+
   it("fights an AI-only versus round to a finish", () => {
     const w = world("versus");
     w.addPlayer(1, "A");
