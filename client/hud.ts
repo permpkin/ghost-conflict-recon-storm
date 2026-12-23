@@ -100,6 +100,13 @@ export class Hud {
     this.reticle.style.setProperty("--gap", `${Math.max(3, gap).toFixed(1)}px`);
   }
 
+  /** The weapon panel shows the vehicle while driving. */
+  updateDriving(name: string, speed: number, hp: number): void {
+    setText(this.weaponName, name);
+    setText(this.ammo, `${Math.round(Math.abs(speed) * 3.6)} km/h`);
+    setText(this.stance, `Condition ${Math.round(hp * 100)}%`);
+  }
+
   setStatus(objective: string, link: string): void {
     setText(this.objective, objective);
     setText(this.link, link);

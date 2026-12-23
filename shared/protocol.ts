@@ -7,11 +7,16 @@ import {
   type Role,
   type StanceId,
 } from "./soldier";
+import type { VehicleStatusId } from "./fleet";
+import type { VehicleState } from "./vehicle";
 
 export type Mode = "coop" | "versus";
 export type Team = 0 | 1;
 export type Order = "follow" | "hold";
 export type Phase = "playing" | "won0" | "won1";
+
+/** Id used where no player is meant, such as an AI soldier's controller. */
+export const NOBODY = 0;
 
 /** Snapshots go out every second tick (15 per second). */
 export const SNAPSHOT_EVERY = 2;
@@ -39,11 +44,18 @@ export type SoldierRow = [
   StanceId, LifeId, number, number, number, 0 | 1, number,
 ];
 
+/** [id, kind, x, y, z, qx, qy, qz, qw, steer, hp 0-1, status, soldier in each seat] */
+export type VehicleRow = [
+  number, number, number, number, number, number, number, number, number, number, number,
+  VehicleStatusId, (number | null)[],
+];
+
 export type GameEvent =
   | { k: "shot"; id: number; from: [number, number, number]; to: [number, number, number]; hit: string }
   | { k: "hit"; id: number; by: number; zone: HitZone; dmg: number }
   | { k: "down"; id: number; by: number; dead: boolean; zone: HitZone }
-  | { k: "revived"; id: number; by: number };
+  | { k: "revived"; id: number; by: number }
+  | { k: "blast"; at: [number, number, number] };
 
 export interface OwnState extends Body {
   id: number;
@@ -63,7 +75,10 @@ export type ServerMessage =
       orders: [Order, Order];
       s: SoldierRow[];
       e: GameEvent[];
+      v: VehicleRow[];
       me: OwnState | null;
+      /** The vehicle this player is driving. */
+      car: VehicleState | null;
     };
 
 export type ClientMessage =

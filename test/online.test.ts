@@ -61,7 +61,7 @@ class TestClient {
     const mine = s.me?.id;
     // Let the AI steer this client's own soldier too, so the test plays a real fight.
     const rows = s.s.map((r) => (this.fights && r[0] === mine ? (r.with(10, 0) as SoldierRow) : r));
-    const inputs = this.ai.think(0.1, this.roster, rows, s.orders);
+    const inputs = this.ai.think(0.1, this.roster, rows, s.orders, s.v);
     const own = inputs.find((i) => i.id === mine);
     if (own) this.own = own.input;
     this.socket.send(

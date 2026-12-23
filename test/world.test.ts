@@ -205,7 +205,7 @@ describe("AI", () => {
     const ai = new AiDirector(map, seededRandom(9));
     const seen: GameEvent[] = [];
     for (let i = 0; i < seconds * 30 && w.phase === "playing"; i++) {
-      if (i % 3 === 0) w.setAiInputs(w.host, ai.think(0.1, w.roster(), w.rows(), w.orders));
+      if (i % 3 === 0) w.setAiInputs(w.host, ai.think(0.1, w.roster(), w.rows(), w.orders, w.fleet.rows()));
       w.step();
       const e = w.takeEvents();
       ai.hear(e);

@@ -93,6 +93,22 @@ export const metalTexture = () =>
     speckle(g, s, r, 22);
   });
 
+/** Sand-coloured army paint with chips, streaks and dust along the bottom. */
+export const vehiclePaint = () =>
+  texture(128, 47, (g, s, r) => {
+    g.fillStyle = "#85784f";
+    g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 40; i++) {
+      g.fillStyle = r() < 0.5 ? "rgb(88 80 50 / 0.26)" : "rgb(168 146 100 / 0.26)";
+      blob(g, s, r() * s, r() * s, 6 + r() * 20, 3 + r() * 9, r() * 3);
+    }
+    for (let i = 0; i < 26; i++) {
+      g.fillStyle = r() < 0.6 ? "rgb(52 46 34 / 0.5)" : "rgb(112 66 36 / 0.5)";
+      g.fillRect(r() * s, r() * s, 1 + r() * 3, 1 + r() * 5);
+    }
+    speckle(g, s, r, 20);
+  });
+
 export const crateTexture = () =>
   texture(64, 17, (g, s, r) => {
     g.fillStyle = "#6f6240";

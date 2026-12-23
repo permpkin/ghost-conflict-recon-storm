@@ -11,6 +11,7 @@ const VOICE: Record<Role, { tone: number; length: number; gain: number }> = {
 export class Sound {
   private context: AudioContext | null = null;
   private noise: AudioBuffer | null = null;
+  private motor: { tone: OscillatorNode; throb: OscillatorNode; gain: GainNode; panner: StereoPannerNode } | null = null;
 
   /** Must run from a click or key press, or the browser keeps audio muted. */
   unlock(): void {
@@ -22,11 +23,50 @@ export class Sound {
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   }
 
+  /** Placeholder engine for the loudest vehicle nearby. `effort` runs from 0 (idle) to 1 (flat out). */
+  engine(volume: number, effort: number, deep: boolean, pan: number): void {
+    const c = this.context;
+    if (!c) return;
+    if (!this.motor) {
+      if (volume === 0) return;
+      const tone = c.createOscillator();
+      const throb = c.createOscillator();
+      tone.type = throb.type = "sawtooth";
+      const filter = c.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.value = 420;
+      const gain = c.createGain();
+      gain.gain.value = 0;
+      const panner = c.createStereoPanner();
+      tone.connect(filter);
+      throb.connect(filter);
+      filter.connect(gain).connect(panner).connect(c.destination);
+      tone.start();
+      throb.start();
+      this.motor = { tone, throb, gain, panner };
+    }
+    const { tone, throb, gain, panner } = this.motor;
+    // Climb through three gears.
+    const gear = Math.min(2, Math.floor(effort * 3));
+    const pitch = (deep ? 32 : 44) + (effort * 3 - gear) * 38 + gear * 12;
+    tone.frequency.setTargetAtTime(pitch, c.currentTime, 0.08);
+    throb.frequency.setTargetAtTime(pitch * 0.505, c.currentTime, 0.08);
+    gain.gain.setTargetAtTime(volume * 0.14, c.currentTime, 0.1);
+    panner.pan.setTargetAtTime(pan * 0.6, c.currentTime, 0.1);
+  }
+
+  blast(distance: number, pan: number): void {
+    this.burst({ tone: 420, length: 1.6, gain: 0.9 }, distance, pan);
+  }
+
   /** `pan` runs from -1 (left) to 1 (right). */
   shot(role: Role, distance: number, pan: number): void {
+    this.burst(VOICE[role], distance, pan);
+  }
+
+  private burst(v: { tone: number; length: number; gain: number }, distance: number, pan: number): void {
     const c = this.context;
     if (!c || !this.noise || distance > 160) return;
-    const v = VOICE[role];
     const far = 1 / (1 + distance / 14);
     const source = c.createBufferSource();
     source.buffer = this.noise;

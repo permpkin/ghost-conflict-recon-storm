@@ -15,6 +15,8 @@ export class NavGrid {
   private readonly stamp: Uint32Array;
   private readonly closed: Uint32Array;
   private run = 0;
+  /** Cells closed for now by parked vehicles. */
+  private parked: number[] = [];
 
   constructor(map: GameMap) {
     this.n = Math.floor(map.size);
@@ -53,6 +55,24 @@ export class NavGrid {
 
   private point(i: number): Point {
     return { x: (i % this.n) + 0.5 - this.half, z: Math.floor(i / this.n) + 0.5 - this.half };
+  }
+
+  /** Route around these outlines until the next call. `covers` tells whether a point is inside one. */
+  setParked(around: readonly Point[], reach: number, covers: (x: number, z: number) => boolean): void {
+    for (const i of this.parked) this.blocked[i] = 0;
+    this.parked = [];
+    for (const p of around) {
+      for (let dz = -reach; dz <= reach; dz++) {
+        for (let dx = -reach; dx <= reach; dx++) {
+          const i = this.index(p.x + dx, p.z + dz);
+          if (i < 0 || this.blocked[i]) continue;
+          const c = this.point(i);
+          if (!covers(c.x, c.z)) continue;
+          this.blocked[i] = 1;
+          this.parked.push(i);
+        }
+      }
+    }
   }
 
   isOpen(x: number, z: number): boolean {

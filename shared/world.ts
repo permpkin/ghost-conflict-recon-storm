@@ -1,9 +1,11 @@
-import { createDesertMap, type GameMap, raycastWorld, terrainHeight, type WorldHit } from "./map";
+import { Fleet, type Vehicle } from "./fleet";
+import { createDesertMap, type GameMap, hasLineOfSight, raycastWorld, terrainHeight, type WorldHit } from "./map";
 import { aimDirection, clamp, distance2d, pointAlong, turnToward, type Vec3 } from "./math";
 import {
   type GameEvent,
   MAX_PLAYERS,
   type Mode,
+  NOBODY,
   type Order,
   type OwnState,
   type Phase,
@@ -38,8 +40,8 @@ import {
   WEAPONS,
   ZONE_DAMAGE,
 } from "./soldier";
+import { type Pose, seatPoint, type VehicleState } from "./vehicle";
 
-const NOBODY = 0;
 const BLEED_OUT_TICKS = 60 * TICK_RATE;
 const ROUND_BREAK_TICKS = 8 * TICK_RATE;
 const HISTORY_TICKS = 16;
@@ -50,6 +52,8 @@ const AI_TURN_RATE = 7;
 const USE_RANGE = 1.8;
 const REVIVE_SECONDS = { medic: 2.5, other: 6 };
 const HEAL_PER_SECOND = 22;
+const BLAST_RADIUS = 8;
+const BLAST_DAMAGE = 160;
 
 const SQUAD_NAMES = [
   ["Mercer", "Boone", "Reyes", "Hale"],
@@ -90,6 +94,7 @@ export class World {
   readonly map: GameMap;
   readonly players = new Map<number, Player>();
   soldiers: Soldier[] = [];
+  fleet!: Fleet;
   tick = 0;
   round = 0;
   phase: Phase = "playing";
@@ -100,7 +105,7 @@ export class World {
   private hostHeardAt = 0;
   private roundEndTick = 0;
   private events: GameEvent[] = [];
-  private history: { tick: number; targets: Map<number, Target> }[] = [];
+  private history: { tick: number; targets: Map<number, Target>; vehicles: Pose[] }[] = [];
 
   constructor(
     readonly mode: Mode,
@@ -230,6 +235,10 @@ export class World {
     this.phase = "playing";
     this.soldiers = [];
     this.history = [];
+    this.fleet = new Fleet(this.map, this.soldiers, {
+      hurt: (s, amount, by) => this.damage(s, amount, "body", by),
+      blast: (at, vehicle, by) => this.blast(at, vehicle, by),
+    });
     this.orders = ["follow", "follow"];
     this.addSquad(0);
     if (this.mode === "versus") this.addSquad(1);
@@ -315,6 +324,7 @@ export class World {
         this.events.push({ k: "down", id: s.id, by: s.id, dead: true, zone: "body" });
       }
     }
+    this.fleet.step();
     this.remember();
     if (this.phase === "playing") this.checkRoundEnd();
   }
@@ -352,10 +362,26 @@ export class World {
   }
 
   private applyInput(s: Soldier, input: Input, view: number): void {
+    if (has(input.buttons & ~s.body.buttons, Button.Ride) && !this.canRevive(s)) this.fleet.toggle(s);
+    const ride = this.fleet.rideOf(s.id);
+    if (ride) {
+      s.useProgress = 0;
+      if (this.fleet.control(s, ride, input)) this.shoot(s, view);
+      return;
+    }
     const busy = has(input.buttons, Button.Use) && this.stepUse(s);
     if (!busy) s.useProgress = 0;
     const applied = busy ? { ...input, mx: 0, mz: 0, buttons: input.buttons & ~Button.Fire } : input;
-    if (stepBody(this.map, s.body, s.role, applied).fired) this.shoot(s, view);
+    const { fired } = stepBody(this.map, s.body, s.role, applied);
+    this.fleet.keepClear(s.body);
+    if (fired) this.shoot(s, view);
+  }
+
+  /** Helping a downed teammate comes before getting into a vehicle. */
+  private canRevive(s: Soldier): boolean {
+    return this.soldiers.some(
+      (o) => o.team === s.team && o.life === Life.Downed && distance2d(o.body, s.body) <= USE_RANGE,
+    );
   }
 
   /** Revive or heal the nearest teammate in reach. Returns true while doing so. */
@@ -386,35 +412,42 @@ export class World {
   }
 
   private shoot(s: Soldier, view: number): void {
+    const { targets, vehicles } = this.rewind(view);
     const b = s.body;
-    const targets = this.rewind(view);
+    // Riders see their vehicle where it was drawn, so shoot from there too.
+    const ride = this.fleet.rideOf(s.id);
+    const seat = ride && vehicles[ride.vehicle.id];
+    if (seat) Object.assign(b, seatPoint(seat, ride.vehicle.kind, ride.seat));
     const muzzle = muzzlePosition(b);
     let dir = aimDirection(b.yaw, b.pitch);
     if (s.controller !== NOBODY) {
       // Players aim along the camera line, so converge the bullet on what the reticle covers.
       const eye = sightOrigin(this.map, b);
-      const sight = this.trace(eye, dir, s, targets);
+      const sight = this.trace(eye, dir, s, targets, vehicles);
       const point = pointAlong(eye, dir, Math.max(sight.t, 1.5));
       dir = normalize({ x: point.x - muzzle.x, y: point.y - muzzle.y, z: point.z - muzzle.z });
     }
     dir = this.scatter(dir, b.spread);
     applyKick(b, s.role);
 
-    const hit = this.trace(muzzle, dir, s, targets);
+    const hit = this.trace(muzzle, dir, s, targets, vehicles);
     const end = pointAlong(muzzle, dir, hit.t);
     this.events.push({
       k: "shot",
       id: s.id,
       from: [round(muzzle.x, 2), round(muzzle.y, 2), round(muzzle.z, 2)],
       to: [round(end.x, 2), round(end.y, 2), round(end.z, 2)],
-      hit: hit.soldier ? "flesh" : (hit.world?.kind ?? "none"),
+      hit: hit.soldier ? "flesh" : hit.vehicle ? "metal" : (hit.world?.kind ?? "none"),
     });
     if (hit.soldier) this.damage(hit.soldier, WEAPONS[s.role].damage * ZONE_DAMAGE[hit.zone], hit.zone, s);
+    else if (hit.vehicle) this.fleet.shot(hit.vehicle, WEAPONS[s.role].damage, s);
   }
 
-  private trace(o: Vec3, d: Vec3, shooter: Soldier, targets: Map<number, Target>) {
+  private trace(o: Vec3, d: Vec3, shooter: Soldier, targets: Map<number, Target>, vehicles: Pose[]) {
     const world: WorldHit | null = raycastWorld(this.map, o, d, WEAPON_RANGE);
     let t = world?.t ?? WEAPON_RANGE;
+    const metal = this.fleet.raycast(o, d, t, shooter, vehicles);
+    if (metal) t = metal.t;
     let soldier: Soldier | null = null;
     let zone: HitZone = "body";
     for (const other of this.soldiers) {
@@ -426,7 +459,7 @@ export class World {
         zone = hit.zone;
       }
     }
-    return { t, world, soldier, zone };
+    return { t, world, soldier, zone, vehicle: soldier ? null : (metal?.vehicle ?? null) };
   }
 
   private scatter(d: Vec3, spread: number): Vec3 {
@@ -458,30 +491,46 @@ export class World {
     s.body.vx = 0;
     s.body.vz = 0;
     s.body.buttons = 0;
+    this.fleet.eject(s);
     this.events.push({ k: "down", id: s.id, by: by.id, dead, zone });
+  }
+
+  private blast(at: Vec3, source: Vehicle, by: Soldier | null): void {
+    this.events.push({ k: "blast", at: [round(at.x, 2), round(at.y, 2), round(at.z, 2)] });
+    const from = { ...at, y: at.y + 0.5 };
+    for (const s of this.soldiers) {
+      if (s.life !== Life.Active) continue;
+      const chest = { x: s.body.x, y: s.body.y + 1, z: s.body.z };
+      const d = Math.hypot(chest.x - from.x, chest.y - from.y, chest.z - from.z);
+      const aboard = source.seats.includes(s.id);
+      if (!aboard && (d > BLAST_RADIUS || !hasLineOfSight(this.map, from, chest))) continue;
+      this.damage(s, BLAST_DAMAGE * (aboard ? 1 : 1 - d / BLAST_RADIUS), "body", by ?? s);
+    }
+    this.fleet.shock(at, BLAST_RADIUS, source);
   }
 
   private remember(): void {
     this.history.push({
       tick: this.tick,
       targets: new Map(this.soldiers.map((s) => [s.id, targetOf(s)])),
+      vehicles: this.fleet.poses(),
     });
     if (this.history.length > HISTORY_TICKS) this.history.shift();
   }
 
-  /** Soldier positions as the shooter saw them, up to a third of a second ago. */
-  private rewind(view: number): Map<number, Target> {
+  /** Soldiers and vehicles as the shooter saw them, up to a third of a second ago. */
+  private rewind(view: number): { targets: Map<number, Target>; vehicles: Pose[] } {
     const wanted = clamp(view, this.tick - MAX_REWIND_TICKS, this.tick);
-    let best: Map<number, Target> | null = null;
+    let best = this.history.at(-1);
     let gap = Infinity;
     for (const h of this.history) {
       const d = Math.abs(h.tick - wanted);
       if (d < gap) {
         gap = d;
-        best = h.targets;
+        best = h;
       }
     }
-    return best ?? new Map();
+    return best ?? { targets: new Map(), vehicles: [] };
   }
 
   private checkRoundEnd(): void {
@@ -516,6 +565,11 @@ export class World {
       s.body.reloading > 0 ? 1 : 0,
       round(s.useProgress, 2),
     ]);
+  }
+
+  carState(playerId: number): VehicleState | null {
+    const soldier = this.players.get(playerId)?.soldier ?? null;
+    return soldier === null ? null : this.fleet.carOf(soldier);
   }
 
   ownState(playerId: number): OwnState | null {

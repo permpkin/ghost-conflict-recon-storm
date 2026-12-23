@@ -1,6 +1,7 @@
 import * as THREE from "three";
+import { boardable, poseOf, VehicleStatus } from "../shared/fleet";
 import { createDesertMap, raycastWorld } from "../shared/map";
-import { aimDirection, damp, distance2d, pointAlong } from "../shared/math";
+import { aimDirection, angleDelta, damp, distance2d, pointAlong } from "../shared/math";
 import { type GameEvent, isRoomCode, type Mode, type OwnState, type RosterEntry, type Team } from "../shared/protocol";
 import {
   type Body,
@@ -14,14 +15,18 @@ import {
   Stance,
   WEAPONS,
 } from "../shared/soldier";
+import { headingOf } from "../shared/quat";
+import { isOverturned, seatPoint, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
 import { Controls } from "./controls";
 import { Effects } from "./effects";
 import { Hud } from "./hud";
+import { DrivePredictor, quat } from "./driving";
 import { Connection } from "./net";
 import { Predictor } from "./prediction";
 import { buildScene, moveSun } from "./scene";
 import { type SoldierState, SoldierView } from "./soldier-view";
 import { Sound } from "./sound";
+import { type CarState, VehicleView } from "./vehicle-view";
 
 const BASE_FOV = 58;
 
@@ -44,12 +49,15 @@ const sound = new Sound();
 let net: Connection | null = null;
 let views: SoldierView[] = [];
 let states: SoldierState[] = [];
+let carViews: VehicleView[] = [];
+let cars: CarState[] = [];
 let seq = 0;
 let owed = 0;
 let lastFrame = performance.now();
 
 const roster = (id: number): RosterEntry | undefined => net?.roster[id];
 const predictor = new Predictor(map, (id) => roster(id)?.role ?? "assault");
+const driver = new DrivePredictor(map);
 const myTeam = (): Team => net?.players.find((p) => p.id === net?.you)?.team ?? 0;
 
 const controls = new Controls(canvas, {
@@ -73,8 +81,21 @@ const controls = new Controls(canvas, {
 
 // -- Network events ------------------------------------------------------------
 
+function clearViews(): void {
+  for (const v of [...views, ...carViews]) scene.remove(v.group);
+  views = [];
+  carViews = [];
+}
+
+/** Our seat in the newest snapshot. */
+function currentRide(soldier: number | undefined) {
+  const row = net?.latest?.v.find((v) => soldier !== undefined && v[12].includes(soldier));
+  if (!row) return null;
+  return { id: row[0], kind: VEHICLE_KINDS[row[1]], seat: row[12].indexOf(soldier!) };
+}
+
 function onRoster(soldiers: RosterEntry[]): void {
-  for (const v of views) scene.remove(v.group);
+  clearViews();
   views = soldiers.map((r) => new SoldierView(r, map, net?.mode === "versus"));
   scene.add(...views.map((v) => v.group));
   hud.buildSquad(soldiers, myTeam());
@@ -82,6 +103,10 @@ function onRoster(soldiers: RosterEntry[]): void {
 }
 
 function onOwn(state: OwnState | null): void {
+  const ride = currentRide(state?.id);
+  predictor.ride = ride && { driving: ride.seat === 0, speed: Math.abs(carViews[ride.id]?.speed ?? 0) };
+  predictor.obstacles = (net?.latest?.v ?? []).map((v) => ({ pose: poseOf(v), kind: VEHICLE_KINDS[v[1]] }));
+  driver.reconcile(ride?.seat === 0 ? ride.id : null, ride?.kind ?? "jeep", net?.latest?.car ?? null, state?.ack ?? 0);
   if (!predictor.reconcile(state) || !state) return;
   controls.yaw = state.yaw;
   controls.pitch = state.pitch;
@@ -120,9 +145,16 @@ function onEvents(events: GameEvent[]): void {
         break;
       }
       case "down":
-        if (e.id === e.by) hud.addFeed(`${label(e.id)} bled out`);
+        if (e.id === e.by) hud.addFeed(e.dead ? `${label(e.id)} bled out` : `${label(e.id)} was caught in a crash`);
         else hud.addFeed(`${label(e.by)} ${e.dead ? "killed" : "downed"} ${label(e.id)}`);
         break;
+      case "blast": {
+        const at = new THREE.Vector3(...e.at);
+        effects.blast(at);
+        const { distance, pan } = heardFrom(at);
+        sound.blast(distance, pan);
+        break;
+      }
       case "revived":
         hud.addFeed(`${label(e.by)} revived ${label(e.id)}`);
         break;
@@ -130,14 +162,21 @@ function onEvents(events: GameEvent[]): void {
   }
 }
 
-function playShot(id: number, at: THREE.Vector3): void {
+function heardFrom(at: THREE.Vector3): { distance: number; pan: number } {
   const to = at.clone().sub(camera.position);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
   const distance = to.length();
-  sound.shot(roster(id)?.role ?? "assault", distance, distance > 1 ? to.normalize().dot(right) : 0);
+  return { distance, pan: distance > 1 ? to.normalize().dot(right) : 0 };
+}
+
+function playShot(id: number, at: THREE.Vector3): void {
+  const { distance, pan } = heardFrom(at);
+  sound.shot(roster(id)?.role ?? "assault", distance, pan);
 }
 
 // -- Frame loop ------------------------------------------------------------------
+
+const carOk = (id: number | null) => id !== null && net?.latest?.v[id]?.[11] !== VehicleStatus.Wreck;
 
 function tick(): void {
   if (!net?.latest) return;
@@ -148,6 +187,7 @@ function tick(): void {
   const fired = predictor.apply(
     using ? { ...input, mx: 0, mz: 0, buttons: input.buttons & ~Button.Fire } : input,
   );
+  if (carOk(driver.driving)) driver.apply(input);
   net.sendInput(input);
   if (fired && s !== null) {
     views[s]?.fired();
@@ -161,7 +201,7 @@ function placeCamera(body: Body, aimFov: number, dt: number): void {
   const aiming = has(controls.read().buttons, Button.Aim);
   cam.side = damp(cam.side, sideOf(body.buttons), 12, dt);
   cam.eye = damp(cam.eye, eyeHeight(body.stance), 9, dt);
-  cam.back = damp(cam.back, aiming ? 1.5 : 2.5, 11, dt);
+  cam.back = damp(cam.back, aiming ? 1.5 : predictor.ride ? 3.4 : 2.5, 11, dt);
   cam.fov = damp(cam.fov, aiming ? aimFov : BASE_FOV, 12, dt);
   const { yaw, pitch } = controls;
   const start = sightOrigin(map, { ...body, yaw }, cam.side);
@@ -174,6 +214,43 @@ function placeCamera(body: Body, aimFov: number, dt: number): void {
   camera.rotation.set(pitch, yaw, 0, "YXZ");
   // Slow the mouse to match the zoom.
   controls.zoom = Math.tan((cam.fov * Math.PI) / 360) / Math.tan((BASE_FOV * Math.PI) / 360);
+}
+
+const chase = { heading: 0, id: -1, yaw: 0, pitch: 0, still: 0 };
+
+/** Turn the view with the vehicle, and drift back behind it when the driver leaves the mouse alone. */
+function followHeading(id: number, car: CarState, driving: boolean, dt: number): void {
+  const heading = headingOf(car.q);
+  if (chase.id !== id) {
+    chase.id = id;
+    chase.heading = heading;
+    chase.still = 0;
+  }
+  const looked = controls.yaw !== chase.yaw || controls.pitch !== chase.pitch;
+  chase.still = looked ? 0 : chase.still + dt;
+  controls.yaw += angleDelta(chase.heading, heading);
+  chase.heading = heading;
+  if (driving && chase.still > 1.2 && Math.abs(carViews[id]?.speed ?? 0) > 2) {
+    const ease = 1 - Math.exp(-2.2 * dt);
+    controls.yaw += angleDelta(controls.yaw, heading) * ease;
+    controls.pitch += (-0.12 - controls.pitch) * ease;
+  }
+  chase.yaw = controls.yaw;
+  chase.pitch = controls.pitch;
+}
+
+function placeChaseCamera(car: CarState, dt: number): void {
+  const far = VEHICLES[car.kind].hull.half.z * 2 + 2.6;
+  const { yaw, pitch } = controls;
+  const forward = aimDirection(yaw, pitch);
+  const start = { x: car.x, y: car.y + far * 0.26, z: car.z };
+  const back = { x: -forward.x, y: -forward.y, z: -forward.z };
+  const wall = raycastWorld(map, start, back, far + 0.3);
+  const p = pointAlong(start, back, wall ? Math.max(0.5, wall.t - 0.3) : far);
+  camera.position.set(p.x, p.y, p.z);
+  camera.rotation.set(pitch, yaw, 0, "YXZ");
+  cam.fov = damp(cam.fov, BASE_FOV + 6, 6, dt);
+  controls.zoom = 1;
 }
 
 /** Slow orbit for the menu and for players waiting on a revive. */
@@ -195,7 +272,11 @@ function frame(now: number): void {
   }
 
   const own = predictor.view(owed / DT, dt);
-  states = net?.sample() ?? [];
+  const seen = net?.sample();
+  states = seen?.soldiers ?? [];
+  cars = seen?.cars ?? [];
+  const wheel = driver.view(owed / DT, dt);
+  if (wheel && driver.driving !== null && cars[driver.driving]) Object.assign(cars[driver.driving], wheel);
   const mine = predictor.soldier;
   if (own && mine !== null && states[mine]) {
     states[mine] = {
@@ -210,10 +291,30 @@ function frame(now: number): void {
       reloading: own.reloading > 0,
     };
   }
+  cars.forEach((c, i) => {
+    if (!carViews[i]) scene.add((carViews[i] = new VehicleView(c.kind, map)).group);
+    carViews[i].update(dt, c, effects);
+    // Riders go exactly where the drawn vehicle is.
+    c.seats.forEach((id, seat) => {
+      if (id === null || !states[id]) return;
+      const { yaw } = VEHICLES[c.kind].seats[seat];
+      states[id] = { ...states[id], ...seatPoint(c, c.kind, seat), ride: { q: quat(c), yaw, driving: seat === 0 } };
+    });
+  });
+  const ride = own && currentRide(mine ?? undefined);
+  const car = ride && cars[ride.id];
+  if (own && ride && car) {
+    Object.assign(own, seatPoint(car, car.kind, ride.seat));
+    followHeading(ride.id, car, ride.seat === 0, dt);
+  } else {
+    chase.id = -1;
+  }
   views.forEach((v, i) => states[i] && v.update(dt, states[i]));
 
   const alive = own && mine !== null && states[mine]?.life === Life.Active;
-  if (alive) {
+  if (alive && car && ride.seat === 0) {
+    placeChaseCamera(car, dt);
+  } else if (alive) {
     placeCamera(own, WEAPONS[roster(mine)?.role ?? "assault"].aimFov, dt);
   } else {
     const focus = states.find((s, i) => roster(i)?.team === myTeam() && s.life !== Life.Dead);
@@ -226,8 +327,22 @@ function frame(now: number): void {
   const focus = alive ? own : camera.position;
   moveSun(sun, focus.x, focus.y, focus.z);
   effects.update(dt);
+  updateEngine();
   updateHud(alive ? own : null);
   renderer.render(scene, camera);
+}
+
+/** Only the loudest running engine is heard. */
+function updateEngine(): void {
+  let best = { volume: 0, effort: 0, deep: false, pan: 0 };
+  cars.forEach((c, i) => {
+    if (c.seats[0] === null || c.status === VehicleStatus.Wreck) return;
+    const { distance, pan } = heardFrom(carViews[i].group.position);
+    const effort = Math.min(1, Math.abs(carViews[i].speed) / VEHICLES[c.kind].topSpeed);
+    const volume = (0.55 + effort * 0.45) / (1 + distance / 12);
+    if (volume > best.volume) best = { volume, effort, deep: c.kind === "truck", pan };
+  });
+  sound.engine(best.volume, best.effort, best.deep, best.pan);
 }
 
 function updateHud(own: Body | null): void {
@@ -237,7 +352,10 @@ function updateHud(own: Body | null): void {
   const mine = predictor.soldier;
   const enemies = rows.filter((r) => roster(r[0])?.team !== team && r[7] === Life.Active).length;
   hud.updateSquad(rows, net.roster, net.players, mine);
-  hud.updateWeapon(own && mine !== null ? (roster(mine)?.role ?? null) : null, own, cam.fov);
+  const ride = own && currentRide(mine ?? undefined);
+  const driving = ride?.seat === 0;
+  hud.updateWeapon(own && mine !== null ? (roster(mine)?.role ?? null) : null, driving ? null : own, cam.fov);
+  if (driving) hud.updateDriving(VEHICLES[ride.kind].name, carViews[ride.id]?.speed ?? 0, net.latest.v[ride.id][10]);
   hud.drawThreat(own && { ...own, yaw: controls.yaw }, states.filter((_, i) => roster(i)?.team !== team));
   const order = hud.orderText(net.order(team));
   hud.setStatus(`Enemies left: ${enemies}`, `Room ${net.room}, ${net.players.length} online. ${order}`);
@@ -250,16 +368,40 @@ function updateHud(own: Body | null): void {
 function promptFor(own: Body | null, mine: number | null): string {
   if (!own || mine === null || !net?.latest) return "";
   if (!controls.captured) return "Click to take control";
+  const ride = currentRide(mine);
+  if (ride) {
+    const row = net.latest.v[ride.id];
+    if (row[11] === VehicleStatus.Burning) return "It's going to blow! G to get out";
+    if (isOverturned(poseOf(row))) return "G to get out";
+    const atWheel = row[12][0];
+    const free = atWheel === null || net.latest.s[atWheel]?.[10] === 0;
+    return ride.seat > 0 && free ? "Space to take the wheel" : "";
+  }
   const progress = net.latest.s[mine]?.[12] ?? 0;
   if (progress > 0) return `Treating ${Math.round(progress * 100)}%`;
+  const vehicle = vehiclePrompt(own);
   const medic = roster(mine)?.role === "medic";
   for (const r of net.latest.s) {
     if (r[0] === mine || roster(r[0])?.team !== myTeam()) continue;
     if (Math.hypot(r[1] - own.x, r[3] - own.z) > 1.8) continue;
     if (r[7] === Life.Downed) return `Hold E to revive ${label(r[0])}`;
+    if (vehicle) continue;
     if (medic && r[7] === Life.Active && r[9] < 100) return `Hold E to heal ${label(r[0])}`;
   }
-  return "";
+  return vehicle;
+}
+
+function vehiclePrompt(own: Body): string {
+  const row = net?.latest && boardable(net.latest.v, own);
+  if (!row) return "";
+  const { s } = net!.latest!;
+  const name = VEHICLE_KINDS[row[1]];
+  const riders = row[12].filter((id) => id !== null);
+  if (riders.some((id) => roster(id)?.team !== myTeam())) return "";
+  if (isOverturned(poseOf(row))) return riders.length ? "" : `G to turn the ${name} back over`;
+  if (row[12].every((id) => id !== null && s[id][10] !== 0)) return `The ${name} is full`;
+  const atWheel = row[12][0];
+  return atWheel !== null && s[atWheel][10] !== 0 ? `G to ride in the ${name}` : `G to drive the ${name}`;
 }
 
 // -- Menu --------------------------------------------------------------------------
@@ -290,8 +432,7 @@ function join(mode: Mode, room: string, name: string): void {
       closed(reason) {
         if (net !== connection) return;
         net = null;
-        for (const v of views) scene.remove(v.group);
-        views = [];
+        clearViews();
         predictor.reconcile(null);
         showMenu(reason);
       },
@@ -334,5 +475,5 @@ requestAnimationFrame(frame);
 
 if (import.meta.env.DEV) {
   // Lets the browser check read the match and drive the camera.
-  Object.assign(window, { debug: { get net() { return net; }, controls, predictor, renderer } });
+  Object.assign(window, { debug: { get net() { return net; }, get cars() { return carViews; }, controls, predictor, renderer } });
 }

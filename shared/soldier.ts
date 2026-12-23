@@ -14,8 +14,11 @@ export const Button = {
   Reload: 8,
   Use: 16,
   LeftShoulder: 32,
+  /** Get in or out of a vehicle. */
+  Ride: 128,
+  Handbrake: 256,
 } as const;
-export const ALL_BUTTONS = 63;
+export const ALL_BUTTONS = 511;
 
 export const Stance = { Stand: 0, Crouch: 1, Prone: 2 } as const;
 export type StanceId = 0 | 1 | 2;
@@ -194,6 +197,21 @@ export function stepBody(map: GameMap, b: Body, role: Role, input: Input): { fir
 
   moveAndCollide(map, b);
   return { fired: stepWeapon(b, WEAPONS[role], input, turned) };
+}
+
+/** Advance someone in a vehicle seat. They aim and shoot, but the vehicle moves them. */
+export function stepRider(b: Body, role: Role, input: Input, speed: number, driving: boolean): boolean {
+  const turned = Math.abs(b.yaw - input.yaw) + Math.abs(b.pitch - input.pitch);
+  b.yaw = input.yaw;
+  b.pitch = input.pitch;
+  b.stance = Stance.Crouch;
+  b.buttons = driving ? input.buttons & ~(Button.Fire | Button.Aim) : input.buttons;
+  // A moving vehicle shakes the aim, less than running does.
+  b.vx = speed * 0.25;
+  b.vz = 0;
+  const fired = stepWeapon(b, WEAPONS[role], { ...input, buttons: b.buttons }, turned);
+  b.vx = 0;
+  return fired;
 }
 
 function moveAndCollide(map: GameMap, b: Body): void {

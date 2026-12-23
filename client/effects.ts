@@ -47,8 +47,37 @@ export class Effects {
     for (let i = 0; i < count; i++) this.puff(to, color, 0.12 + Math.random() * 0.14, 0.4 + Math.random() * 0.3, 1.5);
   }
 
-  private puff(at: THREE.Vector3, color: number, size: number, life: number, speed: number, glow = false): void {
-    if (this.sparks.length > 160) return;
+  /** Dust thrown up by a wheel. */
+  dust(at: THREE.Vector3, strength: number): void {
+    this.puff(at, 0xc29c68, 0.4 + strength * 0.5, 0.7 + strength * 0.5, 1.2, false, 2.6);
+  }
+
+  smoke(at: THREE.Vector3, size: number): void {
+    this.puff(at, 0x2a2622, size, 1.6, 0.8, false, 1.4, 1.8);
+  }
+
+  fire(at: THREE.Vector3): void {
+    for (let i = 0; i < 2; i++) this.puff(at, i ? 0xff7a1e : 0xffc04a, 0.5 + Math.random() * 0.5, 0.35, 1.4, true, 0, 1.6);
+  }
+
+  blast(at: THREE.Vector3): void {
+    this.puff(at, 0xffe2a0, 9, 0.16, 0, true);
+    for (let i = 0; i < 16; i++) this.puff(at, i % 2 ? 0xff8a2a : 0xffc860, 1.6 + Math.random() * 1.6, 0.5, 9, true, 0, 3);
+    for (let i = 0; i < 18; i++) this.puff(at, 0x2e2823, 1.4 + Math.random() * 1.4, 1.6 + Math.random(), 6, false, 2.4, 1.6);
+    for (let i = 0; i < 12; i++) this.puff(at, 0xb9925f, 1.2, 1.2, 10, false, 3);
+  }
+
+  private puff(
+    at: THREE.Vector3,
+    color: number,
+    size: number,
+    life: number,
+    speed: number,
+    glow = false,
+    grow = glow ? 0 : 1.5,
+    rise = 0,
+  ): void {
+    if (this.sparks.length > 220) return;
     const sprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.soft,
@@ -62,7 +91,8 @@ export class Effects {
     sprite.scale.setScalar(size);
     this.scene.add(sprite);
     const velocity = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.9, Math.random() - 0.5);
-    this.sparks.push({ sprite, velocity: velocity.multiplyScalar(speed), age: 0, life, grow: glow ? 0 : 1.5 });
+    velocity.y += speed > 0 ? rise / speed : 0;
+    this.sparks.push({ sprite, velocity: velocity.multiplyScalar(speed), age: 0, life, grow });
   }
 
   update(dt: number): void {

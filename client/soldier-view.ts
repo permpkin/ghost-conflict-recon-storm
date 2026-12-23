@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { type GameMap, standingHeight } from "../shared/map";
-import { damp } from "../shared/math";
+import { aimDirection, angleDelta, damp } from "../shared/math";
 import type { RosterEntry } from "../shared/protocol";
 import { Button, has, Life, type LifeId, sideOf, Stance, type StanceId } from "../shared/soldier";
 import { ARM, boneOffset, createPose, createRig, createWeapon, LEG, type Pose, type Rig } from "./rig";
+import { STEERING_WHEEL } from "./vehicle-view";
 
 export interface SoldierState {
   x: number;
@@ -15,6 +16,8 @@ export interface SoldierState {
   life: LifeId;
   buttons: number;
   reloading: boolean;
+  /** Set in a vehicle seat. Position is then the floor under the seat. */
+  ride?: { q: THREE.Quaternion; yaw: number; driving: boolean };
 }
 
 /** Body shape targets. Every value is eased, so any stance blends into any other. */
@@ -30,13 +33,14 @@ interface Shape {
   spread: number;
 }
 
-const SHAPES: Record<"stand" | "run" | "sprint" | "crouch" | "sneak" | "prone" | "fallen", Shape> = {
+const SHAPES: Record<"stand" | "run" | "sprint" | "crouch" | "sneak" | "prone" | "fallen" | "sit", Shape> = {
   stand: { hipY: 0.925, hipZ: 0.02, lie: 0, lean: 0.1, footY: 0, footZR: 0.1, footZL: -0.12, spread: 0.13 },
   run: { hipY: 0.88, hipZ: 0.02, lie: 0, lean: 0.2, footY: 0, footZR: 0, footZL: 0, spread: 0.1 },
   sprint: { hipY: 0.84, hipZ: 0.05, lie: 0, lean: 0.42, footY: 0, footZR: 0, footZL: 0, spread: 0.08 },
   crouch: { hipY: 0.44, hipZ: 0.06, lie: 0, lean: 0.22, footY: 0, footZR: 0.3, footZL: -0.27, spread: 0.15 },
   sneak: { hipY: 0.58, hipZ: 0.08, lie: 0, lean: 0.42, footY: 0, footZR: 0.05, footZL: -0.05, spread: 0.13 },
   prone: { hipY: 0.17, hipZ: 0.3, lie: 1.42, lean: -0.28, footY: 0.02, footZR: 1.08, footZL: 1.12, spread: 0.2 },
+  sit: { hipY: 0.45, hipZ: 0.02, lie: 0, lean: 0.02, footY: 0, footZR: -0.44, footZL: -0.4, spread: 0.13 },
   fallen: { hipY: 0.15, hipZ: 0, lie: -1.5, lean: 0, footY: 0.02, footZR: -0.78, footZL: -0.68, spread: 0.18 },
 };
 
@@ -94,6 +98,9 @@ export class SoldierView {
   private readonly last = new THREE.Vector3();
   private readonly feet: Record<"R" | "L", Foot>;
   private started = false;
+  private ride: SoldierState["ride"];
+  /** Turn away from the seat while shooting. */
+  private seatTurn = 0;
   private phase = 0;
   private side = 1;
   private raised = 0;
@@ -152,8 +159,11 @@ export class SoldierView {
     return this.group.localToWorld(out);
   }
 
-  update(dt: number, s: SoldierState): void {
-    this.track(dt, s);
+  update(dt: number, state: SoldierState): void {
+    this.ride = state.ride;
+    const s = state.ride ? this.sit(dt, state, state.ride) : state;
+    if (!state.ride) this.track(dt, s);
+    this.weapon.visible = !state.ride?.driving;
     const speed = Math.hypot(this.velocity.x, this.velocity.z);
     const up = s.life === Life.Active;
     const sprint = up && has(s.buttons, Button.Sprint) && speed > 4.6 && s.stance === Stance.Stand;
@@ -178,6 +188,22 @@ export class SoldierView {
     this.rig.apply(this.pose);
   }
 
+  /** Fix the body to its seat and return the aim relative to the vehicle. */
+  private sit(dt: number, s: SoldierState, ride: NonNullable<SoldierState["ride"]>): SoldierState {
+    const g = this.group;
+    const aim = aimDirection(s.yaw, s.pitch);
+    const local = new THREE.Vector3(aim.x, aim.y, aim.z).applyQuaternion(ride.q.clone().invert());
+    const wanted = this.raised > 0.05 && !ride.driving ? angleDelta(ride.yaw, Math.atan2(-local.x, -local.z)) : 0;
+    this.seatTurn += angleDelta(this.seatTurn, wanted) * (1 - Math.exp(-14 * dt));
+    g.position.set(s.x, s.y, s.z);
+    g.quaternion.copy(ride.q).multiply(new THREE.Quaternion().setFromAxisAngle(Y, ride.yaw + this.seatTurn));
+    g.updateMatrixWorld();
+    this.started = true;
+    this.last.copy(g.position);
+    this.velocity.set(0, 0, 0);
+    return { ...s, pitch: ride.driving ? 0 : Math.asin(THREE.MathUtils.clamp(local.y, -1, 1)) };
+  }
+
   private track(dt: number, s: SoldierState): void {
     const g = this.group;
     if (!this.started) {
@@ -198,7 +224,7 @@ export class SoldierView {
     }
     this.last.set(s.x, s.y, s.z);
     g.position.set(s.x, damp(g.position.y, s.y, 20, dt), s.z);
-    g.rotation.y = s.yaw;
+    g.rotation.set(0, s.yaw, 0);
     g.updateMatrixWorld();
   }
 
@@ -215,6 +241,8 @@ export class SoldierView {
     const name =
       s.life !== Life.Active
         ? "fallen"
+        : s.ride && this.raised < 0.3
+          ? "sit"
         : s.stance === Stance.Prone
           ? "prone"
           : s.stance === Stance.Crouch
@@ -243,6 +271,15 @@ export class SoldierView {
   }
 
   private stepFeet(dt: number, s: SoldierState, speed: number): void {
+    if (s.ride) {
+      for (const k of ["R", "L"] as const) {
+        const foot = this.feet[k];
+        foot.now.copy(this.home(k));
+        foot.planted.copy(this.group.localToWorld(foot.now.clone()));
+        foot.swing = 1;
+      }
+      return;
+    }
     const flat = Math.abs(this.shape.lie) > 0.7;
     const yaw = s.yaw;
     const vx = this.velocity.x * Math.cos(yaw) - this.velocity.z * Math.sin(yaw);
@@ -293,6 +330,7 @@ export class SoldierView {
   }
 
   private groundUnder(local: THREE.Vector3): number {
+    if (this.ride) return 0;
     const w = this.group.localToWorld(local.clone());
     const y = this.group.position.y;
     return THREE.MathUtils.clamp(standingHeight(this.map, w.x, w.z, y) - y, -0.45, 0.45);
@@ -419,6 +457,7 @@ export class SoldierView {
       const isTrigger = (this.side * out + 1) / 2;
       const root = boneOffset(`arm${k}`).applyQuaternion(chest.q).add(chest.p);
       const target = support.clone().lerp(trigger, isTrigger);
+      if (this.ride?.driving) target.copy(STEERING_WHEEL).add(new THREE.Vector3(out * 0.17, 0.03, 0.04));
       const pole = new THREE.Vector3(out * (0.45 + 0.35 * isTrigger), -1, 0.25);
       if (this.limp > 0.001) {
         const loose = new THREE.Vector3(out * 0.46, 0.06, 0.32 + out * 0.1);

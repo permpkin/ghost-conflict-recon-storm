@@ -12,9 +12,12 @@ import {
   type RosterEntry,
   type ServerMessage,
   type SoldierRow,
+  type VehicleRow,
 } from "../shared/protocol";
 import { type Input, TICK_RATE } from "../shared/soldier";
+import { VEHICLE_KINDS } from "../shared/vehicle";
 import type { SoldierState } from "./soldier-view";
+import type { CarState } from "./vehicle-view";
 
 /** Other soldiers are drawn this far in the past, so there are always two snapshots to blend. */
 const DELAY_TICKS = 3.5;
@@ -113,7 +116,7 @@ export class Connection {
     if (!this.latest || !this.isHost || this.phase !== "playing") return;
     // A hidden tab's timers slow down. Going quiet lets the server hand the AI to someone else.
     if (document.hidden && this.players.length > 1) return;
-    const inputs = this.ai.think(AI_INTERVAL, this.roster, this.latest.s, this.latest.orders);
+    const inputs = this.ai.think(AI_INTERVAL, this.roster, this.latest.s, this.latest.orders, this.latest.v);
     this.send({ t: "ai", i: inputs.map(({ id, input }) => [id, packInput(input)]) });
   }
 
@@ -123,17 +126,20 @@ export class Connection {
     return Math.max(0, Math.min(now, (this.latest?.tick ?? 0) + 2));
   }
 
-  /** Every soldier at the current view time. */
-  sample(): SoldierState[] {
+  /** Every soldier and vehicle at the current view time. */
+  sample(): { soldiers: SoldierState[]; cars: CarState[] } {
     const view = this.viewTick;
     const list = this.snapshots;
-    if (list.length === 0) return [];
+    if (list.length === 0) return { soldiers: [], cars: [] };
     let i = list.length - 1;
     while (i > 0 && list[i].tick > view) i--;
     const a = list[i];
     const b = list[Math.min(i + 1, list.length - 1)];
     const t = b.tick > a.tick ? Math.min(1, Math.max(0, (view - a.tick) / (b.tick - a.tick))) : 0;
-    return a.s.map((row, k) => blend(row, b.s[k], t));
+    return {
+      soldiers: a.s.map((row, k) => blend(row, b.s[k], t)),
+      cars: a.v.map((row, k) => blendCar(row, b.v[k], t)),
+    };
   }
 
   sendInput(input: Input): void {
@@ -155,6 +161,27 @@ export class Connection {
   private send(m: object): void {
     if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(m));
   }
+}
+
+function blendCar(a: VehicleRow, b: VehicleRow, t: number): CarState {
+  const q = [5, 6, 7, 8].map((i) => a[i as 5]);
+  const to = [5, 6, 7, 8].map((i) => b[i as 5]);
+  // Opposite quaternions are the same rotation, so take the short way round.
+  const sign = q.reduce((sum, v, i) => sum + v * to[i], 0) < 0 ? -1 : 1;
+  const mixed = q.map((v, i) => lerp(v, to[i] * sign, t));
+  const len = Math.hypot(...mixed) || 1;
+  const [x, y, z, w] = mixed.map((v) => v / len);
+  return {
+    kind: VEHICLE_KINDS[a[1]],
+    x: lerp(a[2], b[2], t),
+    y: lerp(a[3], b[3], t),
+    z: lerp(a[4], b[4], t),
+    q: { x, y, z, w },
+    steer: lerp(a[9], b[9], t),
+    hp: b[10],
+    status: b[11],
+    seats: b[12],
+  };
 }
 
 function blend(a: SoldierRow, b: SoldierRow, t: number): SoldierState {

@@ -114,7 +114,9 @@ export class Controls {
         (this.left ? Button.LeftShoulder : 0) |
         held("ShiftLeft", Button.Sprint) |
         held("KeyR", Button.Reload) |
-        held("KeyE", Button.Use),
+        held("KeyE", Button.Use) |
+        held("KeyG", Button.Ride) |
+        held("Space", Button.Handbrake),
     };
   }
 }

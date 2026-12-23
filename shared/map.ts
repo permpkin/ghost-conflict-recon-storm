@@ -26,6 +26,11 @@ export interface Spawn {
   yaw: number;
 }
 
+export interface VehicleSpawn extends Spawn {
+  kind: "jeep" | "truck";
+  team: 0 | 1;
+}
+
 export interface GameMap {
   name: string;
   /** Side length in metres. The map is centred on the origin. */
@@ -36,6 +41,7 @@ export interface GameMap {
   boxes: Box[];
   zones: EnemyZone[];
   spawns: [Spawn, Spawn];
+  vehicles: VehicleSpawn[];
 }
 
 export interface WorldHit {
@@ -196,6 +202,12 @@ export function createDesertMap(): GameMap {
       { x: 0, z: 66, yaw: 0 },
       { x: 0, z: -70, yaw: Math.PI },
     ],
+    vehicles: [
+      { kind: "jeep", x: 9.5, z: 65, yaw: 0, team: 0 },
+      { kind: "truck", x: -8, z: 66, yaw: 0, team: 0 },
+      { kind: "jeep", x: -9.5, z: -70, yaw: Math.PI, team: 1 },
+      { kind: "truck", x: 10.5, z: -71, yaw: Math.PI, team: 1 },
+    ],
   };
 
   const pads: Pad[] = [
@@ -323,6 +335,7 @@ export function createDesertMap(): GameMap {
     const shape = random();
     const scale = random();
     if (pads.some((p) => Math.hypot(x - p.x, z - p.z) < p.r + 2)) continue;
+    if (map.vehicles.some((v) => Math.hypot(x - v.x, z - v.z) < 7)) continue;
     if (placed < 42) {
       // Sink rocks so sloping ground never exposes their undersides.
       const sunk = 0.8;

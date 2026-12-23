@@ -1,12 +1,17 @@
 import type { GameMap } from "../shared/map";
 import { lerp } from "../shared/math";
 import type { OwnState } from "../shared/protocol";
-import { applyKick, type Body, type Input, type Role, stepBody } from "../shared/soldier";
+import { applyKick, type Body, type Input, type Role, stepBody, stepRider } from "../shared/soldier";
+import { type Pose, pushClear, type VehicleKind } from "../shared/vehicle";
 
 /** Moves our own soldier immediately, then replays unconfirmed inputs over each server state. */
 export class Predictor {
   soldier: number | null = null;
   body: Body | null = null;
+  /** Set while in a vehicle seat, where the vehicle moves us. */
+  ride: { driving: boolean; speed: number } | null = null;
+  /** Vehicles to walk around. */
+  obstacles: { pose: Pose; kind: VehicleKind }[] = [];
   private previous: Body | null = null;
   private pending: Input[] = [];
   /** Leftover correction, faded out so small errors don't show as jumps. */
@@ -28,7 +33,11 @@ export class Predictor {
 
   private advance(body: Body, input: Input): boolean {
     const role = this.roleOf(this.soldier!);
-    const { fired } = stepBody(this.map, body, role, input);
+    const { ride } = this;
+    const fired = ride
+      ? stepRider(body, role, input, ride.speed, ride.driving)
+      : stepBody(this.map, body, role, input).fired;
+    if (!ride) for (const o of this.obstacles) pushClear(body, o.pose, o.kind);
     if (fired) applyKick(body, role);
     return fired;
   }

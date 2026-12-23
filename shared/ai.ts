@@ -1,8 +1,11 @@
+import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
 import { type GameMap, hasLineOfSight } from "./map";
 import { aimAngles, angleDelta, distance2d, type Vec3 } from "./math";
 import { NavGrid, type Point } from "./nav";
-import type { GameEvent, Order, RosterEntry, SoldierRow } from "./protocol";
+import type { GameEvent, Order, RosterEntry, SoldierRow, VehicleRow } from "./protocol";
 import { Button, eyeHeight, type Input, Life, Stance, type StanceId } from "./soldier";
+import { headingOf } from "./quat";
+import { outline, type Pose, rayVehicle, VEHICLE_KINDS, type VehicleKind, VEHICLES } from "./vehicle";
 
 /** The AI thinks ten times a second. The server repeats the last input in between. */
 export const AI_INTERVAL = 0.1;
@@ -18,6 +21,16 @@ interface Unit extends RosterEntry {
   hp: number;
   human: boolean;
   reloading: boolean;
+}
+
+interface Car {
+  id: number;
+  kind: VehicleKind;
+  pose: Pose;
+  usable: boolean;
+  seats: (number | null)[];
+  /** Metres moved since the last thought. */
+  moved: number;
 }
 
 interface Brain {
@@ -39,6 +52,8 @@ interface Brain {
   wanderAt: number;
   lookYaw: number | null;
   wobble: number;
+  /** Last press of the get in or out key, which needs a release in between. */
+  rideAt: number;
 }
 
 interface Skill {
@@ -69,6 +84,7 @@ export class AiDirector {
   private readonly nav: NavGrid;
   private readonly brains = new Map<number, Brain>();
   private units: Unit[] = [];
+  private cars: Car[] = [];
   private now = 0;
   private plansLeft = 0;
 
@@ -82,6 +98,7 @@ export class AiDirector {
   reset(): void {
     this.brains.clear();
     this.units = [];
+    this.cars = [];
   }
 
   /** Gunfire tells anyone in earshot, or near the impact, roughly where the shooter is. */
@@ -110,6 +127,7 @@ export class AiDirector {
     roster: readonly RosterEntry[],
     rows: readonly SoldierRow[],
     orders: readonly [Order, Order],
+    vehicles: readonly VehicleRow[] = [],
   ): { id: number; input: Input }[] {
     this.now += dt;
     this.plansLeft = 3;
@@ -126,6 +144,7 @@ export class AiDirector {
       human: r[10] !== 0,
       reloading: r[11] === 1,
     }));
+    this.trackCars(vehicles);
     const out: { id: number; input: Input }[] = [];
     for (const u of this.units) {
       if (u.human || u.life !== Life.Active) {
@@ -135,6 +154,27 @@ export class AiDirector {
       out.push({ id: u.id, input: this.control(u, orders[u.team]) });
     }
     return out;
+  }
+
+  private trackCars(rows: readonly VehicleRow[]): void {
+    this.cars = rows.map((r) => {
+      const pose = poseOf(r);
+      const before = this.cars.find((c) => c.id === r[0]);
+      return {
+        id: r[0],
+        kind: VEHICLE_KINDS[r[1]],
+        pose,
+        usable: r[11] === VehicleStatus.Fine,
+        seats: r[12],
+        moved: before ? distance2d(before.pose, pose) : 0,
+      };
+    });
+    const parked = this.cars.filter((c) => c.moved < 0.1);
+    this.nav.setParked(
+      parked.map((c) => c.pose),
+      5,
+      (x, z) => parked.some((c) => outline(c.pose, c.kind, x, z, 0.42).gap < 0),
+    );
   }
 
   private brainOf(u: Unit): Brain {
@@ -157,6 +197,7 @@ export class AiDirector {
         wanderAt: this.now + this.random() * 6,
         lookYaw: null,
         wobble: this.random() * 100,
+        rideAt: -Infinity,
       };
       this.brains.set(u.id, b);
     }
@@ -171,10 +212,85 @@ export class AiDirector {
   private control(u: Unit, order: Order): Input {
     const b = this.brainOf(u);
     const skill = u.zone ? GARRISON : SQUAD;
+    const car = this.cars.find((c) => c.seats.includes(u.id));
+    if (car) return this.rideAlong(u, b, car, skill, order);
+    const lift = order === "follow" ? this.findLift(u) : null;
+    if (lift) return this.climbIn(u, b, lift);
     const enemy = this.spot(u, b, skill);
     if (enemy) return this.fight(u, b, enemy, skill, order);
     if (b.lead && this.now - b.leadAt > LEAD_MEMORY) b.lead = null;
     return u.zone ? this.patrol(u, b) : this.support(u, b, order);
+  }
+
+  // -- Vehicles --------------------------------------------------------------
+
+  private hasPlayer(car: Car, team: number): boolean {
+    return car.seats.some((id) => id !== null && this.units[id].human && this.units[id].team === team);
+  }
+
+  /** A teammate's vehicle with a seat to spare for this soldier. */
+  private findLift(u: Unit): Car | null {
+    if (u.zone) return null;
+    let best: Car | null = null;
+    let bestD = 40;
+    for (const c of this.cars) {
+      const d = distance2d(u, c.pose);
+      if (!c.usable || d >= bestD || !this.hasPlayer(c, u.team)) continue;
+      const free = c.seats.filter((id, i) => id === null && i > 0).length;
+      const ahead = this.units.filter(
+        (o) =>
+          o !== u &&
+          o.team === u.team &&
+          !o.human &&
+          o.life === Life.Active &&
+          !this.cars.some((k) => k.seats.includes(o.id)) &&
+          distance2d(o, c.pose) < d,
+      ).length;
+      if (ahead >= free) continue;
+      best = c;
+      bestD = d;
+    }
+    return best;
+  }
+
+  private climbIn(u: Unit, b: Brain, car: Car): Input {
+    if (outline(car.pose, car.kind, u.x, u.z).gap < BOARD_RANGE - 0.2) {
+      return input(STILL, headingTo(u, car.pose), 0, Stance.Stand, this.pressRide(b));
+    }
+    return this.advance(u, b, car.pose, { sprint: true });
+  }
+
+  private pressRide(b: Brain): number {
+    if (this.now - b.rideAt < 0.55) return 0;
+    b.rideAt = this.now;
+    return Button.Ride;
+  }
+
+  private rideAlong(u: Unit, b: Brain, car: Car, skill: Skill, order: Order): Input {
+    b.path = [];
+    b.goal = null;
+    // Get out with the player, or before a burning vehicle blows. Wait for it to slow down first.
+    const done = !this.hasPlayer(car, u.team);
+    if (!car.usable || (done && car.moved < 0.3)) {
+      return input(STILL, u.yaw, 0, Stance.Crouch, this.pressRide(b));
+    }
+    const enemy = this.spot(u, b, skill);
+    if (enemy) return { ...this.fight(u, b, enemy, skill, order), mx: 0, mz: 0 };
+    const seat = car.seats.indexOf(u.id);
+    const watch = b.lead ? headingTo(u, b.lead) : headingOf(car.pose.q) + VEHICLES[car.kind].seats[seat].yaw;
+    return input(STILL, watch, 0, Stance.Crouch, b.lead ? Button.Aim : 0);
+  }
+
+  /** Clear view past scenery and any vehicle other than the two soldiers' own. */
+  private sees(u: Unit, o: Unit, from: Vec3, to: Vec3): boolean {
+    if (!hasLineOfSight(this.map, from, to)) return false;
+    const len = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+    if (len < 0.01) return true;
+    const dir = { x: (to.x - from.x) / len, y: (to.y - from.y) / len, z: (to.z - from.z) / len };
+    return !this.cars.some(
+      (c) =>
+        !c.seats.includes(u.id) && !c.seats.includes(o.id) && rayVehicle(from, dir, c.pose, c.kind, len) < len,
+    );
   }
 
   // -- Perception ------------------------------------------------------------
@@ -193,7 +309,7 @@ export class AiDirector {
       const alert = known || b.lead !== null || d < 6;
       const off = Math.abs(angleDelta(u.yaw, headingTo(u, o)));
       if (off > (alert ? 1.9 : FIELD_OF_VIEW)) continue;
-      if (!hasLineOfSight(this.map, eye, headOf(o)) && !hasLineOfSight(this.map, eye, chestOf(o))) continue;
+      if (!this.sees(u, o, eye, headOf(o)) && !this.sees(u, o, eye, chestOf(o))) continue;
       best = o;
       bestD = d;
     }

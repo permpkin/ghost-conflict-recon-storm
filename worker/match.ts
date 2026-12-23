@@ -156,11 +156,12 @@ export class Match extends DurableObject<Env> {
       orders: world.orders,
       s: world.rows(),
       e: world.takeEvents(),
-    } satisfies Omit<Extract<ServerMessage, { t: "snap" }>, "me">);
+      v: world.fleet.rows(),
+    } satisfies Omit<Extract<ServerMessage, { t: "snap" }>, "me" | "car">);
     const head = shared.slice(0, -1);
     // Most of the snapshot is identical for everyone, so encode that part once.
     for (const [ws, c] of this.connections) {
-      this.sendRaw(ws, `${head},"me":${JSON.stringify(world.ownState(c.id))}}`);
+      this.sendRaw(ws, `${head},"me":${JSON.stringify(world.ownState(c.id))},"car":${JSON.stringify(world.carState(c.id))}}`);
     }
   }
 
