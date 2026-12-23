@@ -244,7 +244,7 @@ export class VehicleView {
     this.smoke(s, effects);
     if (Math.abs(this.speed) > 4) {
       const rear = this.wheels.at(Math.random() < 0.5 ? -1 : -2)!;
-      if (rear.press > 0) effects.dust(world(s, rear.x, 0.1 - spec.ride, rear.z + 0.3), Math.abs(this.speed) / 14);
+      if (rear.press > 0) effects.wheelDust(world(s, rear.x, 0.1 - spec.ride, rear.z + 0.3), Math.abs(this.speed) / 14);
     }
   }
 

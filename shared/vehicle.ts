@@ -144,6 +144,9 @@ export interface Drive {
   handbrake: boolean;
 }
 
+/** Decides whether a hull smashes through a solid, and what that costs in m/s. */
+export type Ram = (box: Box, at: Vec3, velocity: Vec3, mass: number) => { broke: boolean; loss: number };
+
 export const PARKED: Drive = { throttle: 0, steer: 0, handbrake: true };
 
 export function createVehicle(map: GameMap, kind: VehicleKind, x: number, z: number, yaw: number): VehicleState {
@@ -238,7 +241,7 @@ function bounce(s: VehicleState, spec: VehicleSpec, r: Vec3, n: Vec3, friction: 
  * Advance one tick. The server and the driver's client both run this, so driving feels immediate.
  * Returns the hardest knock taken against scenery, in m/s.
  */
-export function stepVehicle(map: GameMap, s: VehicleState, kind: VehicleKind, drive: Drive): number {
+export function stepVehicle(map: GameMap, s: VehicleState, kind: VehicleKind, drive: Drive, ram?: Ram): number {
   const spec = VEHICLES[kind];
   let knock = 0;
   for (let i = 0; i < SUBSTEPS; i++) {
@@ -247,7 +250,7 @@ export function stepVehicle(map: GameMap, s: VehicleState, kind: VehicleKind, dr
     s.v = vec(s.v.x * (1 - 0.04 * H), s.v.y, s.v.z * (1 - 0.04 * H));
     const calm = 1 - 0.5 * H;
     s.w = vec(s.w.x * calm, s.w.y * calm, s.w.z * calm);
-    knock = Math.max(knock, hitTerrain(map, s, spec), hitProps(map, s, spec));
+    knock = Math.max(knock, hitTerrain(map, s, spec), hitProps(map, s, spec, ram));
     s.x += s.v.x * H;
     s.y += s.v.y * H;
     s.z += s.v.z * H;
@@ -401,7 +404,7 @@ function contact(a: Solid, b: Solid): { n: Vec3; depth: number; at: Vec3 } | nul
   return { n, depth, at };
 }
 
-function hitProps(map: GameMap, s: VehicleState, spec: VehicleSpec): number {
+function hitProps(map: GameMap, s: VehicleState, spec: VehicleSpec, ram?: Ram): number {
   const reach = Math.hypot(spec.hull.half.x, spec.hull.half.z) + 0.3;
   let knock = 0;
   for (const b of map.boxes) {
@@ -409,6 +412,17 @@ function hitProps(map: GameMap, s: VehicleState, spec: VehicleSpec): number {
     const hit = contact(solidOf(s, spec.hull), { c: b, q: UPRIGHT, half: vec(b.hx, b.hy, b.hz) });
     if (!hit) continue;
     const r = vec(hit.at.x - s.x, hit.at.y - s.y, hit.at.z - s.z);
+    const closing = -dot(velocityAt(s, r), hit.n);
+    // Leaning on something slowly is never a ram.
+    if (ram && closing > 1) {
+      const { broke, loss } = ram(b, hit.at, vec(-hit.n.x * closing, -hit.n.y * closing, -hit.n.z * closing), spec.mass);
+      if (broke) {
+        const j = loss * pushMass(s, spec, r, hit.n);
+        push(s, spec, r, vec(hit.n.x * j, hit.n.y * j, hit.n.z * j));
+        // The list of solids has just changed. Anything else in the way is met next substep.
+        return Math.max(knock, loss);
+      }
+    }
     knock = Math.max(knock, bounce(s, spec, r, hit.n, 0.35));
     s.x += hit.n.x * hit.depth * 0.8;
     s.y += hit.n.y * hit.depth * 0.8;

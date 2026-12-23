@@ -1,6 +1,6 @@
 import { clamp, lerp, seededRandom, type Vec3 } from "./math";
 
-export type BoxKind = "wall" | "roof" | "metal" | "crate" | "sandbag" | "rock" | "trunk";
+export type BoxKind = "wall" | "roof" | "metal" | "crate" | "sandbag" | "rock" | "trunk" | "brick" | "fence" | "barrel";
 
 /** Axis-aligned solid. Centre plus half extents. */
 export interface Box {
@@ -11,6 +11,8 @@ export interface Box {
   hy: number;
   hz: number;
   kind: BoxKind;
+  /** Index of the breakable object this belongs to. Set by Scenery. */
+  piece?: number;
 }
 
 export interface EnemyZone {
@@ -38,6 +40,7 @@ export interface GameMap {
   /** Height samples per side. */
   samples: number;
   heights: Float32Array;
+  /** What is solid right now. Scenery replaces this array when something breaks. */
   boxes: Box[];
   zones: EnemyZone[];
   spawns: [Spawn, Spawn];
@@ -47,6 +50,8 @@ export interface GameMap {
 export interface WorldHit {
   t: number;
   kind: "ground" | BoxKind;
+  /** The solid that was hit, unless it was the ground. */
+  box?: Box;
 }
 
 export const STEP_HEIGHT = 0.4;
@@ -137,7 +142,7 @@ export function raycastWorld(map: GameMap, o: Vec3, d: Vec3, max: number): World
     const t = rayBox(o, d, b, limit);
     if (t < limit) {
       limit = t;
-      best = { t, kind: b.kind };
+      best = { t, kind: b.kind, box: b };
     }
   }
   const ground = rayTerrain(map, o, d, limit);
@@ -345,6 +350,45 @@ export function createDesertMap(): GameMap {
       add("trunk", x, z, 0.4, 4.6 + scale * 2, 0.4);
     }
     placed++;
+  }
+
+  // Light walls and fuel drums. Added last, so the scatter above stays where it was.
+  for (const [x, z, w, d] of [
+    [10, 50, 5, 0.24],
+    [-9, 12, 6, 0.24],
+    [13, 9, 0.24, 5],
+    [-45, -7, 5, 0.24],
+    [43, -23, 0.24, 5],
+    [-5, -9, 4, 0.24],
+    [4.5, -18, 0.24, 4],
+  ]) {
+    add("brick", x, z, w, 1.25, d);
+  }
+  for (const [x, z, w, d] of [
+    [-10, 50, 6, 0.1],
+    [-20, 8, 0.1, 6],
+    [24, -4, 0.1, 6],
+    [-37, 2, 0.1, 5],
+    [53, -28, 5, 0.1],
+    [-13, -14, 5, 0.1],
+  ]) {
+    add("fence", x, z, w, 1.65, d);
+  }
+  for (const [x, z] of [
+    [13.5, 48.6],
+    [-6.2, 49],
+    [-13.6, -4],
+    [14.6, -4],
+    [3.4, -24.6],
+    [4.1, -25.2],
+    [13.6, -29.5],
+    [-12.5, -20.6],
+    [-45, 7.4],
+    [44.6, -31.6],
+    [45.3, -31.1],
+    [4.6, -61],
+  ]) {
+    add("barrel", x, z, 0.62, 1.05, 0.62);
   }
   return map;
 }

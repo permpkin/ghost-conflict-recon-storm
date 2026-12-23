@@ -1,22 +1,13 @@
 import * as THREE from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { type BoxKind, type GameMap, terrainHeight } from "../shared/map";
+import { type GameMap, terrainHeight } from "../shared/map";
 import { seededRandom } from "../shared/math";
-import {
-  barkTexture,
-  crateTexture,
-  groundTexture,
-  metalTexture,
-  plantTexture,
-  rockTexture,
-  sandbagTexture,
-  wallTexture,
-} from "./textures";
+import { cardGeometry } from "./scenery-view";
+import { groundTexture, plantTexture } from "./textures";
 
 const HAZE = 0xd9a878;
 const SUN_OFFSET = new THREE.Vector3(-42, 38, -30);
 
-/** Static scenery and light for one map. */
+/** Ground, sky, plants and light for one map. SceneryView draws everything solid. */
 export function buildScene(map: GameMap): { scene: THREE.Scene; sun: THREE.DirectionalLight } {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(HAZE);
@@ -34,7 +25,6 @@ export function buildScene(map: GameMap): { scene: THREE.Scene; sun: THREE.Direc
   c.far = 140;
   scene.add(sun, sun.target);
 
-  addProps(scene, map);
   addPlants(scene, map);
   return { scene, sun };
 }
@@ -115,80 +105,6 @@ function terrain(map: GameMap): THREE.Mesh {
   return mesh;
 }
 
-/** Scale box UVs to metres so textures keep one density on every prop. */
-function metreUvs(g: THREE.BoxGeometry, w: number, h: number, d: number, metres: number): void {
-  const uv = g.attributes.uv;
-  const sizes = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
-  for (let i = 0; i < uv.count; i++) {
-    const [u, v] = sizes[Math.floor(i / 4)];
-    uv.setXY(i, (uv.getX(i) * u) / metres, (uv.getY(i) * v) / metres);
-  }
-}
-
-function addProps(scene: THREE.Scene, map: GameMap): void {
-  const textures: Record<BoxKind, [THREE.Texture, number]> = {
-    wall: [wallTexture(), 3],
-    roof: [metalTexture(), 3],
-    metal: [metalTexture(), 3],
-    crate: [crateTexture(), 1.3],
-    sandbag: [sandbagTexture(), 1.2],
-    rock: [rockTexture(), 3],
-    trunk: [barkTexture(), 1],
-  };
-  const parts = new Map<BoxKind, THREE.BufferGeometry[]>();
-  const random = seededRandom(4);
-  for (const b of map.boxes) {
-    const [w, h, d] = [b.hx * 2, b.hy * 2, b.hz * 2];
-    let g: THREE.BufferGeometry;
-    if (b.kind === "trunk") {
-      g = new THREE.CylinderGeometry(0.13, 0.22, h, 6, 3);
-    } else if (b.kind === "rock") {
-      g = boulder(w, h, d, random);
-    } else {
-      const box = new THREE.BoxGeometry(w, h, d);
-      metreUvs(box, w, h, d, textures[b.kind][1]);
-      g = box;
-    }
-    g.translate(b.x, b.y, b.z);
-    const list = parts.get(b.kind) ?? [];
-    list.push(g);
-    parts.set(b.kind, list);
-  }
-  for (const [kind, list] of parts) {
-    const material = new THREE.MeshLambertMaterial({ map: textures[kind][0], flatShading: kind === "rock" });
-    const mesh = new THREE.Mesh(mergeGeometries(list), material);
-    mesh.castShadow = mesh.receiveShadow = true;
-    scene.add(mesh);
-  }
-}
-
-/** A box with its top pinched and corners jittered, close to its collision shape. */
-function boulder(w: number, h: number, d: number, random: () => number): THREE.BufferGeometry {
-  const g = new THREE.BoxGeometry(w, h, d, 2, 2, 2);
-  metreUvsLoose(g);
-  const p = g.attributes.position;
-  const moved = new Map<string, [number, number, number]>();
-  for (let i = 0; i < p.count; i++) {
-    const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)];
-    const key = `${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)}`;
-    let to = moved.get(key);
-    if (!to) {
-      const pinch = y > h * 0.4 ? 0.72 : y > -h * 0.1 ? 0.98 : 1.06;
-      const j = () => (random() - 0.5) * 0.24;
-      to = [x * (pinch + j()), y * (y > 0 ? 1 + j() * 0.5 : 1), z * (pinch + j())];
-      moved.set(key, to);
-    }
-    p.setXYZ(i, ...to);
-  }
-  g.computeVertexNormals();
-  return g;
-}
-
-function metreUvsLoose(g: THREE.BufferGeometry): void {
-  const uv = g.attributes.uv;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.8, uv.getY(i) * 0.6);
-}
-
 function addPlants(scene: THREE.Scene, map: GameMap): void {
   const random = seededRandom(8);
   const grass: THREE.BufferGeometry[] = [];
@@ -204,41 +120,10 @@ function addPlants(scene: THREE.Scene, map: GameMap): void {
       grass.push(card);
     }
   }
-  scene.add(cards(grass, plantTexture("grass"), false));
-
-  const fronds: THREE.BufferGeometry[] = [];
-  for (const b of map.boxes) {
-    if (b.kind !== "trunk") continue;
-    for (let i = 0; i < 9; i++) {
-      const leaf = new THREE.PlaneGeometry(2.7, 0.95, 3, 1);
-      leaf.translate(1.35, 0, 0);
-      const p = leaf.attributes.position;
-      for (let k = 0; k < p.count; k++) p.setZ(k, -((p.getX(k) / 2.7) ** 2) * (0.9 + (i % 3) * 0.45));
-      leaf.rotateX(-Math.PI / 2);
-      leaf.rotateY((i / 9) * Math.PI * 2 + b.x);
-      leaf.translate(b.x, b.y + b.hy, b.z);
-      fronds.push(leaf);
-    }
-  }
-  scene.add(cards(fronds, plantTexture("frond"), true));
-}
-
-function cards(list: THREE.BufferGeometry[], map: THREE.Texture, shadow: boolean): THREE.Mesh {
-  // Each card gets a reversed twin, because a double-sided material would darken the back.
-  const backs = list.map((card) => {
-    const back = card.clone();
-    back.setIndex(Array.from(card.index!.array).reverse());
-    return back;
-  });
-  const g = mergeGeometries([...list, ...backs]);
-  // Light plants like the ground they grow from, so card angles don't show.
-  const normal = g.attributes.normal;
-  for (let i = 0; i < normal.count; i++) normal.setXYZ(i, 0, 1, 0);
   const mesh = new THREE.Mesh(
-    g,
-    new THREE.MeshLambertMaterial({ map, alphaTest: 0.4 }),
+    cardGeometry(grass),
+    new THREE.MeshLambertMaterial({ map: plantTexture("grass"), alphaTest: 0.4 }),
   );
-  mesh.castShadow = shadow;
   mesh.receiveShadow = true;
-  return mesh;
+  scene.add(mesh);
 }

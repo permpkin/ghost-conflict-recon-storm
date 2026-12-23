@@ -1,9 +1,9 @@
 import { LIE_TIME, type Push, RISE_TIME } from "./impact";
-import { type GameMap, raycastWorld, standingHeight } from "./map";
+import { type Box, type GameMap, raycastWorld, standingHeight } from "./map";
 import { clamp, distance2d, type Vec3 } from "./math";
 import { NOBODY, round, type Team, type VehicleRow } from "./protocol";
 import { headingOf, yawQuat } from "./quat";
-import { type Body, BODY_RADIUS, Button, has, type Input, Life, Stance, stepRider, TICK_RATE } from "./soldier";
+import { type Body, BODY_RADIUS, Button, has, type Input, Life, MAX_HP, Stance, stepRider, TICK_RATE } from "./soldier";
 import {
   applyImpulse,
   cloneVehicle,
@@ -15,6 +15,7 @@ import {
   PARKED,
   type Pose,
   pushClear,
+  type Ram,
   rayVehicle,
   seatPoint,
   stepVehicle,
@@ -51,6 +52,8 @@ export interface Vehicle {
   team: Team;
   burning: number;
   attacker: Soldier | null;
+  /** Answers for what the vehicle hits, even after getting out. */
+  driver: Soldier | null;
   /** Ticks since the driver last steered, and since it last moved. */
   idle: number;
   rest: number;
@@ -63,7 +66,8 @@ export interface Ride {
 
 interface Hooks {
   hurt(s: Soldier, amount: number, by: Soldier, push: Push): void;
-  blast(at: Vec3, vehicle: Vehicle, by: Soldier | null): void;
+  ram(box: Box, at: Vec3, velocity: Vec3, mass: number, by: Soldier): { broke: boolean; loss: number };
+  explode(at: Vec3, by: Soldier): void;
 }
 
 /** Vehicles of one round: who sits where, driving, crashes and damage. Server only. */
@@ -87,6 +91,7 @@ export class Fleet {
       team,
       burning: 0,
       attacker: null,
+      driver: null,
       idle: 0,
       rest: 0,
     }));
@@ -251,7 +256,11 @@ export class Fleet {
 
   private advance(v: Vehicle, drive: Drive): void {
     const usable = v.status !== VehicleStatus.Wreck;
-    const knock = stepVehicle(this.map, v.state, v.kind, usable ? drive : PARKED);
+    const driver = (v.driver = this.driverOf(v) ?? v.driver);
+    const ram: Ram | undefined = driver
+      ? (box, at, velocity, mass) => this.hooks.ram(box, at, velocity, mass, driver)
+      : undefined;
+    const knock = stepVehicle(this.map, v.state, v.kind, usable ? drive : PARKED, ram);
     if (knock > 7) this.damage(v, (knock - 7) * 45, null);
   }
 
@@ -343,10 +352,10 @@ export class Fleet {
     if (v.team !== by.team) this.damage(v, damage * 0.5, by);
   }
 
-  /** Shove and damage everything near an explosion. */
-  shock(at: Vec3, radius: number, source: Vehicle): void {
+  /** Shove and damage vehicles near an explosion. */
+  shock(at: Vec3, radius: number, damage: number, by: Soldier): void {
     for (const v of this.vehicles) {
-      if (v === source) continue;
+      if (v.status === VehicleStatus.Wreck) continue;
       const d = Math.hypot(v.state.x - at.x, v.state.y - at.y, v.state.z - at.z);
       if (d > radius + 2) continue;
       const near = 1 - d / (radius + 2);
@@ -354,7 +363,7 @@ export class Fleet {
       const dir = { x: (v.state.x - at.x) / (d || 1), z: (v.state.z - at.z) / (d || 1) };
       v.rest = 0;
       applyImpulse(v.state, v.kind, { ...v.state, y: v.state.y - 0.3 }, { x: dir.x * push, y: push * 0.6, z: dir.z * push });
-      this.damage(v, near * 700, source.attacker);
+      this.damage(v, near * damage * 4, by);
     }
   }
 
@@ -369,7 +378,7 @@ export class Fleet {
   }
 
   private explode(v: Vehicle): void {
-    const by = v.attacker ?? this.driverOf(v);
+    const by = v.attacker ?? v.driver ?? this.soldiers[0];
     v.status = VehicleStatus.Wreck;
     v.rest = 0;
     const { state } = v;
@@ -377,8 +386,14 @@ export class Fleet {
     // Thrown from below and off centre, so the wreck jumps and rolls.
     const lift = VEHICLES[v.kind].mass * 5.5;
     applyImpulse(state, v.kind, { x: at.x + 0.35, y: at.y - 0.4, z: at.z + 0.5 }, { x: 0, y: lift, z: 0 });
-    this.hooks.blast(at, v, by);
-    for (const id of v.seats) if (id !== null) this.eject(this.soldiers[id]);
+    // Nobody aboard gets away with it, however far their seat is from the engine.
+    for (const id of v.seats) {
+      if (id === null) continue;
+      const s = this.soldiers[id];
+      this.hooks.hurt(s, MAX_HP, by, { at: { ...at }, dir: { x: 0, y: 1, z: 0 }, force: 5 });
+      this.eject(s);
+    }
+    this.hooks.explode(at, by);
   }
 
   // -- Snapshots -------------------------------------------------------------------

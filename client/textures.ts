@@ -156,6 +156,49 @@ export const barkTexture = () =>
     speckle(g, s, r, 24);
   });
 
+export const brickTexture = () =>
+  texture(128, 43, (g, s, r) => {
+    g.fillStyle = "#a08a6c";
+    g.fillRect(0, 0, s, s);
+    for (let row = 0; row < 8; row++) {
+      for (let i = -1; i < 4; i++) {
+        const shade = r() * 26;
+        g.fillStyle = `rgb(${132 + shade} ${82 + shade * 0.8} ${56 + shade * 0.6})`;
+        g.fillRect(i * 32 + (row % 2) * 16 + 1, row * 16 + 1, 30, 14);
+      }
+    }
+    speckle(g, s, r, 30);
+  });
+
+export const plankTexture = () =>
+  texture(128, 47, (g, s, r) => {
+    for (let x = 0; x < s; x += 16) {
+      const shade = r() * 24;
+      g.fillStyle = `rgb(${116 + shade} ${92 + shade} ${60 + shade * 0.8})`;
+      g.fillRect(x, 0, 15, s);
+      g.fillStyle = "#2f2416";
+      g.fillRect(x + 15, 0, 1, s);
+      g.fillStyle = "rgb(60 44 26 / 0.35)";
+      for (let i = 0; i < 4; i++) g.fillRect(x + 2 + r() * 11, r() * s, 1, 20 + r() * 50);
+    }
+    speckle(g, s, r, 24);
+  });
+
+export const barrelTexture = () =>
+  texture(64, 53, (g, s, r) => {
+    g.fillStyle = "#8c2f1e";
+    g.fillRect(0, 0, s, s);
+    g.fillStyle = "#5c1d12";
+    for (const y of [0, 20, 42, 61]) g.fillRect(0, y, s, 3);
+    g.fillStyle = "#c9a24a";
+    g.fillRect(0, 27, s, 9);
+    for (let i = 0; i < 12; i++) {
+      g.fillStyle = "rgb(70 40 24 / 0.4)";
+      blob(g, s, r() * s, r() * s, 2 + r() * 4, 3 + r() * 6, 0);
+    }
+    speckle(g, s, r, 20);
+  });
+
 const CAMO = {
   squad: ["#a08c67", "#7b6747", "#c2ae86", "#5e5139"],
   red: ["#6d5a45", "#483827", "#8c7657", "#332a20"],

@@ -1,5 +1,4 @@
 import { AI_INTERVAL, AiDirector } from "../shared/ai";
-import type { GameMap } from "../shared/map";
 import { angleDelta, lerp } from "../shared/math";
 import {
   type GameEvent,
@@ -18,6 +17,7 @@ import {
   type SoldierRow,
   type VehicleRow,
 } from "../shared/protocol";
+import type { Scenery } from "../shared/scenery";
 import { type Input, TICK_RATE } from "../shared/soldier";
 import { VEHICLE_KINDS } from "../shared/vehicle";
 import type { SoldierState } from "./soldier-view";
@@ -50,11 +50,12 @@ export class Connection {
   private rosterStale = false;
 
   constructor(
-    map: GameMap,
+    private readonly scenery: Scenery,
     options: { room: string; mode: Mode; name: string },
     private readonly on: NetHandlers,
   ) {
-    this.ai = new AiDirector(map);
+    this.ai = new AiDirector(scenery.map);
+    const stopListening = scenery.listen((area) => this.ai.mapChanged(area));
     const url = new URL(`/ws/${options.room}`, location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("mode", options.mode);
@@ -63,6 +64,7 @@ export class Connection {
     this.socket.addEventListener("message", (e) => this.receive(JSON.parse(String(e.data)) as ServerMessage));
     this.socket.addEventListener("close", (e) => {
       clearInterval(this.aiTimer);
+      stopListening();
       on.closed(e.reason || (this.you ? "Connection lost" : "Couldn't connect to the match"));
     });
     this.aiTimer = setInterval(() => this.runAi(), AI_INTERVAL * 1000);
@@ -102,6 +104,9 @@ export class Connection {
         this.ai.reset();
         this.rosterStale = true;
         break;
+      case "scenery":
+        this.scenery.load(m.rows);
+        break;
       case "snap": {
         if (this.rosterStale) {
           this.rosterStale = false;
@@ -114,8 +119,11 @@ export class Connection {
         this.snapshots.push(m);
         if (this.snapshots.length > 20) this.snapshots.shift();
         if (this.isHost) this.ai.hear(m.e);
-        this.on.own(m.me);
+        // Explosions come first, so debris already lying there is thrown before new debris appears.
         this.on.events(m.e);
+        // Solids must match the server before our own movement is replayed over its state.
+        for (const e of m.e) if (e.k === "break") this.scenery.apply(e);
+        this.on.own(m.me);
         break;
       }
     }

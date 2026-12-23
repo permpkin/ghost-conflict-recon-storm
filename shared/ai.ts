@@ -12,6 +12,7 @@ import {
   type VehicleRow,
 } from "./protocol";
 import { headingOf } from "./quat";
+import type { Area } from "./scenery";
 import { bodyPoints, Button, eyePosition, type Input, Life, Stance, type StanceId } from "./soldier";
 import { outline, type Pose, rayVehicle, VEHICLE_KINDS, type VehicleKind, VEHICLES } from "./vehicle";
 
@@ -128,6 +129,17 @@ export class AiDirector {
     this.brains.clear();
     this.units = [];
     this.cars = [];
+  }
+
+  /** Something broke: paths may have opened, and cover there may be gone. */
+  mapChanged(area: Area): void {
+    this.nav.refresh(area);
+    for (const b of this.brains.values()) {
+      const c = b.cover;
+      if (!c || c.x < area.minX - 2 || c.x > area.maxX + 2 || c.z < area.minZ - 2 || c.z > area.maxZ + 2) continue;
+      b.cover = null;
+      b.coverCheckAt = 0;
+    }
   }
 
   /** Gunfire tells anyone in earshot, or near the impact, roughly where the shooter is. */

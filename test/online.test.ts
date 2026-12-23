@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { AiDirector } from "../shared/ai";
 import { createDesertMap } from "../shared/map";
+import { aimAngles } from "../shared/math";
 import { packInput, type RosterEntry, type ServerMessage, type SoldierRow } from "../shared/protocol";
-import type { Input } from "../shared/soldier";
+import { Scenery } from "../shared/scenery";
+import { Button, type Input } from "../shared/soldier";
 
 /** Plays against a running server: start one with `npm start`, then `npm run test:online`. */
 const server = process.env.ONLINE_URL;
 type Snapshot = Extract<ServerMessage, { t: "snap" }>;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const map = createDesertMap();
 const newRoom = () => `T${Math.random().toString(36).slice(2, 9).toUpperCase()}`;
 
 class TestClient {
@@ -21,7 +22,8 @@ class TestClient {
   hits = 0;
   closed: { code: number; reason: string } | null = null;
   readonly socket: WebSocket;
-  private readonly ai = new AiDirector(map);
+  readonly scenery = new Scenery(createDesertMap());
+  private readonly ai = new AiDirector(this.scenery.map);
   private readonly timers: ReturnType<typeof setInterval>[] = [];
   private seq = 0;
 
@@ -35,13 +37,15 @@ class TestClient {
     this.timers.push(setInterval(() => this.sendInput(), 1000 / 30), setInterval(() => this.runAi(), 100));
   }
 
-  private own: Input = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, stance: 0 };
+  own: Input = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, stance: 0 };
 
   private receive(text: string): void {
     const m = JSON.parse(text) as ServerMessage;
     if (m.t === "welcome") this.you = m.you;
     if (m.t === "roster") this.roster = m.soldiers;
+    if (m.t === "scenery") this.scenery.load(m.rows);
     if (m.t !== "snap") return;
+    for (const e of m.e) if (e.k === "break") this.scenery.apply(e);
     this.latest = m;
     this.arrivals.push(performance.now());
     this.bytes += text.length;
@@ -112,6 +116,23 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     expect(others.some((c) => c.you === after.host)).toBe(true);
     expect(after.s.map((r) => r[9])).toEqual(round);
     expect(after.s.filter((r) => r[10] === 0)).toHaveLength(1);
+  });
+
+  it("shows a late joiner the same damage as the player who caused it", async () => {
+    const room = newRoom();
+    const shooter = connect(room, "coop");
+    await wait(500);
+    const { x, z } = shooter.latest!.me!;
+    const wall = shooter.scenery.pieces.find((p) => p.whole.kind === "sandbag" && p.whole.x === -4 && p.whole.z === 58)!;
+    const { yaw, pitch } = aimAngles({ x, y: shooter.latest!.me!.y + 1.6, z }, wall.whole);
+    shooter.own = { ...shooter.own, yaw, pitch, buttons: Button.Fire | Button.Aim };
+    for (let i = 0; i < 40 && shooter.scenery.state().length === 0; i++) await wait(500);
+    expect(shooter.scenery.state().length).toBeGreaterThan(0);
+    shooter.own = { ...shooter.own, buttons: 0 };
+    await wait(300);
+    const late = connect(room, "coop");
+    await wait(500);
+    expect(late.scenery.map.boxes).toEqual(shooter.scenery.map.boxes);
   });
 
   it("plays a co-op fight with host-run AI on both sides", async () => {

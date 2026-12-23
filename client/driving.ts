@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { driveFrom } from "../shared/fleet";
-import type { GameMap } from "../shared/map";
+import type { Scenery } from "../shared/scenery";
 import type { Input } from "../shared/soldier";
 import { cloneVehicle, type Pose, stepVehicle, type VehicleKind, type VehicleState } from "../shared/vehicle";
 
@@ -15,10 +15,27 @@ export class DrivePredictor {
   private readonly slip = new THREE.Vector3();
   private readonly twist = new THREE.Quaternion();
 
-  constructor(private readonly map: GameMap) {}
+  /** Things we expect to have smashed that the server hasn't confirmed yet. */
+  private readonly smashed = new Set<number>();
+
+  constructor(private readonly scenery: Scenery) {}
+
+  private step(state: VehicleState, input: Input): void {
+    stepVehicle(this.scenery.map, state, this.kind, driveFrom(input), (box, _at, v, mass) => {
+      if (box.piece !== undefined && this.smashed.has(box.piece)) return { broke: true, loss: 0 };
+      const result = this.scenery.wouldBreak(box, Math.hypot(v.x, v.z), mass);
+      if (result.broke && box.piece !== undefined) this.smashed.add(box.piece);
+      return result;
+    });
+  }
 
   get driving(): number | null {
     return this.id;
+  }
+
+  /** Predicted state without smoothing. */
+  get current(): VehicleState | null {
+    return this.state;
   }
 
   apply(input: Input): void {
@@ -26,7 +43,7 @@ export class DrivePredictor {
     this.pending.push(input);
     if (this.pending.length > 60) this.pending.shift();
     this.previous = cloneVehicle(this.state);
-    stepVehicle(this.map, this.state, this.kind, driveFrom(input));
+    this.step(this.state, input);
   }
 
   reconcile(id: number | null, kind: VehicleKind, server: VehicleState | null, ack: number): void {
@@ -40,6 +57,7 @@ export class DrivePredictor {
     this.kind = kind;
     this.pending = fresh ? [] : this.pending.filter((i) => i.seq > ack);
     const next = cloneVehicle(server);
+    this.smashed.clear();
     if (fresh) {
       this.state = next;
       this.previous = cloneVehicle(next);
@@ -48,7 +66,7 @@ export class DrivePredictor {
       return;
     }
     const before = this.state!;
-    for (const input of this.pending) stepVehicle(this.map, next, kind, driveFrom(input));
+    for (const input of this.pending) this.step(next, input);
     const shift = new THREE.Vector3(before.x - next.x, before.y - next.y, before.z - next.z);
     const turn = quat(before).multiply(quat(next).invert());
     this.slip.add(shift);

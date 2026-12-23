@@ -1,6 +1,12 @@
 import type { Role } from "../shared/soldier";
 
-const VOICE: Record<Role, { tone: number; length: number; gain: number }> = {
+interface Voice {
+  tone: number;
+  length: number;
+  gain: number;
+}
+
+const VOICE: Record<Role, Voice> = {
   assault: { tone: 1500, length: 0.16, gain: 0.32 },
   medic: { tone: 1900, length: 0.13, gain: 0.28 },
   gunner: { tone: 1050, length: 0.18, gain: 0.36 },
@@ -55,16 +61,22 @@ export class Sound {
     panner.pan.setTargetAtTime(pan * 0.6, c.currentTime, 0.1);
   }
 
-  blast(distance: number, pan: number): void {
-    this.burst({ tone: 420, length: 1.6, gain: 0.9 }, distance, pan);
-  }
-
   /** `pan` runs from -1 (left) to 1 (right). */
   shot(role: Role, distance: number, pan: number): void {
     this.burst(VOICE[role], distance, pan);
   }
 
-  private burst(v: { tone: number; length: number; gain: number }, distance: number, pan: number): void {
+  explosion(distance: number, pan: number): void {
+    this.burst({ tone: 260, length: 1.5, gain: 1.1 }, distance, pan);
+    this.burst({ tone: 1400, length: 0.25, gain: 0.5 }, distance, pan);
+  }
+
+  /** Something came apart. `heavy` things sound lower. */
+  crumble(heavy: boolean, distance: number, pan: number): void {
+    this.burst(heavy ? { tone: 520, length: 0.5, gain: 0.4 } : { tone: 1700, length: 0.2, gain: 0.3 }, distance, pan);
+  }
+
+  private burst(v: Voice, distance: number, pan: number): void {
     const c = this.context;
     if (!c || !this.noise || distance > 160) return;
     const far = 1 / (1 + distance / 14);
@@ -82,7 +94,9 @@ export class Sound {
     const panner = c.createStereoPanner();
     panner.pan.value = pan * 0.7;
     source.connect(filter).connect(gain).connect(panner).connect(c.destination);
-    source.start(at, Math.random() * 0.4, length);
+    source.loop = true;
+    source.start(at, Math.random() * 0.4);
+    source.stop(at + length);
   }
 
   /** Two rising tones when a teammate marks a spot. */

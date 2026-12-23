@@ -1,4 +1,5 @@
 import { type GameMap, terrainHeight } from "./map";
+import type { Area } from "./scenery";
 
 export interface Point {
   x: number;
@@ -18,7 +19,7 @@ export class NavGrid {
   /** Cells closed for now by parked vehicles. */
   private parked: number[] = [];
 
-  constructor(map: GameMap) {
+  constructor(private readonly map: GameMap) {
     this.n = Math.floor(map.size);
     this.half = map.size / 2;
     const cells = this.n * this.n;
@@ -27,13 +28,29 @@ export class NavGrid {
     this.from = new Int32Array(cells);
     this.stamp = new Uint32Array(cells);
     this.closed = new Uint32Array(cells);
-    const edge = this.half - 5;
-    for (let i = 0; i < cells; i++) {
-      const p = this.point(i);
-      if (Math.abs(p.x) > edge || Math.abs(p.z) > edge) this.blocked[i] = 1;
-    }
+    this.refresh({ minX: -this.half, maxX: this.half, minZ: -this.half, maxZ: this.half });
+  }
+
+  /** Read the solids again after something in this area changed. */
+  refresh(area: Area): void {
+    // Parked vehicles are marked again on the next setParked call.
+    this.setParked([], 0, () => false);
+    const { map } = this;
     const pad = 0.42;
+    const edge = this.half - 5;
+    const minX = Math.floor(area.minX - pad);
+    const maxX = area.maxX + pad;
+    const minZ = Math.floor(area.minZ - pad);
+    const maxZ = area.maxZ + pad;
+    for (let z = minZ; z <= maxZ; z++) {
+      for (let x = minX; x <= maxX; x++) {
+        const i = this.index(x + 0.5, z + 0.5);
+        if (i >= 0) this.blocked[i] = Math.abs(x + 0.5) > edge || Math.abs(z + 0.5) > edge ? 1 : 0;
+      }
+    }
     for (const b of map.boxes) {
+      if (b.x + b.hx + pad < minX || b.x - b.hx - pad > maxX + 1) continue;
+      if (b.z + b.hz + pad < minZ || b.z - b.hz - pad > maxZ + 1) continue;
       const ground = terrainHeight(map, b.x, b.z);
       if (b.y + b.hy < ground + 0.35 || b.y - b.hy > ground + 1.75) continue;
       for (let z = Math.floor(b.z - b.hz - pad); z <= b.z + b.hz + pad; z++) {

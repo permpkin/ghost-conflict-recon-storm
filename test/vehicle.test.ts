@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { DrivePredictor } from "../client/driving";
 import { AiDirector } from "../shared/ai";
 import { VehicleStatus } from "../shared/fleet";
-import { createDesertMap, type GameMap, terrainHeight } from "../shared/map";
+import { type BoxKind, createDesertMap, type GameMap, terrainHeight } from "../shared/map";
 import { aimAngles, seededRandom } from "../shared/math";
 import type { GameEvent } from "../shared/protocol";
 import { headingOf } from "../shared/quat";
 import { Button, type Input, Life, sightOrigin } from "../shared/soldier";
 import {
-  cloneVehicle, createVehicle, type Drive, isOverturned, outline, stepVehicle, toWorld, VEHICLE_KINDS, VEHICLES,
+  cloneVehicle, createVehicle, type Drive, isOverturned, outline, stepVehicle, toWorld, VEHICLE_KINDS, VEHICLES, type VehicleState,
 } from "../shared/vehicle";
+import { Scenery } from "../shared/scenery";
 import { World } from "../shared/world";
 
 const map = createDesertMap();
@@ -83,7 +85,7 @@ describe.each(VEHICLE_KINDS)("%s physics", (kind) => {
   });
 });
 
-function setup(players = 1, mode: "coop" | "versus" = "coop") {
+function setup(players = 1, mode: "coop" | "versus" = "coop", map = createDesertMap()) {
   const w = new World(mode, seededRandom(5), map);
   for (let i = 1; i <= players; i++) w.addPlayer(i, `P${i}`);
   const seq = new Map<number, number>();
@@ -132,7 +134,8 @@ describe("riding", () => {
   });
 
   it("keeps driver and server in step, so prediction doesn't drift", () => {
-    const { w, send, stand, press } = setup();
+    const open = { ...map, boxes: [] };
+    const { w, send, stand, press } = setup(1, "coop", open);
     stand(1, 0);
     press(1, Button.Ride);
     const local = cloneVehicle(w.carState(1)!);
@@ -140,7 +143,7 @@ describe("riding", () => {
       const input = { mz: 1, mx: Math.sin(i / 12) };
       send(1, input);
       w.step();
-      stepVehicle(map, local, "jeep", go(input.mz, input.mx));
+      stepVehicle(open, local, "jeep", go(input.mz, input.mx));
     }
     expect(w.carState(1)!.x).toBeCloseTo(local.x, 6);
     expect(w.carState(1)!.z).toBeCloseTo(local.z, 6);
@@ -250,6 +253,84 @@ describe("vehicle damage", () => {
     press(1, Button.Ride);
     for (let i = 0; i < 60; i++) w.step();
     expect(isOverturned(jeep.state)).toBe(false);
+  });
+});
+
+describe("smashing scenery", () => {
+  /** Drive player 1 in vehicle `v` straight at a solid, from `run` metres away. */
+  function charge(v: number, kind: BoxKind, run: number, ticks: number) {
+    const { w, send, stand, press } = setup();
+    stand(1, v);
+    press(1, Button.Ride);
+    const { state, kind: model } = w.fleet.vehicles[v];
+    w.map.heights.fill(0);
+    const piece = w.scenery.pieces.find((p) => p.whole.kind === kind)!;
+    // Alone on level ground, so only this object matters.
+    const { whole } = piece;
+    w.map.boxes = [Object.assign(whole, { y: whole.hy })];
+    piece.boxes = w.map.boxes;
+    Object.assign(state, createVehicle(w.map, model, whole.x, whole.z + whole.hz + run, 0));
+    const z = state.z;
+    let slowest = Infinity;
+    for (let i = 0; i < ticks; i++) {
+      send(1, { mz: 1 });
+      w.step();
+      if (z - state.z > run * 0.5) slowest = Math.min(slowest, -state.v.z);
+    }
+    return { events: w.takeEvents(), past: state.z < whole.z - whole.hz - 1, slowest };
+  }
+
+  it("fells a tree with a truck at speed but not from a crawl", () => {
+    const fast = charge(1, "trunk", 24, 130);
+    expect(fast.events.some((e) => e.k === "break")).toBe(true);
+    expect(fast.past).toBe(true);
+    expect(fast.slowest).toBeGreaterThan(2);
+    const slow = charge(1, "trunk", 3.2, 30);
+    expect(slow.events.some((e) => e.k === "break")).toBe(false);
+    expect(slow.past).toBe(false);
+  });
+
+  it("drives through a crate without stopping, but never through rock", () => {
+    const crate = charge(0, "crate", 14, 110);
+    expect(crate.events.some((e) => e.k === "break")).toBe(true);
+    expect(crate.past).toBe(true);
+    const rock = charge(0, "rock", 14, 110);
+    expect(rock.events.some((e) => e.k === "break")).toBe(false);
+    expect(rock.past).toBe(false);
+  });
+
+  it("predicts the same crash on the driver's client", () => {
+    const { w, send, stand, press } = setup();
+    stand(1, 0);
+    press(1, Button.Ride);
+    const { state } = w.fleet.vehicles[0];
+    const scenery = new Scenery(createDesertMap());
+    const wall = w.scenery.pieces.find((p) => p.whole.kind === "brick")!.whole;
+    const alongX = wall.hx > wall.hz;
+    const start = createVehicle(w.map, "jeep", wall.x + (alongX ? 0 : 12), wall.z + (alongX ? 12 : 0), alongX ? 0 : Math.PI / 2);
+    Object.assign(state, start);
+    const driver = new DrivePredictor(scenery);
+    driver.reconcile(0, "jeep", w.carState(1), w.players.get(1)!.ack);
+    let seq = w.players.get(1)!.ack;
+    let worst = 0;
+    let broke = 0;
+    const late: { car: VehicleState; ack: number; events: GameEvent[] }[] = [];
+    for (let i = 0; i < 75; i++) {
+      send(1, { mz: 1 });
+      driver.apply(still(++seq, { mz: 1 }));
+      w.step();
+      late.push({ car: w.carState(1)!, ack: w.players.get(1)!.ack, events: w.takeEvents() });
+      // The server's word arrives six ticks late.
+      if (late.length <= 6) continue;
+      const { car, ack, events } = late.shift()!;
+      for (const e of events) if (e.k === "break") { broke++; scenery.apply(e); }
+      const before = driver.view(1, 0)!;
+      driver.reconcile(0, "jeep", car, ack);
+      const after = driver.current!;
+      worst = Math.max(worst, Math.hypot(before.x - after.x, before.z - after.z));
+    }
+    expect(broke).toBeGreaterThan(0);
+    expect(worst).toBeLessThan(1);
   });
 });
 

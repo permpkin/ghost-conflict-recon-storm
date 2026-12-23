@@ -19,6 +19,7 @@ import {
 } from "../shared/soldier";
 import { headingOf } from "../shared/quat";
 import { isOverturned, seatPoint, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
+import { cellBox, Scenery } from "../shared/scenery";
 import { Controls } from "./controls";
 import { Effects } from "./effects";
 import { Hud } from "./hud";
@@ -27,6 +28,7 @@ import { Connection } from "./net";
 import { SquadOrders } from "./orders";
 import { Predictor } from "./prediction";
 import { buildScene, moveSun } from "./scene";
+import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
 import { Sound } from "./sound";
 import { type CarState, VehicleView } from "./vehicle-view";
@@ -41,6 +43,12 @@ const notice = document.querySelector<HTMLElement>("#notice")!;
 
 const map = createDesertMap();
 const { scene, sun } = buildScene(map);
+const scenery = new Scenery(map);
+const sceneryView = new SceneryView(scene, scenery);
+sceneryView.debris.start().catch((error: unknown) => {
+  // The match still works: damage is decided by the server, only the loose pieces are missing.
+  console.error("Debris physics didn't load", error);
+});
 const camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.08, 900);
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
@@ -60,7 +68,7 @@ let lastFrame = performance.now();
 
 const roster = (id: number): RosterEntry | undefined => net?.roster[id];
 const predictor = new Predictor(map, (id) => roster(id)?.role ?? "assault");
-const driver = new DrivePredictor(map);
+const driver = new DrivePredictor(scenery);
 const myTeam = (): Team => net?.players.find((p) => p.id === net?.you)?.team ?? 0;
 
 const controls = new Controls(canvas, {
@@ -143,6 +151,7 @@ function onEvents(events: GameEvent[]): void {
           playShot(e.id, from);
         }
         effects.shot(from, to, e.hit);
+        sceneryView.shot(from, to, e.hit, WEAPONS[roster(e.id)?.role ?? "assault"].damage);
         break;
       }
       case "hit": {
@@ -156,16 +165,29 @@ function onEvents(events: GameEvent[]): void {
         break;
       }
       case "down":
-        if (e.id === e.by) hud.addFeed(e.dead ? `${label(e.id)} bled out` : `${label(e.id)} was caught in a crash`);
+        if (e.id === e.by) hud.addFeed(e.dead ? `${label(e.id)} died` : `${label(e.id)} went down`);
         else hud.addFeed(`${label(e.by)} ${e.dead ? "killed" : "downed"} ${label(e.id)}`);
         break;
       case "blast": {
-        const at = new THREE.Vector3(...e.at);
-        effects.blast(at);
-        const { distance, pan } = heardFrom(at);
-        sound.blast(distance, pan);
+        const at = new THREE.Vector3(e.at.x, e.at.y, e.at.z);
+        const { distance, pan } = heardAt(at);
+        sceneryView.blast(at, e.radius);
+        effects.explosion(at, distance);
+        sound.explosion(distance, pan);
         break;
       }
+      case "break": {
+        const { x, y, z, kind } = cellBox(scenery.pieces[e.piece], e.cells[0] ?? e.fell[0]);
+        const at = new THREE.Vector3(x, y, z);
+        const { distance, pan } = heardAt(at);
+        const heavy = kind === "wall" || kind === "brick" || kind === "sandbag" || kind === "trunk";
+        if (heavy) effects.dust(at, e.cells.length + e.fell.length);
+        sound.crumble(heavy, distance, pan);
+        break;
+      }
+      case "bump":
+        sceneryView.bump(e);
+        break;
       case "revived":
         hud.addFeed(`${label(e.by)} revived ${label(e.id)}`);
         break;
@@ -173,7 +195,7 @@ function onEvents(events: GameEvent[]): void {
   }
 }
 
-function heardFrom(at: THREE.Vector3): { distance: number; pan: number } {
+function heardAt(at: THREE.Vector3): { distance: number; pan: number } {
   const to = at.clone().sub(camera.position);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
   const distance = to.length();
@@ -181,7 +203,7 @@ function heardFrom(at: THREE.Vector3): { distance: number; pan: number } {
 }
 
 function playShot(id: number, at: THREE.Vector3): void {
-  const { distance, pan } = heardFrom(at);
+  const { distance, pan } = heardAt(at);
   sound.shot(roster(id)?.role ?? "assault", distance, pan);
 }
 
@@ -350,6 +372,7 @@ function frame(now: number): void {
     chase.id = -1;
   }
   views.forEach((v, i) => states[i] && v.update(dt, states[i]));
+  sceneryView.update(dt, states, cars);
 
   const alive = own && mine !== null && states[mine]?.life === Life.Active;
   if (alive && car && ride.seat === 0) {
@@ -363,6 +386,11 @@ function frame(now: number): void {
   if (camera.fov !== cam.fov) {
     camera.fov = cam.fov;
     camera.updateProjectionMatrix();
+  }
+  if (effects.shake > 0.005) {
+    camera.rotation.x += Math.sin(now / 23) * effects.shake * 0.03;
+    camera.rotation.z += Math.sin(now / 31) * effects.shake * 0.035;
+    camera.updateMatrixWorld();
   }
   const focus = alive ? own : camera.position;
   moveSun(sun, focus.x, focus.y, focus.z);
@@ -378,7 +406,7 @@ function updateEngine(): void {
   let best = { volume: 0, effort: 0, deep: false, pan: 0 };
   cars.forEach((c, i) => {
     if (c.seats[0] === null || c.status === VehicleStatus.Wreck) return;
-    const { distance, pan } = heardFrom(carViews[i].group.position);
+    const { distance, pan } = heardAt(carViews[i].group.position);
     const effort = Math.min(1, Math.abs(carViews[i].speed) / VEHICLES[c.kind].topSpeed);
     const volume = (0.55 + effort * 0.45) / (1 + distance / 12);
     if (volume > best.volume) best = { volume, effort, deep: c.kind === "truck", pan };
@@ -465,7 +493,7 @@ function join(mode: Mode, room: string, name: string): void {
   net?.close();
   notice.textContent = "";
   const connection: Connection = new Connection(
-    map,
+    scenery,
     { mode, room, name },
     {
       roster: onRoster,
@@ -518,5 +546,11 @@ requestAnimationFrame(frame);
 
 if (import.meta.env.DEV) {
   // Lets the browser check read the match and drive the camera.
-  Object.assign(window, { debug: { get net() { return net; }, get cars() { return carViews; }, controls, predictor, renderer } });
+  Object.assign(window, {
+    debug: {
+      get net() { return net; },
+      get cars() { return carViews; },
+      controls, predictor, renderer, camera, scene, scenery, sceneryView,
+    },
+  });
 }
