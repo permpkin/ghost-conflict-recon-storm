@@ -155,7 +155,9 @@ export class Debris {
           .setRotation(q)
           .setLinvel(velocity.x, velocity.y, velocity.z)
           .setAngvel(topple)
-          .setAngularDamping(0.25),
+          .setAngularDamping(0.25)
+          // Trunks fall fast enough to pass through thin walls between steps.
+          .setCcdEnabled(true),
       );
       const groups = group(LOG, GROUND | CHUNK | LOG);
       const trunk = physics.ColliderDesc.cylinder(length / 2, 0.16).setDensity(600).setFriction(0.9);
@@ -172,7 +174,7 @@ export class Debris {
   blast(at: THREE.Vector3, radius: number): void {
     const away = new THREE.Vector3();
     for (const { body } of [...this.chunks, ...this.logs]) {
-      away.copy(body.translation() as THREE.Vector3).sub(at);
+      away.copy(body.translation()).sub(at);
       const near = 1 - away.length() / (radius * 1.3);
       if (near <= 0) continue;
       away.normalize().multiplyScalar(9 * near);
@@ -232,13 +234,16 @@ export class Debris {
   }
 
   private readonly matrix = new THREE.Matrix4();
+  private readonly at = new THREE.Vector3();
+  private readonly turn = new THREE.Quaternion();
   private readonly scale = new THREE.Vector3();
 
   private draw(): void {
     for (const look of this.looks.values()) look.count = 0;
     for (const { body, look, size, age } of this.chunks) {
       this.scale.copy(size).multiplyScalar(Math.min(1, Math.max(0.01, (LIFETIME - age) / SHRINK)));
-      this.matrix.compose(body.translation() as THREE.Vector3, body.rotation() as THREE.Quaternion, this.scale);
+      // The engine returns plain objects, which compose() can't read directly.
+      this.matrix.compose(this.at.copy(body.translation()), this.turn.copy(body.rotation() as THREE.Quaternion), this.scale);
       look.mesh.setMatrixAt(look.count++, this.matrix);
     }
     for (const { mesh, count } of this.looks.values()) {
@@ -246,7 +251,7 @@ export class Debris {
       mesh.count = count;
     }
     for (const { body, object } of this.logs) {
-      object.position.copy(body.translation() as THREE.Vector3);
+      object.position.copy(body.translation());
       object.quaternion.copy(body.rotation() as THREE.Quaternion);
     }
   }

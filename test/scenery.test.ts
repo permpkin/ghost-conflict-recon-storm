@@ -52,7 +52,7 @@ describe("breaking scenery", () => {
     const { x, z, hx, y, hy } = p.whole;
     let fell = 0;
     for (let at = x - hx + 0.1; at < x + hx; at += 0.25) {
-      for (const b of fire(s, { x: at, y: y - hy + 0.18, z: z + 0.3 }, NORTH, 200, 1)) fell += b.fell.length;
+      for (const b of fire(s, { x: at, y: y - hy + 0.38, z: z + 0.3 }, NORTH, 200, 1)) fell += b.fell.length;
     }
     expect(fell).toBeGreaterThan(10);
     expect(left(p)).toBe(0);

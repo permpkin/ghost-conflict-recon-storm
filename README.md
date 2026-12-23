@@ -45,6 +45,18 @@ the round continues.
 - **Orders:** `client/orders.ts` handles follow, hold and "Go here!" markers. AI obeys them, and people
   only see the marker.
 
+## Destruction
+
+- **What breaks:** `shared/scenery.ts` divides walls, roofs, fences, sandbags and trees into cells. The
+  server decides which cells break, and drops any that nothing holds up. Rocks never break.
+- **What is solid:** `map.boxes` always lists what still stands, on the server and on every client. Read it
+  each time you need it, because it is replaced when something breaks.
+- **Joining late:** a `scenery` message with all damage so far follows every roster.
+- **Vehicles and explosives:** call `world.ram()` and `world.explode()`. `scenery.wouldBreak()` predicts a ram.
+- **Loose pieces:** `client/debris.ts` simulates bricks, planks and felled trunks with Rapier. They are
+  visual only, so each player's rubble settles a little differently. `client/sway.ts` bends trees and rocks
+  props that are hit or bumped.
+
 ## Current limits
 
 - A match lives in memory, so redeploying or restarting the server ends it.

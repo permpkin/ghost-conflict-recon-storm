@@ -41,9 +41,9 @@ const CHUNKS: Partial<Record<BoxKind, { look: BoxKind; size: [number, number, nu
 const MASONRY: ReadonlySet<BoxKind> = new Set(["wall", "brick"]);
 /** Things drawn on their own because they move when hit. */
 const LOOSE: ReadonlySet<BoxKind> = new Set(["trunk", "crate", "barrel", "fence"]);
-/** Speed one rifle round, or a soldier at a run, gives to rooted things, as newton seconds. */
-const BULLET = { trunk: 330, crate: 45, barrel: 32, fence: 75 };
-const BUMP = { trunk: 85, crate: 12, barrel: 11, fence: 26 };
+/** Push from one rifle round, and from walking into something per m/s of speed. In newton seconds, exaggerated. */
+const BULLET = { trunk: 480, crate: 45, barrel: 32, fence: 75 };
+const BUMP = { trunk: 130, crate: 12, barrel: 11, fence: 26 };
 
 type LooseKind = keyof typeof BULLET;
 
@@ -175,11 +175,12 @@ export class SceneryView {
     const smooth: THREE.BufferGeometry[] = [];
     const rough: THREE.BufferGeometry[] = [];
     const masonry = MASONRY.has(p.whole.kind);
-    for (let i = 0; i < p.broken.length; i++) {
-      if (p.broken[i]) continue;
+    const isRough = (i: number) => masonry && besideHole(p, i);
+    for (const i of cellsLeft(p)) {
       const cell = cellBox(p, i);
-      if (masonry && besideHole(p, i)) rough.push(...raggedBricks(p, i, cell));
-      else smooth.push(boxGeometry(cell, p.whole));
+      if (isRough(i)) rough.push(...raggedBricks(p, i, cell));
+      // Faces between two smooth cells would show as seams.
+      else smooth.push(boxGeometry(cell, p.whole, undefined, facesHidden(p, i, (k) => !p.broken[k] && !isRough(k))));
     }
     const group = new THREE.Group();
     for (const [list, material] of [
@@ -467,9 +468,9 @@ function throwFrom(at: THREE.Vector3, { push, origin }: Pick<Break, "push" | "or
   if (!origin) {
     return new THREE.Vector3(push.x * 1.8 + loose() * 0.8, push.y * 1.8 + Math.random() * 1.2, push.z * 1.8 + loose() * 0.8);
   }
-  const v = at.clone().sub(new THREE.Vector3(origin.x, origin.y - 0.5, origin.z));
+  const v = at.clone().sub(new THREE.Vector3(origin.x, origin.y - 0.15, origin.z));
   const speed = 13 / (0.8 + v.length() * 0.5);
-  return v.normalize().multiplyScalar(speed * (0.6 + Math.random() * 0.8)).add(new THREE.Vector3(loose(), 1 + Math.random() * 2.5, loose()));
+  return v.normalize().multiplyScalar(speed * (0.6 + Math.random() * 0.8)).add(new THREE.Vector3(loose(), 0.4 + Math.random() * 2, loose()));
 }
 
 function dispose(o: THREE.Object3D): void {
@@ -477,6 +478,20 @@ function dispose(o: THREE.Object3D): void {
   o.traverse((child) => {
     if (child instanceof THREE.Mesh) (child.geometry as THREE.BufferGeometry).dispose();
   });
+}
+
+/** Which faces of a cell touch a cell that `covers` them, in BoxGeometry order: +x, -x, +y, -y, +z, -z. */
+function facesHidden(p: Piece, cell: number, covers: (cell: number) => boolean): boolean[] {
+  const [x, y, z] = cellIndex(p, cell);
+  const row = p.nx * p.ny;
+  return [
+    x + 1 < p.nx && covers(cell + 1),
+    x > 0 && covers(cell - 1),
+    y + 1 < p.ny && covers(cell + p.nx),
+    y > 0 && covers(cell - p.nx),
+    z + 1 < p.nz && covers(cell + row),
+    z > 0 && covers(cell - row),
+  ];
 }
 
 function besideHole(p: Piece, i: number): boolean {
@@ -523,7 +538,7 @@ function raggedBricks(p: Piece, cell: number, box: Box): THREE.BufferGeometry[] 
 }
 
 /** A box whose texture lines up with the object it is part of, at the same density everywhere. */
-function boxGeometry(b: Box, whole: Box, tile = TILE[b.kind]): THREE.BufferGeometry {
+function boxGeometry(b: Box, whole: Box, tile = TILE[b.kind], hidden?: boolean[]): THREE.BufferGeometry {
   const g = new THREE.BoxGeometry(b.hx * 2, b.hy * 2, b.hz * 2).translate(b.x, b.y, b.z);
   const { position: p, normal: n, uv } = g.attributes;
   for (let i = 0; i < p.count; i++) {
@@ -533,6 +548,7 @@ function boxGeometry(b: Box, whole: Box, tile = TILE[b.kind]): THREE.BufferGeome
     if (Math.abs(n.getY(i)) > 0.5) uv.setXY(i, x / tile, z / tile);
     else uv.setXY(i, (Math.abs(n.getX(i)) > 0.5 ? z : x) / tile, y / tile);
   }
+  if (hidden) g.setIndex(Array.from(g.index!.array).filter((_, i) => !hidden[Math.floor(i / 6)]));
   return g;
 }
 
