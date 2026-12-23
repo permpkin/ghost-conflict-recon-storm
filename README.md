@@ -66,9 +66,11 @@ side takes over and the round continues. While a side has no players, the other 
 ## Put it online
 
 1. `npx wrangler login`
-2. `npx wrangler d1 create ghost-conflict` and let it add the id to `wrangler.jsonc` under the `DB` binding.
+2. `npx wrangler d1 create ghost-conflict`. Answer no if it offers to edit the config, because the `DB` binding is
+   already there. Add the id it prints to that entry in `wrangler.jsonc`, as `"database_id": "<id>"`.
 3. `npx wrangler r2 bucket create ghost-conflict-maps`
-4. `npm run deploy`. Friends can play from here on.
+4. `npm run deploy`. It checks, tests and builds the game, updates the database, and prints the address. Friends can
+   play from here on.
 5. For public matches, create an application at https://discord.com/developers/applications. Under OAuth2, add
    the redirect `https://<your address>/auth/discord/callback`. Then set its two values:
 
