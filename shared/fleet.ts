@@ -1,3 +1,4 @@
+import { LIE_TIME, type Push, RISE_TIME } from "./impact";
 import { type GameMap, raycastWorld, standingHeight } from "./map";
 import { clamp, distance2d, type Vec3 } from "./math";
 import { NOBODY, round, type Team, type VehicleRow } from "./protocol";
@@ -27,6 +28,8 @@ import type { Soldier } from "./world";
 
 export const BOARD_RANGE = 1.7;
 const BOARD_SPEED = 3;
+/** Getting out faster than this means a fall. */
+const TUMBLE_SPEED = 7;
 const BURN_TICKS = 4 * TICK_RATE;
 const REST_TICKS = TICK_RATE;
 /** A driver whose connection stalls keeps control for this long before the vehicle coasts. */
@@ -59,7 +62,7 @@ export interface Ride {
 }
 
 interface Hooks {
-  hurt(s: Soldier, amount: number, by: Soldier): void;
+  hurt(s: Soldier, amount: number, by: Soldier, push: Push): void;
   blast(at: Vec3, vehicle: Vehicle, by: Soldier | null): void;
 }
 
@@ -175,6 +178,9 @@ export class Fleet {
     b.vz = vehicle.state.v.z;
     b.vy = 0;
     b.stance = Stance.Stand;
+    if (Math.hypot(b.vx, b.vz) < TUMBLE_SPEED) return;
+    b.knock = LIE_TIME + RISE_TIME;
+    b.fall = Math.atan2(-b.vx, -b.vz);
   }
 
   /** Clear ground beside the seat, trying the near side first. */
@@ -287,7 +293,7 @@ export class Fleet {
 
   private seatRider(s: Soldier, v: Vehicle, seat: number): void {
     const p = seatPoint(v.state, v.kind, seat);
-    Object.assign(s.body, { x: p.x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, stance: Stance.Crouch });
+    Object.assign(s.body, { x: p.x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, stance: Stance.Crouch, lean: 0, stagger: 0, knock: 0, poise: 1, coverX: 0, coverZ: 0 });
   }
 
   /** Move someone on foot out of any vehicle they are touching. */
@@ -311,7 +317,12 @@ export class Fleet {
       s.body.vz = at.z + nz;
       if (!driver || driver.team === s.team || (this.runOver.get(s.id) ?? 0) > this.tick) continue;
       this.runOver.set(s.id, this.tick + RUN_OVER_COOLDOWN);
-      this.hooks.hurt(s, (closing - 1) * 15, driver);
+      const push = {
+        at: { x: x - nx * 0.2, y: s.body.y + 0.9, z: z - nz * 0.2 },
+        dir: { x: at.x / closing, y: 0, z: at.z / closing },
+        force: Math.min(5, closing * 0.5),
+      };
+      this.hooks.hurt(s, (closing - 1) * 15, driver, push);
     }
   }
 

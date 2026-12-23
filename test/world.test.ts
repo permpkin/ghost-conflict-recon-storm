@@ -1,10 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { AiDirector } from "../shared/ai";
+import { applyImpact, stepImpact } from "../shared/impact";
 import { createDesertMap, terrainHeight } from "../shared/map";
 import { aimAngles, seededRandom } from "../shared/math";
 import { NavGrid } from "../shared/nav";
 import { type GameEvent, packInput, parseClientMessage } from "../shared/protocol";
-import { Button, DT, type Input, Life, raySoldier, sightOrigin, Stance, WEAPONS } from "../shared/soldier";
+import {
+  Button,
+  createBody,
+  DT,
+  eyePosition,
+  gunDirection,
+  type Input,
+  Life,
+  raySoldier,
+  sightOrigin,
+  Stance,
+  stepBody,
+  WEAPONS,
+} from "../shared/soldier";
 import { World } from "../shared/world";
 
 const map = createDesertMap();
@@ -62,6 +76,111 @@ describe("movement", () => {
   });
 });
 
+describe("cover", () => {
+  /** Crouch near the north face of the sandbags at (-4, 58), looking along them. */
+  function atSandbags(gap: number) {
+    const b = createBody("assault", -4, 0, 58 - 0.45 - gap, Math.PI / 2);
+    b.y = terrainHeight(map, b.x, b.z);
+    return b;
+  }
+  const crouch = (more: Partial<Input> = {}) => still(0, { stance: Stance.Crouch, yaw: Math.PI / 2, ...more });
+
+  it("draws a crouched soldier in without turning them, and lets go when they move off or stand", () => {
+    const b = atSandbags(0.7);
+    const start = b.z;
+    for (let i = 0; i < 30; i++) stepBody(map, b, "assault", crouch());
+    expect(b.z - start).toBeGreaterThan(0.4);
+    expect(b.yaw).toBe(Math.PI / 2);
+    expect(b.coverZ).toBeGreaterThan(0.9);
+    const z = b.z;
+    for (let i = 0; i < 15; i++) stepBody(map, b, "assault", crouch({ mx: 1 }));
+    expect(z - b.z).toBeGreaterThan(0.6);
+    expect(b.coverZ).toBeLessThan(0.1);
+  });
+
+  it("ignores standing soldiers and distant cover", () => {
+    const b = atSandbags(0.7);
+    const z = b.z;
+    for (let i = 0; i < 30; i++) stepBody(map, b, "assault", { ...crouch(), stance: Stance.Stand });
+    expect(b.z).toBe(z);
+    const far = atSandbags(1.4);
+    for (let i = 0; i < 30; i++) stepBody(map, far, "assault", crouch());
+    expect(far.coverZ).toBe(0);
+  });
+});
+
+describe("leaning", () => {
+  it("moves the eye and the head hitbox sideways, but not through walls", () => {
+    const b = createBody("assault", 0, 0, 64, 0);
+    for (let i = 0; i < 30; i++) stepBody(map, b, "assault", still(0, { buttons: Button.Lean | Button.LeftShoulder }));
+    expect(b.lean).toBeLessThan(-0.95);
+    expect(eyePosition(b).x).toBeLessThan(-0.4);
+    const from = { x: b.x - 0.43, y: b.y + 1.6, z: 70 };
+    const target = { ...b, life: Life.Active };
+    expect(raySoldier(from, { x: 0, y: 0, z: -1 }, target)?.zone).toBe("head");
+    expect(raySoldier(from, { x: 0, y: 0, z: -1 }, { ...target, lean: 0 })).toBeNull();
+    // Compound wall face at x = -17.8.
+    const wall = createBody("assault", -17.4, 0, -19, 0);
+    wall.y = terrainHeight(map, wall.x, wall.z);
+    for (let i = 0; i < 30; i++) stepBody(map, wall, "assault", still(0, { buttons: Button.Lean | Button.LeftShoulder }));
+    expect(eyePosition(wall).x).toBeGreaterThan(-17.8);
+  });
+});
+
+describe("hit reactions", () => {
+  const bullet = { x: 0, y: 0, z: 1 };
+  /** Facing -Z, so a bullet travelling +Z hits the chest from the front. */
+  const hit = (x: number, force: number, zone: "body" | "legs" = "body") => {
+    const b = createBody("assault", 0, 0, 0, 0);
+    applyImpact(b, zone, { at: { x, y: 1.3, z: -0.2 }, dir: bullet, force }, 0.07);
+    const peak = { ...b };
+    for (let i = 0; i < 5; i++) {
+      stepImpact(b);
+      if (Math.abs(b.twist) > Math.abs(peak.twist)) Object.assign(peak, b);
+    }
+    return peak;
+  };
+
+  it("twists toward the side that was hit, more for heavier rounds", () => {
+    // A hit on the right shoulder drives that shoulder back, turning the body right (negative yaw).
+    expect(hit(0.2, 1).twist).toBeLessThan(-0.25);
+    expect(hit(-0.2, 1).twist).toBeGreaterThan(0.25);
+    expect(Math.abs(hit(0, 1).twist)).toBeLessThan(0.01);
+    expect(hit(0.2, 2.8).twist).toBeLessThan(hit(0.2, 1).twist - 0.3);
+  });
+
+  it("sends shots where the twisted gun points, then recovers", () => {
+    const b = createBody("assault", 0, 0, 64, 0);
+    applyImpact(b, "body", { at: { x: 0.2, y: 1.3, z: 63.8 }, dir: bullet, force: 1 }, 0.07);
+    for (let i = 0; i < 4; i++) stepBody(map, b, "assault", still(0));
+    expect(gunDirection(b).x).toBeGreaterThan(0.2);
+    for (let i = 0; i < 60; i++) stepBody(map, b, "assault", still(0));
+    expect(Math.abs(gunDirection(b).x)).toBeLessThan(0.01);
+  });
+
+  it("knocks a soldier down with a sniper round, blocks firing, then stands them up", () => {
+    const b = createBody("assault", 0, 0, 64, 0);
+    applyImpact(b, "body", { at: { x: 0, y: 1.3, z: 63.8 }, dir: bullet, force: WEAPONS.sniper.impact }, 0.07);
+    expect(b.knock).toBeGreaterThan(2);
+    let shots = 0;
+    for (let i = 0; i < 80; i++) if (stepBody(map, b, "assault", still(0, { buttons: Button.Fire })).fired) shots++;
+    expect(shots).toBe(0);
+    for (let i = 0; i < 20; i++) if (stepBody(map, b, "assault", still(0, { buttons: Button.Fire })).fired) shots++;
+    expect(b.knock).toBe(0);
+    expect(shots).toBeGreaterThan(0);
+  });
+
+  it("only staggers from one rifle round, but quick follow-ups put a soldier down", () => {
+    const b = createBody("assault", 0, 0, 0, 0);
+    const shoot = () => applyImpact(b, "legs", { at: { x: 0, y: 0.5, z: -0.2 }, dir: bullet, force: 1 }, 0.07);
+    shoot();
+    expect(b.knock).toBe(0);
+    expect(b.stagger).toBeGreaterThan(0);
+    shoot();
+    expect(b.knock).toBeGreaterThan(0);
+  });
+});
+
 describe("combat", () => {
   it("hits what the reticle covers, downs enemies and ends the round", () => {
     const w = world();
@@ -115,7 +234,7 @@ describe("combat", () => {
   });
 
   it("scores head hits separately", () => {
-    const t = { x: 0, y: 0, z: 0, yaw: 0, stance: Stance.Stand, life: Life.Active };
+    const t = { x: 0, y: 0, z: 0, yaw: 0, stance: Stance.Stand, life: Life.Active, lean: 0, knock: 0, fall: 0 };
     const from = (y: number) => raySoldier({ x: 0, y, z: 5 }, { x: 0, y: 0, z: -1 }, t)?.zone;
     expect([from(1.7), from(1.2), from(0.4), from(2)]).toEqual(["head", "body", "legs", undefined]);
   });
@@ -130,6 +249,27 @@ describe("squads", () => {
     expect(w.soldiers[0].controller).toBe(0);
     expect(w.switchSoldier(1, w.players.get(2)!.soldier!)).toBe(false);
     expect(w.switchSoldier(1, 5)).toBe(false);
+  });
+
+  it("orders AI teammates one by one or together, and never moves people", () => {
+    const w = world();
+    w.addPlayer(1, "A");
+    w.addPlayer(2, "B");
+    w.setOrder(1, "hold", 2);
+    expect(w.soldiers.slice(0, 4).map((s) => s.order.kind)).toEqual(["follow", "follow", "hold", "follow"]);
+    w.placeMark(1, { x: 10, y: 5, z: 50 }, null);
+    expect(w.soldiers.slice(0, 4).map((s) => s.order.kind)).toEqual(["follow", "follow", "go", "go"]);
+    expect(w.marksFor(2)).toHaveLength(1);
+    // A marker for one AI soldier is nobody else's business.
+    w.placeMark(1, { x: 10, y: 5, z: 50 }, 3);
+    expect(w.marksFor(1)).toHaveLength(1);
+    expect(w.marksFor(2)).toHaveLength(0);
+    // A marker for a person reaches that person only.
+    w.placeMark(1, { x: 10, y: 5, z: 50 }, 1);
+    expect(w.marksFor(2)).toHaveLength(1);
+    // Can't order the other side about.
+    w.placeMark(1, { x: 0, y: 0, z: 0 }, 6);
+    expect(w.soldiers[6].order.kind).toBe("follow");
   });
 
   it("downs squad members, moves the player on, and lets the medic revive", () => {
@@ -185,7 +325,8 @@ describe("messages", () => {
       '{"t":"in","v":1,"i":[1,null,0,0,0,0,0]}',
       '{"t":"in","v":1,"i":[1,0,0,0,0,999,0]}',
       '{"t":"in","v":1,"i":[1,0,0,0,0,0,7]}',
-      '{"t":"ai","i":[[1]]}', '{"t":"switch","id":-1}', '{"t":"order","order":"x"}',
+      '{"t":"ai","i":[[1]]}', '{"t":"switch","id":-1}', '{"t":"order","order":"x","to":null}',
+      '{"t":"order","order":"hold"}', '{"t":"mark","x":1,"y":0,"z":null,"to":null}', '{"t":"mark","x":1,"y":0,"z":2,"to":"all"}',
     ];
     for (const m of bad) expect(parseClientMessage(m), m).toBeNull();
   });
@@ -205,7 +346,7 @@ describe("AI", () => {
     const ai = new AiDirector(map, seededRandom(9));
     const seen: GameEvent[] = [];
     for (let i = 0; i < seconds * 30 && w.phase === "playing"; i++) {
-      if (i % 3 === 0) w.setAiInputs(w.host, ai.think(0.1, w.roster(), w.rows(), w.orders, w.fleet.rows()));
+      if (i % 3 === 0) w.setAiInputs(w.host, ai.think(0.1, w.roster(), w.rows(), w.orderRows(w.host), w.fleet.rows()));
       w.step();
       const e = w.takeEvents();
       ai.hear(e);
@@ -224,6 +365,16 @@ describe("AI", () => {
     autoplay(w, 12);
     for (const s of w.soldiers.slice(1, 4)) {
       expect(Math.hypot(s.body.x - 30, s.body.z - 50)).toBeLessThan(9);
+    }
+  });
+
+  it("goes to a marker and waits there", () => {
+    const w = world();
+    w.addPlayer(1, "A");
+    w.placeMark(1, { x: 20, y: 5, z: 58 }, null);
+    autoplay(w, 12);
+    for (const s of w.soldiers.slice(1, 4)) {
+      expect(Math.hypot(s.body.x - 20, s.body.z - 58)).toBeLessThan(3.5);
     }
   });
 

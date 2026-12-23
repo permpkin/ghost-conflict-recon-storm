@@ -1,8 +1,11 @@
 import * as THREE from "three";
 import { type GameMap, standingHeight } from "../shared/map";
+import { RISE_TIME } from "../shared/impact";
 import { aimDirection, angleDelta, damp } from "../shared/math";
 import type { RosterEntry } from "../shared/protocol";
 import { Button, has, Life, type LifeId, sideOf, Stance, type StanceId } from "../shared/soldier";
+import { pointBone, solveLimb } from "./limb";
+import { type Mood, Ragdoll, type Wound } from "./ragdoll";
 import { ARM, boneOffset, createPose, createRig, createWeapon, LEG, type Pose, type Rig } from "./rig";
 import { STEERING_WHEEL } from "./vehicle-view";
 
@@ -16,6 +19,13 @@ export interface SoldierState {
   life: LifeId;
   buttons: number;
   reloading: boolean;
+  lean: number;
+  twist: number;
+  tilt: number;
+  stagger: number;
+  knock: number;
+  coverX: number;
+  coverZ: number;
   /** Set in a vehicle seat. Position is then the floor under the seat. */
   ride?: { q: THREE.Quaternion; yaw: number; driving: boolean };
 }
@@ -47,37 +57,6 @@ const SHAPES: Record<"stand" | "run" | "sprint" | "crouch" | "sneak" | "prone" |
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
 
-/** Upper and lower segment directions that reach from `root` toward `target`, bending toward `pole`. */
-export function solveLimb(
-  root: THREE.Vector3,
-  target: THREE.Vector3,
-  upper: number,
-  lower: number,
-  pole: THREE.Vector3,
-): { mid: THREE.Vector3; end: THREE.Vector3; bend: THREE.Vector3 } {
-  const dir = target.clone().sub(root);
-  const reach = upper + lower;
-  const d = THREE.MathUtils.clamp(dir.length(), Math.abs(upper - lower) + 0.02, reach * 0.999);
-  dir.normalize();
-  const bend = pole.clone().addScaledVector(dir, -pole.dot(dir));
-  if (bend.lengthSq() < 1e-6) bend.set(0, 0, -1).addScaledVector(dir, dir.z);
-  bend.normalize();
-  const cos = THREE.MathUtils.clamp((upper * upper + d * d - lower * lower) / (2 * upper * d), -1, 1);
-  const mid = root
-    .clone()
-    .addScaledVector(dir, cos * upper)
-    .addScaledVector(bend, Math.sqrt(1 - cos * cos) * upper);
-  return { mid, end: root.clone().addScaledVector(dir, d), bend };
-}
-
-/** Rotation that points a bone's -Y from `a` to `b`, with its front (-Z) turned toward `front`. */
-function pointBone(a: THREE.Vector3, b: THREE.Vector3, front: THREE.Vector3, out: THREE.Quaternion): void {
-  const y = a.clone().sub(b).normalize();
-  const z = front.clone().negate().addScaledVector(y, front.dot(y)).normalize();
-  const x = new THREE.Vector3().crossVectors(y, z);
-  out.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
-}
-
 interface Foot {
   /** World position the foot is holding while the soldier stands still. */
   planted: THREE.Vector3;
@@ -108,9 +87,7 @@ export class SoldierView {
   private sprinting = 0;
   private reload = 0;
   private recoil = 0;
-  private readonly jolt = new THREE.Vector2();
-  private readonly joltSpeed = new THREE.Vector2();
-  private limp = 0;
+  private readonly ragdoll: Ragdoll;
   private breath = Math.random() * 10;
 
   constructor(
@@ -127,6 +104,7 @@ export class SoldierView {
       role: info.role,
     });
     const weapon = createWeapon(info.role, hostile);
+    this.ragdoll = new Ragdoll(map);
     this.weapon = weapon.model;
     this.muzzleZ = weapon.muzzle;
     this.foreZ = weapon.fore;
@@ -145,13 +123,8 @@ export class SoldierView {
     this.raisedFor = 1.3;
   }
 
-  /** Knock the torso away from a hit. Direction is in world space. */
-  struck(dx: number, dz: number, strength: number): void {
-    const yaw = this.group.rotation.y;
-    const right = dx * Math.cos(yaw) - dz * Math.sin(yaw);
-    const back = dx * Math.sin(yaw) + dz * Math.cos(yaw);
-    this.joltSpeed.x += right * strength;
-    this.joltSpeed.y += back * strength;
+  struck(wound: Wound): void {
+    this.ragdoll.hit(wound);
   }
 
   muzzleWorld(out = new THREE.Vector3()): THREE.Vector3 {
@@ -165,7 +138,7 @@ export class SoldierView {
     if (!state.ride) this.track(dt, s);
     this.weapon.visible = !state.ride?.driving;
     const speed = Math.hypot(this.velocity.x, this.velocity.z);
-    const up = s.life === Life.Active;
+    const up = s.life === Life.Active && s.knock === 0;
     const sprint = up && has(s.buttons, Button.Sprint) && speed > 4.6 && s.stance === Stance.Stand;
 
     this.raisedFor -= dt;
@@ -175,9 +148,7 @@ export class SoldierView {
     this.side = damp(this.side, sideOf(s.buttons), 10, dt);
     this.reload = damp(this.reload, s.reloading ? 1 : 0, 9, dt);
     this.recoil = damp(this.recoil, 0, 16, dt);
-    this.limp = damp(this.limp, up ? 0 : 1, 7, dt);
     this.breath += dt;
-    this.spring(dt);
     this.easeShape(dt, s, speed, sprint);
 
     this.stepFeet(dt, s, speed);
@@ -185,6 +156,7 @@ export class SoldierView {
     this.poseLegs(s);
     this.poseWeapon(s);
     this.poseArms();
+    if (!s.ride) this.ragdoll.update(dt, moodOf(s), 1 - s.knock / RISE_TIME, this.pose, this.weapon, this.muzzleZ, this.group);
     this.rig.apply(this.pose);
   }
 
@@ -228,24 +200,16 @@ export class SoldierView {
     g.updateMatrixWorld();
   }
 
-  private spring(dt: number): void {
-    const step = Math.min(dt, 0.03);
-    for (const axis of ["x", "y"] as const) {
-      this.joltSpeed[axis] += (-this.jolt[axis] * 90 - this.joltSpeed[axis] * 11) * step;
-      this.jolt[axis] = THREE.MathUtils.clamp(this.jolt[axis] + this.joltSpeed[axis] * step, -0.7, 0.7);
-    }
-  }
-
   private easeShape(dt: number, s: SoldierState, speed: number, sprint: boolean): void {
     const moving = speed > 0.4;
     const name =
-      s.life !== Life.Active
+      s.life !== Life.Active || s.knock > RISE_TIME
         ? "fallen"
         : s.ride && this.raised < 0.3
           ? "sit"
         : s.stance === Stance.Prone
           ? "prone"
-          : s.stance === Stance.Crouch
+          : s.stance === Stance.Crouch || s.knock > RISE_TIME * 0.35
             ? moving
               ? "sneak"
               : "crouch"
@@ -370,25 +334,29 @@ export class SoldierView {
   private poseTorso(s: SoldierState): void {
     const { hips, belly, chest, head } = this.pose;
     const { lie, lean, hipY, hipZ } = this.shape;
-    const alive = 1 - this.limp;
-    const run = Math.min(1, Math.hypot(this.velocity.x, this.velocity.z) / 4);
+        const run = Math.min(1, Math.hypot(this.velocity.x, this.velocity.z) / 4);
     const upright = 1 - Math.min(1, Math.abs(lie));
     const low = Math.min(0, this.groundUnder(this.feet.R.now), this.groundUnder(this.feet.L.now));
     const bob = Math.cos(this.phase * Math.PI * 4) * 0.028 * run * upright;
     const sway = Math.sin(this.phase * Math.PI * 2) * 0.09 * run * upright;
-    const breathe = Math.sin(this.breath * 1.7) * 0.012 * alive;
+    const breathe = Math.sin(this.breath * 1.7) * 0.012;
 
-    hips.p.set(this.jolt.x * 0.12, hipY + low * upright + bob, hipZ + this.jolt.y * 0.1);
+    // The lean starts at the hips and ends with the head at the offset the server uses.
+    // Settle against cover, but peel off it to lean out.
+    const settle = 1 - Math.abs(s.lean);
+    const coverX = (s.coverX * Math.cos(s.yaw) - s.coverZ * Math.sin(s.yaw)) * settle;
+    const coverZ = (s.coverX * Math.sin(s.yaw) + s.coverZ * Math.cos(s.yaw)) * settle;
+    hips.p.set(s.lean * 0.12 + coverX * 0.04, hipY + low * upright + bob, hipZ + coverZ * 0.04);
     hips.q.setFromAxisAngle(X, -lie).premultiply(new THREE.Quaternion().setFromAxisAngle(Y, sway));
 
-    const pitch = s.pitch * alive;
-    const twist = -this.side * (0.32 * this.raised + 0.16) * alive * upright - sway;
+    const pitch = s.pitch + s.tilt;
+    const twist = -this.side * (0.32 * this.raised + 0.16) * upright - sway;
     const bend = (share: number) =>
       new THREE.Quaternion().setFromEuler(
         new THREE.Euler(
-          -lie - lean * share + pitch * share * 0.55 + breathe + this.jolt.y * share,
-          twist * share,
-          -this.jolt.x * share,
+          -lie - lean * share + pitch * share * 0.55 + coverZ * 0.2 * share + breathe,
+          (twist + s.twist) * share,
+          -(s.lean * 0.62 + coverX * 0.26) * share,
           "YXZ",
         ),
       );
@@ -398,9 +366,9 @@ export class SoldierView {
     chest.q.copy(bend(1));
     head.p.copy(boneOffset("head")).applyQuaternion(chest.q).add(chest.p);
     const look = new THREE.Quaternion().setFromEuler(
-      new THREE.Euler(pitch * 0.9 + this.jolt.y * 0.6, 0, -this.side * 0.13 * this.raised, "YXZ"),
+      new THREE.Euler(pitch * 0.9, s.twist * 0.6, -this.side * 0.13 * this.raised - s.lean * 0.3 - coverX * 0.12, "YXZ"),
     );
-    head.q.copy(look).slerp(chest.q, this.limp);
+    head.q.copy(look);
   }
 
   private poseWeapon(s: SoldierState): void {
@@ -409,12 +377,14 @@ export class SoldierView {
     const kick = this.recoil;
     const side = this.side;
 
-    const aimQ = new THREE.Quaternion().setFromAxisAngle(X, s.pitch + kick * 0.03);
+    const aimQ = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(s.pitch + s.tilt + kick * 0.03, s.twist, -s.lean * 0.3, "YXZ"),
+    );
     const aimP = new THREE.Vector3(side * 0.075, 0.03, -0.27 + kick * 0.05)
       .applyQuaternion(aimQ)
       .add(head.p);
 
-    const readyQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.pitch * 0.4 - 0.42, side * 0.3, 0, "YXZ"));
+    const readyQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.pitch * 0.4 - 0.42 + s.tilt, side * 0.3 + s.twist, 0, "YXZ"));
     const readyP = new THREE.Vector3(side * 0.13, 0.08, -0.25).applyQuaternion(chest.q).add(chest.p);
 
     const runQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.5, side * 1.05, side * 0.3, "YXZ"));
@@ -429,12 +399,6 @@ export class SoldierView {
         new THREE.Quaternion().setFromEuler(new THREE.Euler(0.35 * this.reload, 0, side * 0.45 * this.reload)),
       );
       w.position.y -= 0.05 * this.reload;
-    }
-    if (this.limp > 0.001) {
-      const dropped = new THREE.Vector3(0.52, 0.05, 0.1);
-      dropped.y += this.groundUnder(dropped);
-      w.position.lerp(dropped, this.limp);
-      w.quaternion.slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.4, Math.PI / 2)), this.limp);
     }
   }
 
@@ -459,12 +423,6 @@ export class SoldierView {
       const target = support.clone().lerp(trigger, isTrigger);
       if (this.ride?.driving) target.copy(STEERING_WHEEL).add(new THREE.Vector3(out * 0.17, 0.03, 0.04));
       const pole = new THREE.Vector3(out * (0.45 + 0.35 * isTrigger), -1, 0.25);
-      if (this.limp > 0.001) {
-        const loose = new THREE.Vector3(out * 0.46, 0.06, 0.32 + out * 0.1);
-        loose.y += this.groundUnder(loose);
-        target.lerp(loose, this.limp);
-        pole.lerp(new THREE.Vector3(out, 0.2, 0), this.limp);
-      }
       const arm = solveLimb(root, target, ARM.upper, ARM.lower, pole);
       const upper = this.pose[`arm${k}`];
       const fore = this.pose[`fore${k}`];
@@ -477,4 +435,11 @@ export class SoldierView {
       hand.q.copy(fore.q);
     }
   }
+}
+
+function moodOf(s: SoldierState): Mood {
+  if (s.life === Life.Dead) return "dead";
+  if (s.life === Life.Downed) return "wounded";
+  if (s.knock > RISE_TIME) return "falling";
+  return s.knock > 0 ? "rising" : "steady";
 }

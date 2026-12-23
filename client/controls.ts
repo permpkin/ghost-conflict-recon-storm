@@ -4,7 +4,9 @@ import { Button, Stance, type StanceId } from "../shared/soldier";
 export interface Actions {
   pickSoldier(slot: number): void;
   nextSoldier(): void;
-  toggleOrder(): void;
+  /** The order key went down or up. A cancelled press sends nothing. */
+  orderKey(state: "down" | "up" | "cancel"): void;
+  scroll(direction: 1 | -1): void;
 }
 
 /** Keyboard and mouse state. The mouse is captured while playing. */
@@ -44,8 +46,20 @@ export class Controls {
       this.pitch = clamp(this.pitch - e.movementY * speed, -1.2, 1.2);
     });
     addEventListener("keydown", (e) => this.press(e));
-    addEventListener("keyup", (e) => this.keys.delete(e.code));
+    addEventListener("keyup", (e) => {
+      if (e.code === "KeyF" && this.keys.has("KeyF")) this.actions.orderKey("up");
+      this.keys.delete(e.code);
+    });
+    canvas.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        if (this.enabled && e.deltaY !== 0) this.actions.scroll(e.deltaY > 0 ? 1 : -1);
+      },
+      { passive: false },
+    );
     const release = () => {
+      if (this.keys.has("KeyF")) this.actions.orderKey("cancel");
       this.keys.clear();
       this.firing = this.aiming = false;
     };
@@ -78,10 +92,13 @@ export class Controls {
         toggle(Stance.Prone);
         break;
       case "KeyQ":
-        this.left = !this.left;
+        this.left = true;
+        break;
+      case "KeyE":
+        this.left = false;
         break;
       case "KeyF":
-        this.actions.toggleOrder();
+        this.actions.orderKey("down");
         break;
       case "Tab":
         this.actions.nextSoldier();
@@ -100,6 +117,11 @@ export class Controls {
     return (this.keys.has(plus) ? 1 : 0) - (this.keys.has(minus) ? 1 : 0);
   }
 
+  /** Lean toward the side last pressed. The camera stays on that side afterwards. */
+  private lean(): number {
+    return this.keys.has(this.left ? "KeyQ" : "KeyE") ? Button.Lean : 0;
+  }
+
   read() {
     const held = (code: string, flag: number) => (this.keys.has(code) ? flag : 0);
     return {
@@ -114,9 +136,9 @@ export class Controls {
         (this.left ? Button.LeftShoulder : 0) |
         held("ShiftLeft", Button.Sprint) |
         held("KeyR", Button.Reload) |
-        held("KeyE", Button.Use) |
-        held("KeyG", Button.Ride) |
-        held("Space", Button.Handbrake),
+        held("KeyG", Button.Use | Button.Ride) |
+        held("Space", Button.Handbrake) |
+        this.lean(),
     };
   }
 }

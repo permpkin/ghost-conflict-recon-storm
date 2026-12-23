@@ -3,6 +3,7 @@ import { type Body, Life, MAX_HP, type Role, WEAPONS } from "../shared/soldier";
 import type { SoldierState } from "./soldier-view";
 
 const ROLE: Record<Role, string> = { assault: "Assault", gunner: "Gunner", sniper: "Sniper", medic: "Medic" };
+const ORDER: Record<Order, string> = { follow: "Following", hold: "Holding", go: "To marker" };
 const STANCE = ["Standing", "Crouched", "Prone"];
 
 function find<T extends HTMLElement>(id: string): T {
@@ -19,6 +20,7 @@ interface Card {
   root: HTMLElement;
   name: HTMLElement;
   role: HTMLElement;
+  order: HTMLElement;
   bar: HTMLElement;
 }
 
@@ -62,13 +64,21 @@ export class Hud {
         key.textContent = String(i + 1);
         who.append(name, key);
         const role = el("role", root);
+        const order = el("order", root);
         const bar = document.createElement("i");
         el("hp", root).append(bar);
-        this.cards.set(r.id, { root, name, role, bar });
+        this.cards.set(r.id, { root, name, role, order, bar });
       });
   }
 
-  updateSquad(rows: SoldierRow[], roster: RosterEntry[], players: PlayerInfo[], mine: number | null): void {
+  updateSquad(
+    rows: SoldierRow[],
+    roster: RosterEntry[],
+    players: PlayerInfo[],
+    mine: number | null,
+    picked: (id: number) => boolean,
+    orderOf: (id: number) => Order,
+  ): void {
     for (const row of rows) {
       const card = this.cards.get(row[0]);
       if (!card) continue;
@@ -77,6 +87,8 @@ export class Hud {
       setText(card.name, human?.name ?? roster[row[0]].name);
       const state = life === Life.Dead ? "Killed" : life === Life.Downed ? "Down" : ROLE[roster[row[0]].role];
       setText(card.role, state);
+      setText(card.order, human || life !== Life.Active ? "" : ORDER[orderOf(row[0])]);
+      card.root.classList.toggle("picked", picked(row[0]));
       card.bar.style.width = `${(row[9] / MAX_HP) * 100}%`;
       card.root.classList.toggle("mine", row[0] === mine);
       card.root.classList.toggle("hurt", row[9] < 50);
@@ -84,8 +96,8 @@ export class Hud {
     }
   }
 
-  updateWeapon(role: Role | null, body: Body | null, fov: number): void {
-    this.reticle.hidden = !body;
+  updateWeapon(role: Role | null, body: Body | null, fov: number, aim: { x: number; y: number } | null): void {
+    this.reticle.hidden = !body || body.knock > 0;
     if (!role || !body) {
       setText(this.ammo, "");
       setText(this.weaponName, "");
@@ -97,6 +109,7 @@ export class Hud {
     setText(this.stance, STANCE[body.stance]);
     // Reticle arms sit on the edge of the actual bullet cone.
     const gap = (Math.tan(body.spread) / Math.tan((fov * Math.PI) / 360)) * (innerHeight / 2);
+    this.reticle.style.translate = `${(aim?.x ?? 0).toFixed(1)}px ${(aim?.y ?? 0).toFixed(1)}px`;
     this.reticle.style.setProperty("--gap", `${Math.max(3, gap).toFixed(1)}px`);
   }
 
@@ -119,8 +132,6 @@ export class Hud {
   setPrompt(text: string): void {
     setText(this.prompt, text);
   }
-
-  orderText = (order: Order) => (order === "hold" ? "Squad holding" : "Squad following");
 
   hit(): void {
     this.hitFade?.cancel();

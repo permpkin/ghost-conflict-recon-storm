@@ -4,6 +4,9 @@ import type { OwnState } from "../shared/protocol";
 import { applyKick, type Body, type Input, type Role, stepBody, stepRider } from "../shared/soldier";
 import { type Pose, pushClear, type VehicleKind } from "../shared/vehicle";
 
+/** Values that are smoothed between ticks and after corrections. */
+const EASED = ["x", "y", "z", "lean", "twist", "tilt", "coverX", "coverZ"] as const;
+
 /** Moves our own soldier immediately, then replays unconfirmed inputs over each server state. */
 export class Predictor {
   soldier: number | null = null;
@@ -15,7 +18,7 @@ export class Predictor {
   private previous: Body | null = null;
   private pending: Input[] = [];
   /** Leftover correction, faded out so small errors don't show as jumps. */
-  private readonly error = { x: 0, y: 0, z: 0 };
+  private readonly error = { x: 0, y: 0, z: 0, lean: 0, twist: 0, tilt: 0, coverX: 0, coverZ: 0 };
 
   constructor(
     private readonly map: GameMap,
@@ -57,23 +60,27 @@ export class Predictor {
     this.soldier = id;
     if (changed || !this.body || !this.previous) {
       this.pending = [];
-      this.error.x = this.error.y = this.error.z = 0;
+      this.clearError();
       this.previous = { ...body };
       this.body = body;
       return changed;
     }
     const before = this.body;
     for (const input of this.pending) this.advance(body, input);
-    for (const k of ["x", "y", "z"] as const) {
+    for (const k of EASED) {
       const d = before[k] - body[k];
       this.previous[k] -= d;
       this.error[k] += d;
     }
     if (Math.hypot(this.error.x, this.error.y, this.error.z) > 2.5) {
-      this.error.x = this.error.y = this.error.z = 0;
+      this.clearError();
     }
     this.body = body;
     return false;
+  }
+
+  private clearError(): void {
+    for (const k of EASED) this.error[k] = 0;
   }
 
   /** Position to draw, `alpha` of the way from the last tick to the current one. */
@@ -81,7 +88,7 @@ export class Predictor {
     if (!this.body || !this.previous) return null;
     const fade = Math.exp(-10 * dt);
     const out = { ...this.body };
-    for (const k of ["x", "y", "z"] as const) {
+    for (const k of EASED) {
       this.error[k] *= fade;
       out[k] = lerp(this.previous[k], this.body[k], alpha) + this.error[k];
     }

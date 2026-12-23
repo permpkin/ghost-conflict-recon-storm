@@ -34,6 +34,28 @@ soldier, in the same form a player would. The server still applies those inputs,
 fake hits or health. If the host leaves or hides their tab, another player's browser takes over and
 the round continues.
 
+## Characters
+
+- **Lean and cover:** `shared/soldier.ts` and `shared/cover.ts` move the real eye, muzzle and hitboxes,
+  so what you see is what can be hit. Cover reads `map.boxes` on every tick.
+- **Hits:** `shared/impact.ts` turns each hit into a push. Off-centre hits twist the torso, and shots
+  follow the twisted gun. Enough push in a short time knocks a soldier down.
+- **Ragdoll:** `client/ragdoll.ts` shows the stumble, fall and get-up. It is visual only; the server
+  decides who is down and for how long.
+- **Orders:** `client/orders.ts` handles follow, hold and "Go here!" markers. AI obeys them, and people
+  only see the marker.
+
+## Vehicles
+
+The jeep seats 4 and the truck seats 8. `shared/vehicle.ts` holds the driving physics, which the server
+and the driver's browser both run. `shared/fleet.ts` runs only on the server and decides who sits where,
+crashes, damage and explosions.
+
+- The first player in drives. Passengers can shoot, the driver can't.
+- AI squad mates on follow get in with a player and get out with them. They never drive.
+- Nobody can board a vehicle that has an enemy in it.
+- A vehicle at zero condition burns for four seconds, then explodes.
+
 ## Current limits
 
 - A match lives in memory, so redeploying or restarting the server ends it.

@@ -126,7 +126,7 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     const flood = connect(newRoom(), "coop");
     await wait(500);
     bad.socket.send('{"t":"in","i":[1,9,0,0,0,0,0],"v":0}');
-    for (let i = 0; i < 200; i++) flood.socket.send('{"t":"order","order":"hold"}');
+    for (let i = 0; i < 200; i++) flood.socket.send('{"t":"order","order":"hold","to":null}');
     await wait(500);
     expect(bad.closed?.code).toBe(1008);
     expect(flood.closed?.code).toBe(1008);

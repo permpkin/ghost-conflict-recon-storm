@@ -1,6 +1,7 @@
 :root {
   --line: #6f97ad;
   --glow: #a9d4e8;
+  --order: #74e0a4;
   --warn: #e8c530;
   --bad: #d5573b;
   --panel: rgb(8 18 26 / 0.72);
@@ -31,6 +32,12 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 #link { color: var(--glow); }
 #feed { position: absolute; top: 40px; right: 18px; margin: 0; padding: 0; list-style: none; text-align: right; font-size: 14px; }
 #banner { position: absolute; top: 24%; width: 100%; text-align: center; font-size: 32px; }
+#orders { position: absolute; left: 16px; bottom: 116px; font-size: 14px; color: var(--order); }
+.tag { position: absolute; left: 0; top: 0; text-align: center; white-space: nowrap; font-size: 13px; color: var(--order); }
+.tag::after { content: ""; display: block; width: 0; margin: 3px auto 0; border: 6px solid transparent; border-top-color: currentColor; border-bottom: 0; }
+.tag.mark { font-size: 17px; font-weight: 600; }
+.tag.mark small { display: block; font-size: 12px; font-weight: 400; color: #dcebf2; }
+.tag.alert { color: var(--warn); }
 #prompt { position: absolute; top: 60%; width: 100%; text-align: center; font-size: 16px; color: var(--warn); }
 
 #squad { position: absolute; left: 16px; bottom: 16px; display: flex; gap: 6px; }
@@ -40,6 +47,8 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 .card .role { color: var(--glow); font-size: 12px; }
 .card .hp { height: 5px; margin-top: 5px; background: rgb(255 255 255 / 0.14); }
 .card .hp i { display: block; height: 100%; background: #7fb56b; }
+.card .order { font-size: 12px; min-height: 1.2em; opacity: 0.8; }
+.card.picked { box-shadow: 0 -3px 0 var(--order); }
 .card.hurt .hp i { background: var(--warn); }
 .card.down .role { color: var(--bad); }
 #threat { position: absolute; left: 50%; bottom: 14px; width: 88px; height: 88px; margin-left: -44px; }

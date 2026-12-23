@@ -1,16 +1,18 @@
 import * as THREE from "three";
 import { boardable, poseOf, VehicleStatus } from "../shared/fleet";
 import { createDesertMap, raycastWorld } from "../shared/map";
-import { aimDirection, angleDelta, damp, distance2d, pointAlong } from "../shared/math";
+import { aimDirection, angleDelta, damp, pointAlong } from "../shared/math";
 import { type GameEvent, isRoomCode, type Mode, type OwnState, type RosterEntry, type Team } from "../shared/protocol";
 import {
   type Body,
   Button,
   DT,
   eyeHeight,
+  gunDirection,
   has,
   Life,
   sideOf,
+  RIDER_CAMERA_RISE,
   sightOrigin,
   Stance,
   WEAPONS,
@@ -22,6 +24,7 @@ import { Effects } from "./effects";
 import { Hud } from "./hud";
 import { DrivePredictor, quat } from "./driving";
 import { Connection } from "./net";
+import { SquadOrders } from "./orders";
 import { Predictor } from "./prediction";
 import { buildScene, moveSun } from "./scene";
 import { type SoldierState, SoldierView } from "./soldier-view";
@@ -74,9 +77,17 @@ const controls = new Controls(canvas, {
     const next = free[(at + 1) % free.length];
     if (next && next[0] !== predictor.soldier) net.switchTo(next[0]);
   },
-  toggleOrder() {
-    net?.setOrder(net.order(myTeam()) === "follow" ? "hold" : "follow");
-  },
+  orderKey: (state) => orders.key(state),
+  scroll: (direction) => orders.scroll(direction),
+});
+
+const orders = new SquadOrders(scene, {
+  map,
+  net: () => net,
+  mine: () => predictor.soldier,
+  team: () => myTeam(),
+  name: (id) => label(id),
+  alert: () => sound.ping(),
 });
 
 // -- Network events ------------------------------------------------------------
@@ -100,6 +111,7 @@ function onRoster(soldiers: RosterEntry[]): void {
   scene.add(...views.map((v) => v.group));
   hud.buildSquad(soldiers, myTeam());
   predictor.reconcile(null);
+  orders.reset();
 }
 
 function onOwn(state: OwnState | null): void {
@@ -134,13 +146,12 @@ function onEvents(events: GameEvent[]): void {
         break;
       }
       case "hit": {
-        const by = states[e.by];
-        const at = states[e.id];
-        if (by && at) {
-          const d = distance2d(by, at) || 1;
-          const strength = Math.min(e.dmg, 100) * 0.075;
-          views[e.id]?.struck((at.x - by.x) / d, (at.z - by.z) / d, strength);
-        }
+        views[e.id]?.struck({
+          zone: e.zone,
+          at: new THREE.Vector3(...e.at),
+          dir: new THREE.Vector3(...e.dir),
+          force: e.force,
+        });
         if (e.by === predictor.soldier) hud.hit();
         break;
       }
@@ -197,21 +208,30 @@ function tick(): void {
 
 const cam = { side: 1, eye: 1.62, back: 2.5, fov: BASE_FOV, yaw: 0, pitch: 0 };
 
+/** Share of a hit's twist that also turns the view. The rest shows as the reticle being thrown off. */
+const VIEW_TWIST = 0.35;
+
+const sightFrom = (body: Body) =>
+  sightOrigin(map, body, cam.side, predictor.ride ? RIDER_CAMERA_RISE : undefined);
+
 function placeCamera(body: Body, aimFov: number, dt: number): void {
   const aiming = has(controls.read().buttons, Button.Aim);
   cam.side = damp(cam.side, sideOf(body.buttons), 12, dt);
+  // Ease stance changes. Leaning and falling are already smooth in the simulation.
   cam.eye = damp(cam.eye, eyeHeight(body.stance), 9, dt);
   cam.back = damp(cam.back, aiming ? 1.5 : predictor.ride ? 3.4 : 2.5, 11, dt);
   cam.fov = damp(cam.fov, aiming ? aimFov : BASE_FOV, 12, dt);
-  const { yaw, pitch } = controls;
-  const start = sightOrigin(map, { ...body, yaw }, cam.side);
+  const yaw = controls.yaw + body.twist * VIEW_TWIST;
+  const pitch = controls.pitch + body.tilt * VIEW_TWIST;
+  const start = sightFrom({ ...body, yaw: controls.yaw });
   start.y += cam.eye - eyeHeight(body.stance);
   const forward = aimDirection(yaw, pitch);
   const back = { x: -forward.x, y: -forward.y, z: -forward.z };
   const wall = raycastWorld(map, start, back, cam.back + 0.25);
   const p = pointAlong(start, back, wall ? Math.max(0, wall.t - 0.25) : cam.back);
   camera.position.set(p.x, p.y, p.z);
-  camera.rotation.set(pitch, yaw, 0, "YXZ");
+  camera.rotation.set(pitch, yaw, -body.lean * 0.05, "YXZ");
+  camera.updateMatrixWorld();
   // Slow the mouse to match the zoom.
   controls.zoom = Math.tan((cam.fov * Math.PI) / 360) / Math.tan((BASE_FOV * Math.PI) / 360);
 }
@@ -252,6 +272,19 @@ function placeChaseCamera(car: CarState, dt: number): void {
   cam.fov = damp(cam.fov, BASE_FOV + 6, 6, dt);
   controls.zoom = 1;
 }
+/** Screen offset from the centre to where the gun is really pointing. */
+function reticleOffset(body: Body): { x: number; y: number } {
+  const aim = { ...body, yaw: controls.yaw, pitch: controls.pitch };
+  const far = pointAlong(sightFrom(aim), gunDirection(aim), 60);
+  const p = new THREE.Vector3(far.x, far.y, far.z).project(camera);
+  if (body.twist === 0 && body.tilt === 0) return { x: 0, y: 0 };
+  return { x: (p.x * innerWidth) / 2, y: (-p.y * innerHeight) / 2 };
+}
+
+const sightLine = (body: Body) => ({
+  from: sightFrom({ ...body, yaw: controls.yaw }),
+  dir: aimDirection(controls.yaw, controls.pitch),
+});
 
 /** Slow orbit for the menu and for players waiting on a revive. */
 function orbitCamera(x: number, y: number, z: number, now: number): void {
@@ -289,6 +322,13 @@ function frame(now: number): void {
       stance: own.stance,
       buttons: own.buttons,
       reloading: own.reloading > 0,
+      lean: own.lean,
+      twist: own.twist,
+      tilt: own.tilt,
+      stagger: own.stagger,
+      knock: own.knock,
+      coverX: own.coverX,
+      coverZ: own.coverZ,
     };
   }
   cars.forEach((c, i) => {
@@ -329,6 +369,7 @@ function frame(now: number): void {
   effects.update(dt);
   updateEngine();
   updateHud(alive ? own : null);
+  orders.update(camera, alive ? sightLine(own) : null, states);
   renderer.render(scene, camera);
 }
 
@@ -351,14 +392,14 @@ function updateHud(own: Body | null): void {
   const { s: rows, phase } = net.latest;
   const mine = predictor.soldier;
   const enemies = rows.filter((r) => roster(r[0])?.team !== team && r[7] === Life.Active).length;
-  hud.updateSquad(rows, net.roster, net.players, mine);
+  hud.updateSquad(rows, net.roster, net.players, mine, (id) => orders.isPicked(id), (id) => net?.orderOf(id) ?? "follow");
   const ride = own && currentRide(mine ?? undefined);
   const driving = ride?.seat === 0;
-  hud.updateWeapon(own && mine !== null ? (roster(mine)?.role ?? null) : null, driving ? null : own, cam.fov);
+  const armed = driving ? null : own;
+  hud.updateWeapon(own && mine !== null ? (roster(mine)?.role ?? null) : null, armed, cam.fov, armed ? reticleOffset(armed) : null);
   if (driving) hud.updateDriving(VEHICLES[ride.kind].name, carViews[ride.id]?.speed ?? 0, net.latest.v[ride.id][10]);
   hud.drawThreat(own && { ...own, yaw: controls.yaw }, states.filter((_, i) => roster(i)?.team !== team));
-  const order = hud.orderText(net.order(team));
-  hud.setStatus(`Enemies left: ${enemies}`, `Room ${net.room}, ${net.players.length} online. ${order}`);
+  hud.setStatus(`Enemies left: ${enemies}`, `Room ${net.room}, ${net.players.length} online`);
   hud.setBanner(
     phase === "playing" ? (own ? "" : "You're down. Waiting for a revive") : phase === `won${team}` ? "Area secured" : "Squad lost",
   );
@@ -377,6 +418,7 @@ function promptFor(own: Body | null, mine: number | null): string {
     const free = atWheel === null || net.latest.s[atWheel]?.[10] === 0;
     return ride.seat > 0 && free ? "Space to take the wheel" : "";
   }
+  if (own.knock > 0) return "Knocked down";
   const progress = net.latest.s[mine]?.[12] ?? 0;
   if (progress > 0) return `Treating ${Math.round(progress * 100)}%`;
   const vehicle = vehiclePrompt(own);
@@ -384,9 +426,9 @@ function promptFor(own: Body | null, mine: number | null): string {
   for (const r of net.latest.s) {
     if (r[0] === mine || roster(r[0])?.team !== myTeam()) continue;
     if (Math.hypot(r[1] - own.x, r[3] - own.z) > 1.8) continue;
-    if (r[7] === Life.Downed) return `Hold E to revive ${label(r[0])}`;
+    if (r[7] === Life.Downed) return `Hold G to revive ${label(r[0])}`;
     if (vehicle) continue;
-    if (medic && r[7] === Life.Active && r[9] < 100) return `Hold E to heal ${label(r[0])}`;
+    if (medic && r[7] === Life.Active && r[9] < 100) return `Hold G to heal ${label(r[0])}`;
   }
   return vehicle;
 }
@@ -434,6 +476,7 @@ function join(mode: Mode, room: string, name: string): void {
         net = null;
         clearViews();
         predictor.reconcile(null);
+        orders.reset();
         showMenu(reason);
       },
     },

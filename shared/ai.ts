@@ -2,9 +2,17 @@ import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
 import { type GameMap, hasLineOfSight } from "./map";
 import { aimAngles, angleDelta, distance2d, type Vec3 } from "./math";
 import { NavGrid, type Point } from "./nav";
-import type { GameEvent, Order, RosterEntry, SoldierRow, VehicleRow } from "./protocol";
-import { Button, eyeHeight, type Input, Life, Stance, type StanceId } from "./soldier";
+import {
+  type GameEvent,
+  type Order,
+  type OrderRow,
+  ORDERS,
+  type RosterEntry,
+  type SoldierRow,
+  type VehicleRow,
+} from "./protocol";
 import { headingOf } from "./quat";
+import { bodyPoints, Button, type Input, Life, Stance, type StanceId } from "./soldier";
 import { outline, type Pose, rayVehicle, VEHICLE_KINDS, type VehicleKind, VEHICLES } from "./vehicle";
 
 /** The AI thinks ten times a second. The server repeats the last input in between. */
@@ -19,8 +27,12 @@ interface Unit extends RosterEntry {
   stance: StanceId;
   life: number;
   hp: number;
-  human: boolean;
+  /** Player steering this soldier, or 0. */
+  human: number;
   reloading: boolean;
+  lean: number;
+  knock: number;
+  fall: number;
 }
 
 interface Car {
@@ -32,6 +44,14 @@ interface Car {
   /** Metres moved since the last thought. */
   moved: number;
 }
+
+interface Command {
+  kind: Order;
+  by: number;
+  x: number;
+  z: number;
+}
+const NO_ORDER: Command = { kind: "follow", by: 0, x: 0, z: 0 };
 
 interface Brain {
   path: Point[];
@@ -76,8 +96,8 @@ const FORMATION: readonly Point[] = [
 ];
 
 const headingTo = (from: Point, to: Point) => Math.atan2(from.x - to.x, from.z - to.z);
-const headOf = (u: Unit): Vec3 => ({ x: u.x, y: u.y + eyeHeight(u.stance), z: u.z });
-const chestOf = (u: Unit): Vec3 => ({ x: u.x, y: u.y + eyeHeight(u.stance) * 0.78, z: u.z });
+const headOf = (u: Unit): Vec3 => bodyPoints(u).head;
+const chestOf = (u: Unit): Vec3 => bodyPoints(u).chest;
 
 /** Runs in the host player's browser and produces inputs for every soldier without a human. */
 export class AiDirector {
@@ -126,7 +146,7 @@ export class AiDirector {
     dt: number,
     roster: readonly RosterEntry[],
     rows: readonly SoldierRow[],
-    orders: readonly [Order, Order],
+    orders: readonly OrderRow[],
     vehicles: readonly VehicleRow[] = [],
   ): { id: number; input: Input }[] {
     this.now += dt;
@@ -141,17 +161,21 @@ export class AiDirector {
       stance: r[6],
       life: r[7],
       hp: r[9],
-      human: r[10] !== 0,
+      human: r[10],
       reloading: r[11] === 1,
+      lean: r[13],
+      knock: r[17],
+      fall: r[18],
     }));
     this.trackCars(vehicles);
+    const given = new Map(orders.map(([id, kind, by, x, z]) => [id, { kind: ORDERS[kind], by, x, z }]));
     const out: { id: number; input: Input }[] = [];
     for (const u of this.units) {
       if (u.human || u.life !== Life.Active) {
         this.brains.delete(u.id);
         continue;
       }
-      out.push({ id: u.id, input: this.control(u, orders[u.team]) });
+      out.push({ id: u.id, input: this.control(u, given.get(u.id) ?? NO_ORDER) });
     }
     return out;
   }
@@ -209,12 +233,14 @@ export class AiDirector {
     b.leadAt = this.now;
   }
 
-  private control(u: Unit, order: Order): Input {
+  private control(u: Unit, order: Command): Input {
     const b = this.brainOf(u);
     const skill = u.zone ? GARRISON : SQUAD;
+    // Nobody sees or shoots much while flat on the ground.
+    if (u.knock > 0) return input(STILL, u.yaw, 0, Stance.Stand, 0);
     const car = this.cars.find((c) => c.seats.includes(u.id));
     if (car) return this.rideAlong(u, b, car, skill, order);
-    const lift = order === "follow" ? this.findLift(u) : null;
+    const lift = order.kind === "follow" ? this.findLift(u) : null;
     if (lift) return this.climbIn(u, b, lift);
     const enemy = this.spot(u, b, skill);
     if (enemy) return this.fight(u, b, enemy, skill, order);
@@ -266,11 +292,12 @@ export class AiDirector {
     return Button.Ride;
   }
 
-  private rideAlong(u: Unit, b: Brain, car: Car, skill: Skill, order: Order): Input {
+  private rideAlong(u: Unit, b: Brain, car: Car, skill: Skill, order: Command): Input {
     b.path = [];
     b.goal = null;
-    // Get out with the player, or before a burning vehicle blows. Wait for it to slow down first.
-    const done = !this.hasPlayer(car, u.team);
+    // Get out with the player, when sent elsewhere, or before a burning vehicle blows.
+    // Unless it's burning, wait for it to slow down first.
+    const done = order.kind === "go" || (order.kind === "follow" && !this.hasPlayer(car, u.team));
     if (!car.usable || (done && car.moved < 0.3)) {
       return input(STILL, u.yaw, 0, Stance.Crouch, this.pressRide(b));
     }
@@ -334,7 +361,7 @@ export class AiDirector {
 
   // -- Behaviours ------------------------------------------------------------
 
-  private fight(u: Unit, b: Brain, enemy: Unit, skill: Skill, order: Order): Input {
+  private fight(u: Unit, b: Brain, enemy: Unit, skill: Skill, order: Command): Input {
     const d = distance2d(u, enemy);
     const muzzle = { ...headOf(u), y: headOf(u).y - 0.12 };
     const aim = aimAngles(muzzle, chestOf(enemy));
@@ -355,7 +382,7 @@ export class AiDirector {
 
     if (this.now > b.coverCheckAt) {
       b.coverCheckAt = this.now + 3 + this.random() * 3;
-      b.cover = this.findCover(u, enemy, order === "hold" && !u.zone ? 5 : 11);
+      b.cover = this.findCover(u, enemy, order.kind !== "follow" && !u.zone ? 5 : 11);
       if (this.shouldPush(u, d, tracked, order)) {
         b.pushUntil = this.now + 1.5 + this.random() * 2;
         b.cover = null;
@@ -363,7 +390,13 @@ export class AiDirector {
     }
     let move = { mx: 0, mz: 0 };
     let stance: StanceId = d > 18 ? Stance.Crouch : Stance.Stand;
-    if (this.now < b.pushUntil) {
+    const post = order.kind === "go" ? this.postOf(u, order) : null;
+    if (post && distance2d(u, post) > 2) {
+      // Keep moving to the marker, shooting on the way.
+      move = this.moveTo(u, b, post, aim.yaw);
+      stance = Stance.Stand;
+      b.cover = null;
+    } else if (this.now < b.pushUntil) {
       move = this.moveTo(u, b, enemy, aim.yaw);
       stance = Stance.Stand;
     } else if (b.cover && distance2d(u, b.cover) > 0.7) {
@@ -381,16 +414,25 @@ export class AiDirector {
   }
 
   /** Long duels waste ammunition, so close in when out of effective range. */
-  private shouldPush(u: Unit, distance: number, tracked: number, order: Order): boolean {
+  private shouldPush(u: Unit, distance: number, tracked: number, order: Command): boolean {
     if (tracked < 3 || distance < (u.role === "sniper" ? 45 : 24)) return false;
     if (u.zone) return this.random() < 0.15;
-    const leader = this.leaderOf(u);
-    if (leader && (order === "hold" || distance2d(u, leader) > 12)) return false;
+    const leader = this.leaderOf(u, order.by);
+    if (leader && (order.kind !== "follow" || distance2d(u, leader) > 12)) return false;
     return this.random() < 0.6;
   }
 
-  private leaderOf(u: Unit): Unit | undefined {
-    return this.units.find((o) => o.team === u.team && o.human && o.life === Life.Active);
+  /** The person who last gave this soldier an order, or else any person on the team. */
+  private leaderOf(u: Unit, by: number): Unit | undefined {
+    const people = this.units.filter((o) => o.team === u.team && o.human !== 0 && o.life === Life.Active);
+    return people.find((o) => o.human === by) ?? people[0];
+  }
+
+  /** Each soldier's own spot around a marker, so they don't stand on each other. */
+  private postOf(u: Unit, order: Command): Point {
+    const a = (u.id % 4) * (Math.PI / 2) + 0.6;
+    const spot = { x: order.x + Math.cos(a) * 1.3, z: order.z + Math.sin(a) * 1.3 };
+    return this.nav.isOpen(spot.x, spot.z) ? spot : { x: order.x, z: order.z };
   }
 
   /** A nearby spot that hides a crouching soldier but lets a standing one shoot. */
@@ -433,16 +475,24 @@ export class AiDirector {
     return input(STILL, b.lookYaw ?? u.yaw, 0, Stance.Stand, 0);
   }
 
-  private support(u: Unit, b: Brain, order: Order): Input {
-    const patient = this.pickPatient(u);
+  private support(u: Unit, b: Brain, order: Command): Input {
+    const leader = this.leaderOf(u, order.by);
+    const stay = leader !== undefined && order.kind !== "follow";
+    const patient = this.pickPatient(u, stay ? 12 : 45);
     if (patient) {
       if (distance2d(u, patient) < 1.4) {
         return input(STILL, headingTo(u, patient), -0.6, Stance.Crouch, Button.Use);
       }
       return this.advance(u, b, patient, {});
     }
-    const leader = this.leaderOf(u);
-    if (order === "hold" && leader) {
+    if (stay) {
+      const post = order.kind === "go" ? this.postOf(u, order) : null;
+      const gap = post ? distance2d(u, post) : 0;
+      if (post && gap > (b.goal ? 0.8 : 1.6)) {
+        return this.advance(u, b, post, { sprint: gap > 8 && !b.lead, aim: b.lead !== null });
+      }
+      b.goal = null;
+      b.path = [];
       const yaw = b.lead ? headingTo(u, b.lead) : u.yaw;
       return input(STILL, yaw, 0, Stance.Crouch, b.lead ? Button.Aim : 0);
     }
@@ -476,13 +526,13 @@ export class AiDirector {
     return this.advance(u, b, b.lead ?? nearest, { aim: b.lead !== null });
   }
 
-  private pickPatient(u: Unit): Unit | null {
+  private pickPatient(u: Unit, reach: number): Unit | null {
     let best: Unit | null = null;
     for (const o of this.units) {
       if (o.team !== u.team || o === u) continue;
       const wounded = u.role === "medic" && o.life === Life.Active && o.hp < 60;
       if (o.life !== Life.Downed && !wounded) continue;
-      if (distance2d(u, o) > 45 || (best && distance2d(u, best) <= distance2d(u, o))) continue;
+      if (distance2d(u, o) > reach || (best && distance2d(u, best) <= distance2d(u, o))) continue;
       if (o.life === Life.Downed && this.closestHelper(o) !== u) continue;
       best = o;
     }
