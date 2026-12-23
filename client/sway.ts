@@ -27,12 +27,13 @@ export class TreeSway {
     for (let i = 1; i <= SEGMENTS; i++) this.mass[i] = 14 - i * 1.5;
     if (crown) this.mass[SEGMENTS] += 9;
     // Tall trees swing slower than short ones.
-    this.stiffness = 70_000 * (5 / height) ** 2;
+    this.stiffness = 45_000 * (5 / height) ** 2;
   }
 
   /** `up` is metres above the ground. Impulse is in newton seconds. */
   strike(up: number, ix: number, iz: number): void {
-    const at = Math.min(Math.max((up / this.height) * SEGMENTS, 0.4), SEGMENTS);
+    // The stiff foot of the trunk would hide low hits, so those act a little higher up.
+    const at = Math.min(Math.max((up / this.height) * SEGMENTS, 1.6), SEGMENTS);
     const low = Math.floor(at);
     for (const [i, share] of [
       [low, 1 - (at - low)],
