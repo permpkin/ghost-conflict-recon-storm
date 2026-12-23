@@ -3,12 +3,12 @@ import { Rocker, TreeSway } from "../client/sway";
 import { AiDirector } from "../shared/ai";
 import { nearestCover } from "../shared/cover";
 import { MAX_DIG } from "../shared/ground";
-import { type BoxKind, hasLineOfSight, MAX_WADE, raycastWorld, terrainHeight, waterDepth } from "../shared/map";
+import { type BoxKind, hasLineOfSight, MAX_WADE, panesBetween, raycastWorld, terrainHeight, waterDepth } from "../shared/map";
 import { createDesertMap } from "../shared/maps";
 import { aimAngles, seededRandom, type Vec3 } from "../shared/math";
 import { NavGrid } from "../shared/nav";
 import type { GameEvent } from "../shared/protocol";
-import { type Break, cellBox, type Piece, Scenery } from "../shared/scenery";
+import { type Break, cellBox, gapTo, type Piece, Scenery } from "../shared/scenery";
 import { Button, createBody, type Input, Life, sightOrigin, Stance } from "../shared/soldier";
 import { World } from "../shared/world";
 
@@ -199,6 +199,66 @@ describe("craters", () => {
     for (let i = 0; i < 50; i++) s.dig(onGround(s), 6);
     expect(s.groundState().length).toBeGreaterThan(0);
     expect(waterDepth(s.map, OPEN.x, OPEN.z)).toBeLessThan(MAX_WADE);
+  });
+});
+
+describe("windows", () => {
+  /** A pane facing north or south, with a point 3 m away on either side of it. */
+  function setup() {
+    const s = fresh();
+    const pane = s.pieces.find((p) => p.whole.kind === "glass" && p.whole.hx > p.whole.hz)!;
+    const { x, y, z } = pane.whole;
+    return { s, pane, south: { x, y, z: z + 2 }, north: { x, y, z: z - 2 } };
+  }
+
+  it("can be seen through, and break without bringing anything else down", () => {
+    const { s, pane, south, north } = setup();
+    expect(hasLineOfSight(s.map, south, north)).toBe(true);
+    expect(panesBetween(s.map, south, north).map((b) => b.piece)).toEqual([pane.id]);
+    const breaks = s.hit(pane.whole, pane.whole, NORTH, 20);
+    expect(breaks).toMatchObject([{ piece: pane.id, cells: [0], fell: [] }]);
+    expect(panesBetween(s.map, south, north)).toEqual([]);
+  });
+
+  it("drop out with the wall under them, and shatter in a blast", () => {
+    const { s, pane } = setup();
+    const { x, y, z } = pane.whole;
+    const under = { x, y: y - 1, z };
+    const sill = s.pieces.find((p) => p.whole.kind !== "glass" && gapTo(p.whole, under) === 0)!;
+    const fell = Array.from(sill.broken, (_, i) => cellBox(sill, i)).flatMap((c) => s.hit(c, c, NORTH, 1e4));
+    expect(fell.some((b) => b.piece === pane.id && b.fell.length === 1)).toBe(true);
+    s.reset();
+    expect(s.blast({ x, y, z: z + 4 }, 7, 700).some((b) => b.piece === pane.id)).toBe(true);
+  });
+
+  it("let grenades through, and tell everyone they broke", () => {
+    const w = new World("coop", seededRandom(5), createDesertMap());
+    const pane = w.scenery.pieces.find((p) => p.whole.kind === "glass" && p.whole.hx > p.whole.hz)!;
+    const { x, y, z } = pane.whole;
+    w["grenades"].push({ id: 1, by: w.soldiers[0], body: { p: { x, y, z: z + 1 }, v: { x: 0, y: 1, z: -12 }, fuse: 2 } });
+    for (let i = 0; i < 5; i++) w.step();
+    expect(w["grenades"][0].body.p.z).toBeLessThan(z - 0.5);
+    expect(w.takeEvents().filter((e) => e.k === "break")).toMatchObject([{ piece: pane.id }]);
+  });
+
+  it("don't stop a bullet that breaks them", () => {
+    const w = new World("coop", seededRandom(5), createDesertMap());
+    w.addPlayer(1, "A");
+    const me = w.soldiers[w.players.get(1)!.soldier!];
+    const pane = w.scenery.pieces.find((p) => p.whole.kind === "glass" && p.whole.hx > p.whole.hz)!;
+    const { x, y, z } = pane.whole;
+    Object.assign(me.body, { x, y: terrainHeight(w.map, x, z + 4), z: z + 4 });
+    const events: GameEvent[] = [];
+    for (let i = 1; i < 20 && !events.some((e) => e.k === "shot"); i++) {
+      let aim = aimAngles(me.body, { x, y, z });
+      for (let k = 0; k < 4; k++) aim = aimAngles(sightOrigin(w.map, { ...me.body, ...aim }), { x, y, z });
+      w.queueInput(1, { seq: i, mx: 0, mz: 0, ...aim, stance: Stance.Stand, buttons: Button.Aim | (i > 12 ? Button.Fire : 0) }, w.tick);
+      w.step();
+      events.push(...w.takeEvents());
+    }
+    const shot = events.find((e) => e.k === "shot")!;
+    expect(shot.to[2]).toBeLessThan(z - 0.5);
+    expect(events.some((e) => e.k === "break" && e.piece === pane.id)).toBe(true);
   });
 });
 

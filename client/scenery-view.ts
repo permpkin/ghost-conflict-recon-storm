@@ -6,6 +6,7 @@ import type { GameEvent } from "../shared/protocol";
 import { type Break, cellBox, cellIndex, FOOTING, gapTo, hasFooting, type Piece, type Scenery, withFooting } from "../shared/scenery";
 import { Life } from "../shared/soldier";
 import { Debris } from "./debris";
+import { glassMaterial } from "./glass";
 import type { SoldierState } from "./soldier-view";
 import type { CarState } from "./vehicle-view";
 import { Rocker, TreeSway } from "./sway";
@@ -26,7 +27,7 @@ import {
 
 /** Texture size in metres. */
 const TILE: Record<BoxKind, number> = {
-  wall: 3, roof: 3, metal: 3, crate: 1.3, sandbag: 1.2, rock: 3, trunk: 1, brick: 1, fence: 1, barrel: 1,
+  wall: 3, roof: 3, metal: 3, crate: 1.3, sandbag: 1.2, rock: 3, trunk: 1, brick: 1, fence: 1, barrel: 1, glass: 1,
 };
 /** What each material turns into: chunk look, chunk size in metres, and how many fill a cell each way. */
 const CHUNKS: Partial<Record<BoxKind | Look, { look: BoxKind; size: [number, number, number]; most: number }>> = {
@@ -72,7 +73,7 @@ interface Slice {
 /** Draws everything breakable and gives hits, bumps and explosions their physical reaction. */
 export class SceneryView {
   readonly debris: Debris;
-  private readonly materials: Record<BoxKind | "timber" | "concrete", THREE.MeshLambertMaterial>;
+  private readonly materials: Record<BoxKind | "timber" | "concrete", THREE.Material>;
   /** Untouched objects share one mesh per material. This is where each one sits in it. */
   private readonly slices = new Map<number, Slice>();
   private readonly intact = new Map<THREE.Mesh, Uint32Array>();
@@ -100,6 +101,7 @@ export class SceneryView {
       barrel: lambert(barrelTexture()),
       timber: lambert(timberTexture()),
       concrete: lambert(concreteTexture()),
+      glass: glassMaterial(),
     };
     const { brick, fence, metal, sandbag, barrel, trunk, rock } = this.materials;
     this.debris = new Debris(scene, scenery.map, { brick, fence, metal, sandbag, barrel, trunk, rock });
@@ -116,7 +118,7 @@ export class SceneryView {
 
   // -- Building meshes ---------------------------------------------------------
 
-  private materialOf({ kind, look }: Box): THREE.MeshLambertMaterial {
+  private materialOf({ kind, look }: Box): THREE.Material {
     if (look === "timber") return this.materials.timber;
     return look === "concrete" || look === "slab" ? this.materials.concrete : this.materials[kind];
   }
@@ -135,7 +137,7 @@ export class SceneryView {
     }
     for (const [material, list] of parts) {
       const mesh = new THREE.Mesh(mergeGeometries(list.map((p) => p.geometry)), material);
-      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.castShadow = mesh.receiveShadow = material !== this.materials.glass;
       let start = 0;
       for (const { piece, geometry } of list) {
         const count = geometry.index!.count;

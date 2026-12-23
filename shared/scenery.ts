@@ -26,10 +26,11 @@ export const MATERIALS: Partial<Record<BoxKind, Material>> = {
   crate: { hp: 230, span: 0, ram: 4000, bullets: 1 },
   barrel: { hp: 60, span: 0, ram: 2000, bullets: 1 },
   trunk: { hp: 380, cell: [9, 0.5], span: 0, ram: 35_000, bullets: 1 },
+  glass: { hp: 10, span: Infinity, ram: 50, bullets: 1 },
 };
 
 /** Materials that hold each other up where they touch. */
-const STRUCTURAL: ReadonlySet<BoxKind> = new Set(["wall", "brick", "fence", "metal", "roof"]);
+const STRUCTURAL: ReadonlySet<BoxKind> = new Set(["wall", "brick", "fence", "metal", "roof", "glass"]);
 const TOUCH = 0.06;
 /** Things that only rest on the ground. Everything else has footings that reach below any crater. */
 const RESTING: ReadonlySet<BoxKind> = new Set(["crate", "barrel"]);
@@ -357,6 +358,8 @@ export class Scenery {
       const [p, cell] = queue[head];
       const cost = reach.get(p.id)![cell];
       const { nx, ny, nz, whole } = p;
+      // Glass holds nothing up.
+      if (whole.kind === "glass") continue;
       const [ix, iy, iz] = cellIndex(p, cell);
       const w = (whole.hx * 2) / nx;
       const h = (whole.hy * 2) / ny;
@@ -387,14 +390,14 @@ export class Scenery {
     const structural = this.pieces.filter((p) => STRUCTURAL.has(p.whole.kind));
     for (const [n, a] of structural.entries()) {
       for (const b of structural.slice(n + 1)) {
-        if (!touching(a.whole, b.whole)) continue;
+        if (!joined(a.whole, b.whole)) continue;
         let linked = false;
         for (let i = 0; i < a.broken.length; i++) {
           const ca = cellBox(a, i);
-          if (!touching(ca, b.whole)) continue;
+          if (!joined(ca, b.whole)) continue;
           for (let k = 0; k < b.broken.length; k++) {
             const cb = cellBox(b, k);
-            if (!touching(ca, cb)) continue;
+            if (!joined(ca, cb)) continue;
             linked = true;
             this.link(a.id, i, { piece: b.id, cell: k, above: cb.y - cb.hy > ca.y + ca.hy - TOUCH });
             this.link(b.id, k, { piece: a.id, cell: i, above: ca.y - ca.hy > cb.y + cb.hy - TOUCH });
@@ -433,7 +436,7 @@ export function sceneryCost(boxes: readonly Box[], limit: number): number {
     if (!STRUCTURAL.has(boxes[i].kind)) continue;
     for (let k = i + 1; k < boxes.length; k++) {
       const [a, b] = [boxes[i], boxes[k]];
-      if (!STRUCTURAL.has(b.kind) || !touching(a, b)) continue;
+      if (!STRUCTURAL.has(b.kind) || !joined(a, b)) continue;
       const shared = (axis: "x" | "y" | "z", half: "hx" | "hy" | "hz", n: number) => {
         const overlap = Math.min(a[axis] + a[half], b[axis] + b[half]) - Math.max(a[axis] - a[half], b[axis] - b[half]);
         return Math.min(n, Math.ceil((Math.max(0, overlap) / (a[half] * 2)) * n) + 1);
@@ -513,6 +516,18 @@ const touching = (a: Box, b: Box) =>
   Math.abs(a.x - b.x) < a.hx + b.hx + TOUCH &&
   Math.abs(a.y - b.y) < a.hy + b.hy + TOUCH &&
   Math.abs(a.z - b.z) < a.hz + b.hz + TOUCH;
+
+/** Whether one solid can hold up the other. A pane only stands on its sill, and drops out when that goes. */
+function joined(a: Box, b: Box): boolean {
+  if (!touching(a, b)) return false;
+  if (b.kind === "glass") return a.kind !== "glass" && isUnder(a, b);
+  return a.kind !== "glass" || isUnder(b, a);
+}
+
+const isUnder = (sill: Box, pane: Box) =>
+  sill.y + sill.hy < pane.y &&
+  Math.abs(sill.x - pane.x) < sill.hx + pane.hx - TOUCH &&
+  Math.abs(sill.z - pane.z) < sill.hz + pane.hz - TOUCH;
 
 /** Distance from a point to the surface of a box, or 0 inside it. */
 export function gapTo(b: Box, p: Vec3): number {

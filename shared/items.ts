@@ -130,7 +130,8 @@ const SILL = 1.15;
 const HEAD = 2.1;
 const STOREY = 3.2;
 const SIDES = ["s", "e", "n", "w"] as const;
-type Put = (offset: number, length: number, from: number, to: number) => void;
+const PANE = 0.03;
+type Put = (offset: number, length: number, from: number, to: number, glass?: boolean) => void;
 
 function buildingBoxes(item: MapItem, base: number, kind: BoxKind, look?: Look): Box[] {
   const { x: cx, z: cz, turn, h: storeys } = item;
@@ -144,8 +145,11 @@ function buildingBoxes(item: MapItem, base: number, kind: BoxKind, look?: Look):
     const alongX = side === "n" || side === "s";
     const length = alongX ? w : d - THICK * 2;
     const fixed = (side === "n" || side === "w" ? -1 : 1) * ((alongX ? d : w) / 2 - THICK / 2);
-    const put: Put = (offset, len, y0, y1) =>
-      add(kind, cx + (alongX ? offset : fixed), cz + (alongX ? fixed : offset), alongX ? len : THICK, alongX ? THICK : len, y0, y1);
+    const put: Put = (offset, len, y0, y1, glass) => {
+      const [x, z] = alongX ? [cx + offset, cz + fixed] : [cx + fixed, cz + offset];
+      const thick = glass ? PANE : THICK;
+      add(glass ? "glass" : kind, x, z, alongX ? len : thick, alongX ? thick : len, y0, y1, glass ? undefined : look);
+    };
     if (small) smallSide(put, length, side === SIDES[turn]);
     else tallSide(put, length, side === SIDES[turn], storeys);
   }
@@ -179,7 +183,9 @@ function smallSide(put: Put, length: number, door: boolean): void {
   put(-(gap + flank) / 2, flank, 0, top);
   put((gap + flank) / 2, flank, 0, top);
   put(0, gap, door ? 2.35 : HEAD, top);
-  if (!door) put(0, gap, 0, SILL);
+  if (door) return;
+  put(0, gap, 0, SILL);
+  put(0, gap, SILL, HEAD, true);
 }
 
 /** A row of windows on every storey, with one wide strip of wall between storeys. */
@@ -199,6 +205,7 @@ function tallSide(put: Put, length: number, door: boolean, storeys: number): voi
       const edge = middle - half;
       put((from + edge) / 2, edge - from, floor + low, floor + HEAD);
       if (s === 0 && i !== entry) put(middle, WINDOW, 0, SILL);
+      if (s > 0 || i !== entry) put(middle, WINDOW, floor + SILL, floor + HEAD, true);
       from = middle + half;
     });
     put((from + length / 2) / 2, length / 2 - from, floor + low, floor + HEAD);

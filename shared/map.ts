@@ -1,6 +1,6 @@
 import { clamp, type Vec3 } from "./math";
 
-export type BoxKind = "wall" | "roof" | "metal" | "crate" | "sandbag" | "rock" | "trunk" | "brick" | "fence" | "barrel";
+export type BoxKind = "wall" | "roof" | "metal" | "crate" | "sandbag" | "rock" | "trunk" | "brick" | "fence" | "barrel" | "glass";
 
 export type TreeKind = "pine" | "oak" | "palm" | "cypress" | "dead";
 export type Look = TreeKind | "timber" | "concrete" | "slab";
@@ -166,11 +166,12 @@ function rayTerrain(map: GameMap, o: Vec3, d: Vec3, max: number): number {
   }
 }
 
-/** First terrain or prop surface along a ray, or null when the ray is clear up to `max`. */
+/** First terrain or prop surface along a ray, or null when the ray is clear up to `max`. Glass stops nothing. */
 export function raycastWorld(map: GameMap, o: Vec3, d: Vec3, max: number): WorldHit | null {
   let best: WorldHit | null = null;
   let limit = max;
   for (const b of map.boxes) {
+    if (b.kind === "glass") continue;
     const t = rayBox(o, d, b, limit);
     if (t < limit) {
       limit = t;
@@ -187,6 +188,12 @@ function between(from: Vec3, to: Vec3): { dir: Vec3; len: number } {
   return { dir: { x: dx / len, y: dy / len, z: dz / len }, len };
 }
 
+/** Window panes that something flying from one point to another goes through. */
+export function panesBetween(map: GameMap, from: Vec3, to: Vec3): Box[] {
+  const { dir, len } = between(from, to);
+  return map.boxes.filter((b) => b.kind === "glass" && rayBox(from, dir, b, len) < len);
+}
+
 /** Whether the ground alone blocks the view between two points. */
 export function isBehindHill(map: GameMap, from: Vec3, to: Vec3): boolean {
   const { dir, len } = between(from, to);
@@ -197,5 +204,5 @@ export function hasLineOfSight(map: GameMap, from: Vec3, to: Vec3): boolean {
   const { dir, len } = between(from, to);
   if (len < 0.01) return true;
   // Any hit settles it, and boxes are the cheaper half to check.
-  return !map.boxes.some((b) => rayBox(from, dir, b, len) < len) && rayTerrain(map, from, dir, len) >= len;
+  return !map.boxes.some((b) => b.kind !== "glass" && rayBox(from, dir, b, len) < len) && rayTerrain(map, from, dir, len) >= len;
 }

@@ -258,9 +258,15 @@ function onEvents(events: GameEvent[]): void {
         break;
       }
       case "break": {
-        const { x, y, z, kind } = cellBox(scenery.pieces[e.piece], e.cells[0] ?? e.fell[0]);
+        const { x, y, z, hx, hy, hz, kind } = cellBox(scenery.pieces[e.piece], e.cells[0] ?? e.fell[0]);
         const at = new THREE.Vector3(x, y, z);
         const { distance, pan } = heardAt(at);
+        if (kind === "glass") {
+          const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), hx > hz ? 0 : Math.PI / 2);
+          glass.shatter(at, Math.max(hx, hz) * 2, hy * 2, turn, new THREE.Vector3(e.push.x, e.push.y, e.push.z));
+          sound.glass(distance, pan);
+          break;
+        }
         const heavy = kind === "wall" || kind === "brick" || kind === "sandbag" || kind === "trunk";
         if (heavy) effects.dust(at, e.cells.length + e.fell.length);
         sound.crumble(heavy, distance, pan);

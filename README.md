@@ -138,6 +138,8 @@ crashes, damage and explosions.
   server decides which cells break, and drops any that nothing holds up. Rocks never break.
 - **What is solid:** `map.boxes` always lists what still stands, on the server and on every client. Read it
   each time you need it, because it is replaced when something breaks.
+- **Windows:** panes are solids of kind `glass`. Rays and sight ignore them, and `panesBetween()` finds the ones
+  a bullet or grenade breaks on its way.
 - **Craters:** explosions lower `map.heights` itself (`shared/ground.ts`), so read the terrain each time too.
   A spot never sinks more than 0.8 m. Built things have footings that deep, and the ground under crates and
   drums stays put, so nothing is left hanging. Each match has its own heights, and a new round restores them.

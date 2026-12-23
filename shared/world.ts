@@ -7,6 +7,7 @@ import {
   type GameMap,
   hasLineOfSight,
   MAX_WADE,
+  panesBetween,
   raycastWorld,
   standingHeight,
   terrainHeight,
@@ -51,6 +52,7 @@ import {
   has,
   type HitZone,
   type Input,
+  eyePosition,
   Life,
   type LifeId,
   MAX_HP,
@@ -624,7 +626,9 @@ export class World {
     this.fleet.keepClear(s.body);
     if (fired) this.shoot(s, view);
     if (thrown === null) return;
-    this.grenades.push({ id: this.nextGrenade++, by: s, body: throwGrenade(this.map, s.body, thrown) });
+    const body = throwGrenade(this.map, s.body, thrown);
+    this.breakGlass(eyePosition(s.body), body.p, s);
+    this.grenades.push({ id: this.nextGrenade++, by: s, body });
     this.events.push({ k: "throw", id: s.id });
   }
 
@@ -694,6 +698,9 @@ export class World {
     });
     this.awareness.heard(s.team, muzzle, end);
     const weapon = WEAPONS[s.role];
+    // Standing at a window, the muzzle already pokes through it.
+    this.breakGlass(eyePosition(b), muzzle, s);
+    this.breakGlass(muzzle, end, s);
     if (hit.soldier) {
       const push = { at: end, dir, force: weapon.impact };
       this.damage(hit.soldier, weapon.damage * ZONE_DAMAGE[hit.zone], hit.zone, s, push);
@@ -705,6 +712,14 @@ export class World {
   }
 
   // -- Scenery ---------------------------------------------------------------
+
+  /** Shatter every window between two points on a bullet's or grenade's path. */
+  private breakGlass(from: Vec3, to: Vec3, by: Soldier): void {
+    const panes = panesBetween(this.map, from, to);
+    if (panes.length === 0) return;
+    const dir = normalize({ x: to.x - from.x, y: to.y - from.y, z: to.z - from.z });
+    for (const pane of panes) this.report(this.scenery.hit(pane, pane, dir, 34), by);
+  }
 
   /** Drive something heavy into a solid. Take `loss` m/s off its speed and carry on when it broke. */
   ram(box: Box, at: Vec3, velocity: Vec3, mass: number, by: Soldier): { broke: boolean; loss: number } {
@@ -756,7 +771,11 @@ export class World {
   }
 
   private stepGrenades(): void {
-    for (const g of this.grenades) stepGrenade(this.map, g.body, this.fleet.vehicles);
+    for (const g of this.grenades) {
+      const from = { ...g.body.p };
+      stepGrenade(this.map, g.body, this.fleet.vehicles);
+      this.breakGlass(from, g.body.p, g.by);
+    }
     const due = this.grenades.filter((g) => g.body.fuse <= 0);
     this.grenades = this.grenades.filter((g) => g.body.fuse > 0);
     for (const g of due) this.explode(g.body.p, g.by, GRENADE_BLAST);

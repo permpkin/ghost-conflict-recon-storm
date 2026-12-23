@@ -78,7 +78,8 @@ function levelBuildings(map: GameMap, buildings: readonly MapItem[]): void {
 }
 
 /** Setup steps a map may cost. The largest built-in map needs under half of this. */
-const MAX_COST = 12_000_000;
+const MAX_COST = 14_000_000;
+/** Not counting windows. */
 const MAX_BOXES = 2500;
 /** Soldiers and vehicles stay this far from the edge. */
 const MARGIN = 8;
@@ -90,7 +91,7 @@ const covers = (b: Box, x: number, z: number, room: number) =>
 export function mapProblems(file: MapFile): string[] {
   const map = buildMap(file);
   const tooMuch = "There are too many buildings or walls, or too many on the same spot";
-  if (map.boxes.length > MAX_BOXES || sceneryCost(map.boxes, MAX_COST) > MAX_COST) return [tooMuch];
+  if (map.boxes.filter((b) => b.kind !== "glass").length > MAX_BOXES || sceneryCost(map.boxes, MAX_COST) > MAX_COST) return [tooMuch];
 
   const out: string[] = [];
   const enemies = file.zones.reduce((sum, z) => sum + z.count, file.guards.length);
