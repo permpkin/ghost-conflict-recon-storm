@@ -12,6 +12,10 @@ const MARK_RANGE = 160;
 /** How long the highlight stays over teammates after scrolling. */
 const SHOW_MS = 2500;
 
+/** One color per place in the squad, shared by names, markers and squad cards. */
+const MATE_COLORS = ["#6ec6ff", "#ff9ac1", "#c9a2ff", "#f2f5f7"];
+export const mateColor = (id: number) => MATE_COLORS[id % MATE_COLORS.length];
+
 interface Links {
   map: GameMap;
   net(): Connection | null;
@@ -110,24 +114,25 @@ export class SquadOrders {
       for (const id of this.mates()) {
         const s = states[id];
         if (!s || !this.isPicked(id)) continue;
-        tags.push({ key: `s${id}`, at: { x: s.x, y: s.y + eyeHeight(s.stance) + 0.5, z: s.z }, text: this.links.name(id) });
+        tags.push({ key: `s${id}`, at: { x: s.x, y: s.y + eyeHeight(s.stance) + 0.5, z: s.z }, names: [this.nameTag(id)] });
       }
     }
 
     const live = new Set<string>();
-    const place = (key: string, at: Vec3, kind: "draft" | "sent" | "alert", note: string) => {
+    const place: Place = (key, at, kind, names) => {
       live.add(key);
       let pin = this.pins.get(key);
       if (!pin) {
-        pin = new Pin(kind);
+        pin = new Pin();
         this.pins.set(key, pin);
         this.scene.add(pin.group);
       }
-      pin.moveTo(at);
+      // A marker for one teammate takes their color. Shared ones keep the squad color.
+      pin.show(at, kind, names.length === 1 ? names[0].color : undefined);
       const metres = Math.round(camera.position.distanceTo(pin.group.position));
-      tags.push({ key, at: { x: at.x, y: at.y + 1.75, z: at.z }, text: "Go here!", note: `${note}, ${metres} m`, kind });
+      tags.push({ key, at: { x: at.x, y: at.y + 1.75, z: at.z }, names, text: "Go here!", note: `${metres} m`, kind });
     };
-    if (this.aim) place("draft", this.aim, "draft", this.pickName());
+    if (this.aim) place("draft", this.aim, "draft", [this.pick === null ? { text: "All team" } : this.nameTag(this.pick)]);
     for (const mark of net.marks) this.showMark(mark, net.you, place);
     for (const [key, pin] of this.pins) {
       if (live.has(key)) continue;
@@ -137,16 +142,22 @@ export class SquadOrders {
     this.tags.show(tags, camera);
   }
 
-  private showMark(
-    mark: Mark,
-    you: number,
-    place: (key: string, at: Vec3, kind: "sent" | "alert", note: string) => void,
-  ): void {
+  private nameTag(id: number): Name {
+    return { text: this.links.name(id), color: mateColor(id) };
+  }
+
+  private showMark(mark: Mark, you: number, place: Place): void {
     const own = mark.by === you;
     if (!own && !this.known.has(mark.id)) this.links.alert();
     this.known.add(mark.id);
-    const from = this.links.net()?.players.find((p) => p.id === mark.by)?.name ?? "Teammate";
-    place(`m${mark.id}`, mark, own ? "sent" : "alert", own ? (mark.to === null ? "All team" : this.links.name(mark.to)) : from);
+    if (own) {
+      // Everyone it was sent to may have new orders by now, while other people can still see it.
+      const names = mark.to.length > 0 ? mark.to.map((id) => this.nameTag(id)) : [{ text: "Players" }];
+      place(`m${mark.id}`, mark, "sent", names);
+    } else {
+      const from = this.links.net()?.players.find((p) => p.id === mark.by)?.name ?? "Teammate";
+      place(`m${mark.id}`, mark, "alert", [{ text: from }]);
+    }
   }
 
   private spotOn({ from, dir }: { from: Vec3; dir: Vec3 }): Vec3 | null {
@@ -158,28 +169,37 @@ export class SquadOrders {
   }
 }
 
+type Kind = "draft" | "sent" | "alert";
+type Place = (key: string, at: Vec3, kind: Kind, names: Name[]) => void;
+
+interface Name {
+  text: string;
+  color?: string;
+}
+
 class Pin {
   private static readonly ring = new THREE.RingGeometry(0.5, 0.64, 28).rotateX(-Math.PI / 2);
   private static readonly pole = new THREE.CylinderGeometry(0.025, 0.025, 1.6, 5).translate(0, 0.8, 0);
-  private static readonly colors = { draft: 0x74e0a4, sent: 0x74e0a4, alert: 0xe8c530 };
+  private static readonly colors = { draft: "#74e0a4", sent: "#74e0a4", alert: "#e8c530" };
   readonly group = new THREE.Group();
 
-  constructor(kind: "draft" | "sent" | "alert") {
-    const material = new THREE.MeshBasicMaterial({
-      color: Pin.colors[kind],
-      transparent: true,
-      opacity: kind === "draft" ? 0.55 : 0.95,
-      side: THREE.DoubleSide,
-      fog: false,
-      // Slopes would otherwise swallow part of the ring.
-      polygonOffset: true,
-      polygonOffsetFactor: -8,
-      polygonOffsetUnits: -8,
-    });
-    this.group.add(new THREE.Mesh(Pin.ring, material), new THREE.Mesh(Pin.pole, material));
+  private readonly material = new THREE.MeshBasicMaterial({
+    transparent: true,
+    side: THREE.DoubleSide,
+    fog: false,
+    // Slopes would otherwise swallow part of the ring.
+    polygonOffset: true,
+    polygonOffsetFactor: -8,
+    polygonOffsetUnits: -8,
+  });
+
+  constructor() {
+    this.group.add(new THREE.Mesh(Pin.ring, this.material), new THREE.Mesh(Pin.pole, this.material));
   }
 
-  moveTo(p: Vec3): void {
+  show(p: Vec3, kind: Kind, color: string = Pin.colors[kind]): void {
+    this.material.color.set(color);
+    this.material.opacity = kind === "draft" ? 0.55 : 0.95;
     this.group.position.set(p.x, p.y + 0.06, p.z);
   }
 }
@@ -187,19 +207,29 @@ class Pin {
 interface Tag {
   key: string;
   at: Vec3;
-  text: string;
+  names: Name[];
+  text?: string;
   note?: string;
-  kind?: string;
+  kind?: Kind;
 }
 
-/** Text labels pinned to places in the world. */
+interface TagNode {
+  root: HTMLElement;
+  /** What it says now, so the page is only touched when that changes. */
+  content: string;
+  width: number;
+  height: number;
+}
+
+/** Text labels pinned to places in the world. Markers never cover each other's labels. */
 class TagLayer {
-  private readonly nodes = new Map<string, { root: HTMLElement; text: Text; note: HTMLElement }>();
+  private readonly nodes = new Map<string, TagNode>();
 
   constructor(private readonly root: HTMLElement) {}
 
   show(tags: Tag[], camera?: THREE.PerspectiveCamera): void {
     const live = new Set<string>();
+    const taken: { x: number; y: number; w: number; h: number }[] = [];
     for (const tag of tags) {
       const p = new THREE.Vector3(tag.at.x, tag.at.y, tag.at.z).project(camera!);
       if (p.z > 1) continue;
@@ -207,17 +237,25 @@ class TagLayer {
       let node = this.nodes.get(tag.key);
       if (!node) {
         const root = document.createElement("div");
-        const text = document.createTextNode("");
-        const note = document.createElement("small");
-        root.append(text, note);
         root.className = `tag${tag.kind ? " mark" : ""}${tag.kind === "alert" ? " alert" : ""}`;
         this.root.append(root);
-        this.nodes.set(tag.key, (node = { root, text, note }));
+        this.nodes.set(tag.key, (node = { root, content: "", width: 0, height: 0 }));
       }
-      if (node.text.data !== tag.text) node.text.data = tag.text;
-      if (node.note.textContent !== (tag.note ?? "")) node.note.textContent = tag.note ?? "";
+      this.write(node, tag);
       const x = Math.min(innerWidth - 50, Math.max(50, ((p.x + 1) / 2) * innerWidth));
-      const y = Math.min(innerHeight - 20, Math.max(56, ((1 - p.y) / 2) * innerHeight));
+      let y = Math.min(innerHeight - 20, Math.max(56, ((1 - p.y) / 2) * innerHeight));
+      if (tag.kind) {
+        const box = { x, y, w: node.width, h: node.height };
+        const clash = () => taken.find((o) => Math.abs(o.x - x) < (o.w + box.w) / 2 && box.y > o.y - o.h && o.y > box.y - box.h);
+        // Stack upwards, or downwards from the pin when that would leave the screen.
+        for (let hit = clash(); hit; hit = clash()) box.y = hit.y - hit.h;
+        if (box.y - box.h < 0) {
+          box.y = y;
+          for (let hit = clash(); hit; hit = clash()) box.y = hit.y + box.h;
+        }
+        taken.push(box);
+        y = box.y;
+      }
       node.root.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
     }
     for (const [key, node] of this.nodes) {
@@ -226,4 +264,30 @@ class TagLayer {
       this.nodes.delete(key);
     }
   }
+
+  private write(node: TagNode, { names, text, note }: Tag): void {
+    const content = JSON.stringify([names, text, note]);
+    if (node.content === content) return;
+    node.content = content;
+    const who = document.createElement("b");
+    names.forEach((name, i) => {
+      const span = document.createElement("span");
+      span.textContent = name.text;
+      if (name.color) span.style.color = name.color;
+      who.append(i > 0 ? ", " : "", span);
+    });
+    node.root.replaceChildren(who);
+    // The arrow points at the pin in the same color.
+    node.root.style.color = names.length === 1 ? (names[0].color ?? "") : "";
+    if (text) node.root.append(line("span", text));
+    if (note) node.root.append(line("small", note));
+    node.width = node.root.offsetWidth;
+    node.height = node.root.offsetHeight;
+  }
+}
+
+function line(tag: "span" | "small", text: string): HTMLElement {
+  const e = document.createElement(tag);
+  e.textContent = text;
+  return e;
 }

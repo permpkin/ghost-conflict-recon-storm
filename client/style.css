@@ -37,8 +37,10 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 #orders { position: absolute; left: 16px; bottom: 116px; font-size: 14px; color: var(--order); }
 .tag { position: absolute; left: 0; top: 0; text-align: center; white-space: nowrap; font-size: 13px; color: var(--order); }
 .tag::after { content: ""; display: block; width: 0; margin: 3px auto 0; border: 6px solid transparent; border-top-color: currentColor; border-bottom: 0; }
-.tag.mark { font-size: 17px; font-weight: 600; }
-.tag.mark small { display: block; font-size: 12px; font-weight: 400; color: #dcebf2; }
+.tag b { font-weight: 600; }
+.tag.mark { font-size: 15px; font-weight: 600; line-height: 1.15; }
+.tag.mark > * { display: block; }
+.tag.mark small { font-size: 12px; font-weight: 400; color: #dcebf2; }
 .tag.alert { color: var(--warn); }
 /* The ring fills as the call gets closer to going out. */
 .call { position: absolute; left: 0; top: 0; display: grid; justify-items: center; font-size: 13px; font-weight: 600; color: #ffb09e; }

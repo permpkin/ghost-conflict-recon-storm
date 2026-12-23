@@ -1,6 +1,7 @@
 import type { Order, PlayerInfo, RosterEntry, SoldierRow, Team } from "../shared/protocol";
 import { type Body, Life, type LifeId, MAX_HP, type Role, WEAPONS } from "../shared/soldier";
 import { find } from "./dom";
+import { mateColor } from "./orders";
 
 const ROLE: Record<Role, string> = { assault: "Assault", gunner: "Gunner", sniper: "Sniper", medic: "Medic" };
 const ORDER: Record<Order, string> = { follow: "Following", hold: "Holding", go: "To marker" };
@@ -83,7 +84,9 @@ export class Hud {
       setText(card.name, human?.name ?? roster[row[0]].name);
       const state = life === Life.Dead ? "Killed" : life === Life.Downed ? "Down" : ROLE[roster[row[0]].role];
       setText(card.role, state);
-      setText(card.order, human || life !== Life.Active ? "" : ORDER[orderOf(row[0])]);
+      const order = human || life !== Life.Active ? null : orderOf(row[0]);
+      setText(card.order, order ? ORDER[order] : "");
+      card.order.style.color = order === "go" ? mateColor(row[0]) : "";
       card.root.classList.toggle("picked", picked(row[0]));
       card.bar.style.width = `${(row[9] / MAX_HP) * 100}%`;
       card.root.classList.toggle("mine", row[0] === mine);

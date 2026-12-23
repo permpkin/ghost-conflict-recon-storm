@@ -136,11 +136,11 @@ export type AlertRow = [number, number, number, number, 0 | 1, number | null];
 /** [id, x, y, z] */
 export type GrenadeRow = [number, number, number, number];
 
-/** A "Go here!" marker. `to` is one soldier, or null for the whole team. */
+/** A "Go here!" marker. `to` lists the AI soldiers sent there, or the one person it was shown to. */
 export interface Mark {
   id: number;
   by: number;
-  to: number | null;
+  to: number[];
   x: number;
   y: number;
   z: number;

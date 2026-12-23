@@ -91,6 +91,7 @@ const GUARD_RADIUS = 4;
 const GUARDS_PER_RADIO = 4;
 /** Reach of the threat ring for enemies out of sight. */
 const HEARING = 44;
+/** How long people see a marker meant for them. */
 const MARK_TICKS = 20 * TICK_RATE;
 /** Keeps clear of the map edge, which AI can't walk on. */
 const MARK_MARGIN = 6;
@@ -151,6 +152,15 @@ interface Player {
   heardAt: number;
 }
 
+interface PlacedMark extends Mark {
+  team: Team;
+  /** The order it gave. Whoever still has this very order is still sent there. */
+  order: Soldier["order"];
+  person: number | null;
+  all: boolean;
+  until: number;
+}
+
 /**
  * The authoritative match. Runs in the Durable Object and has no I/O of its own.
  * The host player only suggests AI inputs; movement, hits and health are decided here.
@@ -183,7 +193,7 @@ export class World {
   private tallies = new Map<number, Tally>();
   private readonly votes = new Map<number, Set<number>>();
   private readonly sightings: Sightings;
-  private marks: (Mark & { team: Team; until: number })[] = [];
+  private marks: PlacedMark[] = [];
   private nextMark = 1;
   private events: GameEvent[] = [];
   private grenades: { id: number; by: Soldier; body: Grenade }[] = [];
@@ -348,6 +358,7 @@ export class World {
     const p = this.players.get(playerId);
     if (!p) return;
     for (const s of this.recipients(p, to)) s.order = { ...followOrder(p.id), kind };
+    if (to === null) this.marks = this.marks.filter((m) => m.by !== p.id);
     this.dropFinishedMarks();
   }
 
@@ -359,19 +370,32 @@ export class World {
     const x = round(clamp(at.x, -edge, edge), 2);
     const z = round(clamp(at.z, -edge, edge), 2);
     const y = round(standingHeight(this.map, x, z, at.y), 2);
-    for (const s of this.recipients(p, to)) s.order = { kind: "go", by: p.id, x, z };
-    this.marks = this.marks.filter((m) => m.by !== p.id);
-    this.marks.push({ id: this.nextMark++, by: p.id, to, x, y, z, team: p.team, until: this.tick + MARK_TICKS });
+    const order = { kind: "go" as Order, by: p.id, x, z };
+    const sent = this.recipients(p, to);
+    for (const s of sent) s.order = order;
+    const person = to !== null && sent.length === 0 ? to : null;
+    // A person sees one marker at a time from each teammate. AI markers go when their soldier's order changes.
+    this.marks = this.marks.filter((m) => m.by !== p.id || (to !== null && (person === null || m.person !== person)));
+    this.marks.push({
+      id: this.nextMark++, by: p.id, to: sent.map((s) => s.id), x, y, z,
+      team: p.team, order, person, all: to === null, until: this.tick + MARK_TICKS,
+    });
+    this.dropFinishedMarks();
   }
 
-  /** A marker for one AI teammate goes away once they no longer head there. */
+  /** AI soldiers keep their marker until their order changes. People see theirs for a while. */
   private dropFinishedMarks(): void {
     this.marks = this.marks.filter((m) => {
-      if (this.tick >= m.until || !this.players.has(m.by)) return false;
-      const s = m.to === null ? null : this.soldiers[m.to];
-      if (!s || s.controller !== NOBODY) return true;
-      return s.life !== Life.Dead && s.order.kind === "go" && distance2d(s.body, m) > 2;
+      if (!this.players.has(m.by)) return false;
+      m.to = m.to.filter((id) => this.soldiers[id].order === m.order && this.soldiers[id].life !== Life.Dead);
+      return m.to.length > 0 || this.showsPeople(m);
     });
+  }
+
+  private showsPeople(m: PlacedMark): boolean {
+    if (this.tick >= m.until) return false;
+    if (m.person !== null) return this.soldiers[m.person].controller !== NOBODY;
+    return m.all && [...this.players.values()].some((p) => p.id !== m.by && p.team === m.team);
   }
 
   private release(p: Player): void {
@@ -1009,8 +1033,8 @@ export class World {
   marksFor(playerId: number): Mark[] {
     const p = this.players.get(playerId);
     return this.marks
-      .filter((m) => m.team === p?.team && (m.to === null || m.by === playerId || m.to === p.soldier))
-      .map(({ id, by, to, x, y, z }) => ({ id, by, to, x, y, z }));
+      .filter((m) => m.by === playerId || (m.team === p?.team && this.showsPeople(m) && (m.all || m.person === p.soldier)))
+      .map(({ id, by, to, person, x, y, z }) => ({ id, by, to: person === null ? to : [person], x, y, z }));
   }
 
   ownState(playerId: number): OwnState | null {

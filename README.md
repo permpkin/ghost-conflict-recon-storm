@@ -105,8 +105,8 @@ vehicles. Work in progress is kept in the browser until you save.
   decides who is down and for how long.
 - **Grenades:** `shared/grenade.ts` holds the fuse, blast, throw strength and bounces. The server flies each
   grenade, and the client draws its aiming arc with the same function.
-- **Orders:** `client/orders.ts` handles follow, hold and "Go here!" markers. AI obeys them, and people
-  only see the marker.
+- **Orders:** `client/orders.ts` handles follow, hold and "Go here!" markers. Each AI
+  teammate keeps their own marker until their order changes. People only see markers, for 20 seconds.
 
 ## Enemy awareness
 

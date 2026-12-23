@@ -262,15 +262,46 @@ describe("squads", () => {
     expect(w.soldiers.slice(0, 4).map((s) => s.order.kind)).toEqual(["follow", "follow", "go", "go"]);
     expect(w.marksFor(2)).toHaveLength(1);
     // A marker for one AI soldier is nobody else's business.
-    w.placeMark(1, { x: 10, y: 5, z: 50 }, 3);
-    expect(w.marksFor(1)).toHaveLength(1);
-    expect(w.marksFor(2)).toHaveLength(0);
-    // A marker for a person reaches that person only.
+    w.placeMark(1, { x: 14, y: 5, z: 50 }, 3);
+    expect(w.marksFor(1).map((m) => m.to)).toEqual([[2], [3]]);
+    expect(w.marksFor(2).map((m) => m.to)).toEqual([[2]]);
+    // A marker for a person reaches that person only, and replaces the last one they were shown.
     w.placeMark(1, { x: 10, y: 5, z: 50 }, 1);
-    expect(w.marksFor(2)).toHaveLength(1);
+    w.placeMark(1, { x: 12, y: 5, z: 50 }, 1);
+    expect(w.marksFor(1).map((m) => m.to)).toEqual([[2], [3], [1]]);
+    expect(w.marksFor(2)).toHaveLength(2);
     // Can't order the other side about.
     w.placeMark(1, { x: 0, y: 0, z: 0 }, 6);
     expect(w.soldiers[6].order.kind).toBe("follow");
+  });
+
+  it("keeps a marker for each AI teammate until their order changes", () => {
+    const w = world();
+    w.addPlayer(1, "A");
+    const marks = () => w.marksFor(1).map((m) => [m.x, m.to]);
+    w.placeMark(1, { x: 10, y: 5, z: 50 }, 1);
+    w.placeMark(1, { x: 14, y: 5, z: 50 }, 2);
+    w.placeMark(1, { x: 18, y: 5, z: 50 }, 3);
+    expect(marks()).toEqual([[10, [1]], [14, [2]], [18, [3]]]);
+    w.placeMark(1, { x: 22, y: 5, z: 50 }, 2);
+    expect(marks()).toEqual([[10, [1]], [18, [3]], [22, [2]]]);
+    // They last as long as the order does.
+    for (let i = 0; i < 30 * 21; i++) w.step();
+    expect(marks()).toHaveLength(3);
+    w.setOrder(1, "follow", 1);
+    w.switchSoldier(1, 3);
+    w.step();
+    expect(marks()).toEqual([[22, [2]]]);
+    // One marker for everyone, which those with newer orders drop out of.
+    w.placeMark(1, { x: 5, y: 5, z: 50 }, null);
+    expect(marks()).toEqual([[5, [0, 1, 2]]]);
+    w.placeMark(1, { x: 8, y: 5, z: 50 }, 1);
+    expect(marks()).toEqual([[5, [0, 2]], [8, [1]]]);
+    w.soldiers[0].life = Life.Dead;
+    w.step();
+    expect(marks()).toEqual([[5, [2]], [8, [1]]]);
+    w.setOrder(1, "follow", null);
+    expect(marks()).toEqual([]);
   });
 
   it("downs squad members, moves the player on, and lets the medic revive", () => {
