@@ -136,6 +136,7 @@ export class Controls {
         (this.left ? Button.LeftShoulder : 0) |
         held("ShiftLeft", Button.Sprint) |
         held("KeyR", Button.Reload) |
+        held("KeyT", Button.Throw) |
         held("KeyG", Button.Use | Button.Ride) |
         held("Space", Button.Handbrake) |
         this.lean(),

@@ -21,8 +21,11 @@ export const Button = {
   /** Get in or out of a vehicle. */
   Ride: 128,
   Handbrake: 256,
+  /** Hold to wind up a grenade, release to throw. */
+  Throw: 512,
 } as const;
-export const ALL_BUTTONS = 511;
+export const ALL_BUTTONS = 1023;
+export const GRENADES = 3;
 
 export const Stance = { Stand: 0, Crouch: 1, Prone: 2 } as const;
 export type StanceId = 0 | 1 | 2;
@@ -160,6 +163,9 @@ export interface Body {
   /** Direction to the cover being hugged. Its length is how settled they are, up to 1. */
   coverX: number;
   coverZ: number;
+  grenades: number;
+  /** Seconds the current throw has been held. */
+  windup: number;
 }
 
 export function createBody(role: Role, x: number, y: number, z: number, yaw: number): Body {
@@ -191,6 +197,8 @@ export function createBody(role: Role, x: number, y: number, z: number, yaw: num
     fall: 0,
     coverX: 0,
     coverZ: 0,
+    grenades: GRENADES,
+    windup: 0,
   };
 }
 
@@ -246,14 +254,34 @@ function stepLean(map: GameMap, b: Body, input: Input): void {
   if (want === 0 && Math.abs(b.lean) < 0.004) b.lean = 0;
 }
 
-const NO_CONTROL = ~(Button.Fire | Button.Aim | Button.Sprint | Button.Reload | Button.Use | Button.Lean);
+/** Returns how long the throw was held on the tick it is let go. */
+function stepThrow(b: Body, input: Input): number | null {
+  if (isKnockedDown(b)) {
+    b.windup = 0;
+    return null;
+  }
+  if (has(input.buttons, Button.Throw) && b.grenades > 0) {
+    b.windup += DT;
+    return null;
+  }
+  if (b.windup === 0) return null;
+  const held = b.windup;
+  b.windup = 0;
+  b.grenades--;
+  return held;
+}
+
+const NO_CONTROL = ~(Button.Fire | Button.Aim | Button.Sprint | Button.Reload | Button.Use | Button.Lean | Button.Throw);
 
 /** Advance one soldier by one tick. Runs identically on the server and in client prediction. */
-export function stepBody(map: GameMap, b: Body, role: Role, raw: Input): { fired: boolean } {
+export function stepBody(map: GameMap, b: Body, role: Role, raw: Input): { fired: boolean; thrown: number | null } {
   stepImpact(b);
   let input = raw;
   if (isKnockedDown(b)) input = { ...raw, mx: 0, mz: 0, buttons: raw.buttons & NO_CONTROL };
   else if (b.stagger > 0) input = { ...raw, buttons: raw.buttons & ~Button.Sprint };
+  const thrown = stepThrow(b, input);
+  // The throwing hand is off the weapon.
+  if (b.windup > 0) input = { ...input, buttons: input.buttons & ~(Button.Fire | Button.Aim | Button.Sprint | Button.Reload) };
   const turned = Math.abs(b.yaw - input.yaw) + Math.abs(b.pitch - input.pitch);
   b.yaw = input.yaw;
   b.pitch = input.pitch;
@@ -284,12 +312,14 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input): { fired
   stepCover(map, b, b.stance === Stance.Crouch && !isKnockedDown(b), moveX, moveZ);
   moveAndCollide(map, b);
   stepLean(map, b, input);
-  return { fired: stepWeapon(b, WEAPONS[role], input, turned) };
+  return { fired: stepWeapon(b, WEAPONS[role], input, turned), thrown };
 }
 
 /** Advance someone in a vehicle seat. They aim and shoot, but the vehicle moves them. */
 export function stepRider(b: Body, role: Role, input: Input, speed: number, driving: boolean): boolean {
   stepImpact(b);
+  b.windup = 0;
+  b.windup = 0;
   const turned = Math.abs(b.yaw - input.yaw) + Math.abs(b.pitch - input.pitch);
   b.yaw = input.yaw;
   b.pitch = input.pitch;

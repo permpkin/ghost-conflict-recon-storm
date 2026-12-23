@@ -53,7 +53,7 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 .card.down .role { color: var(--bad); }
 #threat { position: absolute; left: 50%; bottom: 14px; width: 88px; height: 88px; margin-left: -44px; }
 #weapon { position: absolute; right: 16px; bottom: 16px; width: 170px; padding: 8px 12px; background: var(--panel); border: 1px solid rgb(111 151 173 / 0.45); text-align: right; }
-#weapon-name, #stance { font-size: 13px; color: var(--glow); }
+#weapon-name, #stance, #grenades { font-size: 13px; color: var(--glow); }
 #ammo { font-size: 26px; font-variant-numeric: tabular-nums; }
 
 #menu {
@@ -77,6 +77,6 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 }
 @media (max-width: 760px) {
   .card { width: 64px; }
-  .card .role, #weapon-name, #stance { display: none; }
+  .card .role, #weapon-name, #stance, #grenades { display: none; }
   #weapon { width: 110px; }
 }

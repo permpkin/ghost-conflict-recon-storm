@@ -37,6 +37,7 @@ export class Hud {
   private readonly weaponName = find("weapon-name");
   private readonly ammo = find("ammo");
   private readonly stance = find("stance");
+  private readonly grenades = find("grenades");
   private readonly ring = find<HTMLCanvasElement>("threat").getContext("2d")!;
   private cards = new Map<number, Card>();
   private hitFade: Animation | null = null;
@@ -97,16 +98,18 @@ export class Hud {
   }
 
   updateWeapon(role: Role | null, body: Body | null, fov: number, aim: { x: number; y: number } | null): void {
-    this.reticle.hidden = !body || body.knock > 0;
+    this.reticle.hidden = !body || body.knock > 0 || body.windup > 0;
     if (!role || !body) {
       setText(this.ammo, "");
       setText(this.weaponName, "");
       setText(this.stance, "");
+      setText(this.grenades, "");
       return;
     }
     setText(this.weaponName, WEAPONS[role].name);
     setText(this.ammo, body.reloading > 0 ? "Reloading" : `${body.ammo} / ${body.reserve}`);
     setText(this.stance, STANCE[body.stance]);
+    setText(this.grenades, `Grenades: ${body.grenades}`);
     // Reticle arms sit on the edge of the actual bullet cone.
     const gap = (Math.tan(body.spread) / Math.tan((fov * Math.PI) / 360)) * (innerHeight / 2);
     this.reticle.style.translate = `${(aim?.x ?? 0).toFixed(1)}px ${(aim?.y ?? 0).toFixed(1)}px`;

@@ -60,6 +60,9 @@ export type VehicleRow = [
 /** [soldier, index into ORDERS, player who gave it, x, z]. Soldiers on plain follow are left out. */
 export type OrderRow = [number, number, number, number, number];
 
+/** [id, x, y, z] */
+export type GrenadeRow = [number, number, number, number];
+
 /** A "Go here!" marker. `to` is one soldier, or null for the whole team. */
 export interface Mark {
   id: number;
@@ -84,6 +87,7 @@ export type GameEvent =
     }
   | { k: "down"; id: number; by: number; dead: boolean; zone: HitZone }
   | { k: "revived"; id: number; by: number }
+  | { k: "throw"; id: number }
   | ({ k: "break" } & Break)
   /** An explosion. Its breaks follow as separate events. */
   | { k: "blast"; at: Vec3; radius: number; by: number }
@@ -108,6 +112,7 @@ export type ServerMessage =
       host: number;
       phase: Phase;
       s: SoldierRow[];
+      g: GrenadeRow[];
       e: GameEvent[];
       v: VehicleRow[];
       me: OwnState | null;

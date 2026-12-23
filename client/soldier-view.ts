@@ -86,6 +86,9 @@ export class SoldierView {
   private raisedFor = 0;
   private sprinting = 0;
   private reload = 0;
+  /** Arm drawn back for a throw, and time since letting go. */
+  private windup = 0;
+  private tossedFor = Infinity;
   private recoil = 0;
   private readonly ragdoll: Ragdoll;
   private breath = Math.random() * 10;
@@ -123,6 +126,10 @@ export class SoldierView {
     this.raisedFor = 1.3;
   }
 
+  tossed(): void {
+    this.tossedFor = 0;
+  }
+
   struck(wound: Wound): void {
     this.ragdoll.hit(wound);
   }
@@ -142,12 +149,14 @@ export class SoldierView {
     const sprint = up && has(s.buttons, Button.Sprint) && speed > 4.6 && s.stance === Stance.Stand;
 
     this.raisedFor -= dt;
-    const raise = up && !sprint && (has(s.buttons, Button.Aim) || this.raisedFor > 0 || s.stance === Stance.Prone);
+    const raise = up && !sprint && !has(s.buttons, Button.Throw) && (has(s.buttons, Button.Aim) || this.raisedFor > 0 || s.stance === Stance.Prone);
     this.raised = damp(this.raised, raise ? 1 : 0, 11, dt);
     this.sprinting = damp(this.sprinting, sprint ? 1 : 0, 9, dt);
     this.side = damp(this.side, sideOf(s.buttons), 10, dt);
     this.reload = damp(this.reload, s.reloading ? 1 : 0, 9, dt);
     this.recoil = damp(this.recoil, 0, 16, dt);
+    this.windup = damp(this.windup, up && has(s.buttons, Button.Throw) ? 1 : 0, 14, dt);
+    this.tossedFor += dt;
     this.breath += dt;
     this.easeShape(dt, s, speed, sprint);
 
@@ -414,6 +423,14 @@ export class SoldierView {
       const cycle = 0.5 - 0.5 * Math.cos(this.breath * 5.2);
       const pouch = new THREE.Vector3(-this.side * 0.12, -0.1, -0.2).applyQuaternion(chest.q).add(chest.p);
       support.lerp(onWeapon(0, -0.1, -0.15).lerp(pouch, cycle), this.reload);
+    }
+
+    const swing = Math.max(0, 1 - this.tossedFor / 0.4);
+    if (this.windup > 0.01 || swing > 0) {
+      // The free arm draws back past the ear, then follows through.
+      const reach = (x: number, y: number, z: number) =>
+        new THREE.Vector3(-this.side * x, y, z).applyQuaternion(chest.q).add(chest.p);
+      support.lerp(reach(0.36, 0.52, 0.3), this.windup).lerp(reach(0.12, 0.38, -0.52), swing);
     }
 
     for (const k of ["R", "L"] as const) {

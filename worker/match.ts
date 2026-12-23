@@ -162,6 +162,7 @@ export class Match extends DurableObject<Env> {
       host: world.host,
       phase: world.phase,
       s: world.rows(),
+      g: world.grenadeRows(),
       e: world.takeEvents(),
       v: world.fleet.rows(),
     } satisfies Omit<Snapshot, keyof Personal>);

@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { boardable, poseOf, VehicleStatus } from "../shared/fleet";
+import { GRENADE_BLAST } from "../shared/grenade";
 import { createDesertMap, raycastWorld } from "../shared/map";
 import { aimDirection, angleDelta, damp, pointAlong } from "../shared/math";
-import { type GameEvent, isRoomCode, type Mode, type OwnState, type RosterEntry, type Team } from "../shared/protocol";
+import { type GameEvent, type GrenadeRow, isRoomCode, type Mode, type OwnState, type RosterEntry, type Team } from "../shared/protocol";
 import {
   type Body,
   Button,
@@ -22,6 +23,7 @@ import { isOverturned, seatPoint, VEHICLE_KINDS, VEHICLES } from "../shared/vehi
 import { cellBox, Scenery } from "../shared/scenery";
 import { Controls } from "./controls";
 import { Effects } from "./effects";
+import { GrenadeView } from "./grenades";
 import { Hud } from "./hud";
 import { DrivePredictor, quat } from "./driving";
 import { Connection } from "./net";
@@ -57,6 +59,7 @@ renderer.shadowMap.enabled = true;
 const hud = new Hud();
 const effects = new Effects(scene);
 const sound = new Sound();
+const grenades = new GrenadeView(scene, map);
 let net: Connection | null = null;
 let views: SoldierView[] = [];
 let states: SoldierState[] = [];
@@ -167,6 +170,9 @@ function onEvents(events: GameEvent[]): void {
       case "down":
         if (e.id === e.by) hud.addFeed(e.dead ? `${label(e.id)} died` : `${label(e.id)} went down`);
         else hud.addFeed(`${label(e.by)} ${e.dead ? "killed" : "downed"} ${label(e.id)}`);
+        break;
+      case "throw":
+        views[e.id]?.tossed();
         break;
       case "blast": {
         const at = new THREE.Vector3(e.at.x, e.at.y, e.at.z);
@@ -394,9 +400,12 @@ function frame(now: number): void {
   }
   const focus = alive ? own : camera.position;
   moveSun(sun, focus.x, focus.y, focus.z);
+  const throwing = alive && own.windup > 0 ? { ...own, yaw: controls.yaw, pitch: controls.pitch } : null;
+  const thrown = net?.grenades() ?? [];
+  grenades.update(dt, thrown, throwing, cars);
   effects.update(dt);
   updateEngine();
-  updateHud(alive ? own : null);
+  updateHud(alive ? own : null, thrown);
   orders.update(camera, alive ? sightLine(own) : null, states);
   renderer.render(scene, camera);
 }
@@ -414,7 +423,7 @@ function updateEngine(): void {
   sound.engine(best.volume, best.effort, best.deep, best.pan);
 }
 
-function updateHud(own: Body | null): void {
+function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   if (!net?.latest) return;
   const team = myTeam();
   const { s: rows, phase } = net.latest;
@@ -431,7 +440,8 @@ function updateHud(own: Body | null): void {
   hud.setBanner(
     phase === "playing" ? (own ? "" : "You're down. Waiting for a revive") : phase === `won${team}` ? "Area secured" : "Squad lost",
   );
-  hud.setPrompt(promptFor(own, mine));
+  const danger = own && thrown.some(([, x, , z]) => Math.hypot(x - own.x, z - own.z) < GRENADE_BLAST.radius + 1);
+  hud.setPrompt(danger ? "Grenade!" : promptFor(own, mine));
 }
 
 function promptFor(own: Body | null, mine: number | null): string {

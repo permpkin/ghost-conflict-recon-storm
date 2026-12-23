@@ -1,4 +1,5 @@
 import { Fleet } from "./fleet";
+import { type Grenade, GRENADE_BLAST, stepGrenade, throwGrenade } from "./grenade";
 import { applyImpact, isKnockedDown, type Push, RISE_TIME } from "./impact";
 import {
   type Box,
@@ -13,6 +14,7 @@ import {
 import { clamp, distance2d, pointAlong, turnToward, type Vec3 } from "./math";
 import {
   type GameEvent,
+  type GrenadeRow,
   type Mark,
   MAX_PLAYERS,
   type Mode,
@@ -135,6 +137,8 @@ export class World {
   private marks: (Mark & { team: Team; until: number })[] = [];
   private nextMark = 1;
   private events: GameEvent[] = [];
+  private grenades: { id: number; by: Soldier; body: Grenade }[] = [];
+  private nextGrenade = 1;
   private fuses: { tick: number; at: Vec3; by: Soldier }[] = [];
   private history: { tick: number; targets: Map<number, Target>; vehicles: Pose[] }[] = [];
 
@@ -304,6 +308,7 @@ export class World {
     // Leftover breaks belong to the scenery of the old round.
     this.events = [];
     this.fuses = [];
+    this.grenades = [];
     this.scenery.reset();
     this.fleet = new Fleet(this.map, this.soldiers, {
       hurt: (s, amount, by, push) => this.damage(s, amount, "body", by, push),
@@ -397,6 +402,7 @@ export class World {
       }
     }
     this.fleet.step();
+    this.stepGrenades();
     this.burnFuses();
     this.dropFinishedMarks();
     this.remember();
@@ -447,9 +453,12 @@ export class World {
     const busy = has(input.buttons, Button.Use) && !down && this.stepUse(s);
     if (!busy) s.useProgress = 0;
     const applied = busy ? { ...input, mx: 0, mz: 0, buttons: input.buttons & ~Button.Fire } : input;
-    const { fired } = stepBody(this.map, s.body, s.role, applied);
+    const { fired, thrown } = stepBody(this.map, s.body, s.role, applied);
     this.fleet.keepClear(s.body);
     if (fired) this.shoot(s, view);
+    if (thrown === null) return;
+    this.grenades.push({ id: this.nextGrenade++, by: s, body: throwGrenade(this.map, s.body, thrown) });
+    this.events.push({ k: "throw", id: s.id });
   }
 
   /** Helping a downed teammate comes before getting into a vehicle. */
@@ -570,6 +579,17 @@ export class World {
     }
   }
 
+  private stepGrenades(): void {
+    for (const g of this.grenades) stepGrenade(this.map, g.body, this.fleet.vehicles);
+    const due = this.grenades.filter((g) => g.body.fuse <= 0);
+    this.grenades = this.grenades.filter((g) => g.body.fuse > 0);
+    for (const g of due) this.explode(g.body.p, g.by, GRENADE_BLAST);
+  }
+
+  grenadeRows(): GrenadeRow[] {
+    return this.grenades.map(({ id, body: { p } }) => [id, round(p.x, 2), round(p.y, 2), round(p.z, 2)]);
+  }
+
   private burnFuses(): void {
     const due = this.fuses.filter((f) => f.tick <= this.tick);
     this.fuses = this.fuses.filter((f) => f.tick > this.tick);
@@ -633,7 +653,7 @@ export class World {
     s.bleedOut = BLEED_OUT_TICKS;
     s.useProgress = 0;
     this.fleet.eject(s);
-    Object.assign(s.body, { vx: 0, vz: 0, buttons: 0, lean: 0, twist: 0, tilt: 0, stagger: 0, knock: 0, coverX: 0, coverZ: 0 });
+    Object.assign(s.body, { vx: 0, vz: 0, buttons: 0, lean: 0, twist: 0, tilt: 0, stagger: 0, knock: 0, windup: 0, coverX: 0, coverZ: 0 });
     this.events.push({ k: "down", id: s.id, by: by.id, dead, zone });
   }
 

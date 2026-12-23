@@ -42,6 +42,8 @@ the round continues.
   follow the twisted gun. Enough push in a short time knocks a soldier down.
 - **Ragdoll:** `client/ragdoll.ts` shows the stumble, fall and get-up. It is visual only; the server
   decides who is down and for how long.
+- **Grenades:** `shared/grenade.ts` holds the fuse, blast, throw strength and bounces. The server flies each
+  grenade, and the client draws its aiming arc with the same function.
 - **Orders:** `client/orders.ts` handles follow, hold and "Go here!" markers. AI obeys them, and people
   only see the marker.
 

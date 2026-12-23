@@ -2,6 +2,7 @@ import { AI_INTERVAL, AiDirector } from "../shared/ai";
 import { angleDelta, lerp } from "../shared/math";
 import {
   type GameEvent,
+  type GrenadeRow,
   type Mode,
   type Mark,
   type OrderRow,
@@ -133,7 +134,7 @@ export class Connection {
     if (!this.latest || !this.isHost || this.phase !== "playing") return;
     // A hidden tab's timers slow down. Going quiet lets the server hand the AI to someone else.
     if (document.hidden && this.players.length > 1) return;
-    const inputs = this.ai.think(AI_INTERVAL, this.roster, this.latest.s, this.latest.orders, this.latest.v);
+    const inputs = this.ai.think(AI_INTERVAL, this.roster, this.latest.s, this.latest.orders, this.latest.v, this.latest.g);
     this.send({ t: "ai", i: inputs.map(({ id, input }) => [id, packInput(input)]) });
   }
 
@@ -143,20 +144,38 @@ export class Connection {
     return Math.max(0, Math.min(now, (this.latest?.tick ?? 0) + 2));
   }
 
-  /** Every soldier and vehicle at the current view time. */
-  sample(): { soldiers: SoldierState[]; cars: CarState[] } {
+  /** The two snapshots around the current view time, and how far between them it is. */
+  private bracket(): { a: Snapshot; b: Snapshot; t: number } | null {
     const view = this.viewTick;
     const list = this.snapshots;
-    if (list.length === 0) return { soldiers: [], cars: [] };
+    if (list.length === 0) return null;
     let i = list.length - 1;
     while (i > 0 && list[i].tick > view) i--;
     const a = list[i];
     const b = list[Math.min(i + 1, list.length - 1)];
     const t = b.tick > a.tick ? Math.min(1, Math.max(0, (view - a.tick) / (b.tick - a.tick))) : 0;
+    return { a, b, t };
+  }
+
+  /** Every soldier and vehicle at the current view time. */
+  sample(): { soldiers: SoldierState[]; cars: CarState[] } {
+    const now = this.bracket();
+    if (!now) return { soldiers: [], cars: [] };
+    const { a, b, t } = now;
     return {
       soldiers: a.s.map((row, k) => blend(row, b.s[k], t)),
       cars: a.v.map((row, k) => blendCar(row, b.v[k], t)),
     };
+  }
+
+  /** Grenades in the air or on the ground at the current view time. */
+  grenades(): GrenadeRow[] {
+    const now = this.bracket();
+    if (!now) return [];
+    return now.a.g.map((from) => {
+      const to = now.b.g.find((g) => g[0] === from[0]) ?? from;
+      return [from[0], lerp(from[1], to[1], now.t), lerp(from[2], to[2], now.t), lerp(from[3], to[3], now.t)];
+    });
   }
 
   sendInput(input: Input): void {

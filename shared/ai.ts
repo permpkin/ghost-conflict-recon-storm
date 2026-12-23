@@ -1,9 +1,11 @@
 import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
+import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } from "./grenade";
 import { type GameMap, hasLineOfSight } from "./map";
 import { aimAngles, angleDelta, distance2d, type Vec3 } from "./math";
 import { NavGrid, type Point } from "./nav";
 import {
   type GameEvent,
+  type GrenadeRow,
   type Order,
   type OrderRow,
   ORDERS,
@@ -82,6 +84,10 @@ interface Brain {
   wobble: number;
   /** Last press of the get in or out key, which needs a release in between. */
   rideAt: number;
+  grenades: number;
+  nextThrowAt: number;
+  /** A throw being wound up. */
+  throwing: { from: number; until: number; yaw: number; pitch: number } | null;
 }
 
 interface Skill {
@@ -115,6 +121,7 @@ export class AiDirector {
   private readonly brains = new Map<number, Brain>();
   private units: Unit[] = [];
   private cars: Car[] = [];
+  private grenades: readonly GrenadeRow[] = [];
   private now = 0;
   private plansLeft = 0;
 
@@ -169,6 +176,7 @@ export class AiDirector {
     rows: readonly SoldierRow[],
     orders: readonly OrderRow[],
     vehicles: readonly VehicleRow[] = [],
+    grenades: readonly GrenadeRow[] = [],
   ): { id: number; input: Input }[] {
     this.now += dt;
     this.plansLeft = 3;
@@ -189,6 +197,7 @@ export class AiDirector {
       fall: r[18],
     }));
     this.trackCars(vehicles);
+    this.grenades = grenades;
     const given = new Map(orders.map(([id, kind, by, x, z]) => [id, { kind: ORDERS[kind], by, x, z }]));
     const out: { id: number; input: Input }[] = [];
     for (const u of this.units) {
@@ -244,6 +253,9 @@ export class AiDirector {
         lookYaw: null,
         wobble: this.random() * 100,
         rideAt: -Infinity,
+        grenades: 2,
+        nextThrowAt: this.now + 4 + this.random() * 8,
+        throwing: null,
       };
       this.brains.set(u.id, b);
     }
@@ -261,10 +273,28 @@ export class AiDirector {
     // Nobody sees or shoots much while flat on the ground.
     if (u.knock > 0) return input(STILL, u.yaw, 0, Stance.Stand, 0);
     const car = this.cars.find((c) => c.seats.includes(u.id));
-    if (car) return this.rideAlong(u, b, car, skill, order);
+    if (car) {
+      b.throwing = null;
+      return this.rideAlong(u, b, car, skill, order);
+    }
+    const escape = this.flee(u);
+    if (escape) {
+      b.throwing = null;
+      return escape;
+    }
+    if (b.throwing) {
+      const { from, until, yaw, pitch } = b.throwing;
+      if (this.now < until) return input(STILL, yaw, pitch, Stance.Stand, this.now >= from ? Button.Throw : 0);
+      b.throwing = null;
+      return input(STILL, yaw, pitch, Stance.Stand, 0);
+    }
     const lift = order.kind === "follow" ? this.findLift(u) : null;
     if (lift) return this.climbIn(u, b, lift);
     const enemy = this.spot(u, b, skill);
+    const mark = enemy ?? b.lead;
+    if (mark && b.nextThrowAt < this.now && this.windUp(u, b, mark)) {
+      return input(STILL, b.throwing!.yaw, b.throwing!.pitch, Stance.Stand, 0);
+    }
     if (enemy) return this.fight(u, b, enemy, skill, order);
     if (b.cover && b.lead && this.now - b.leadAt < COVER_PATIENCE && distance2d(u, b.cover) < 1) {
       const stale = this.now - b.leadAt > 2 && this.shouldPush(u, b, distance2d(u, b.lead), order);
@@ -388,6 +418,48 @@ export class AiDirector {
       }
     }
     return best;
+  }
+
+  // -- Grenades --------------------------------------------------------------
+
+  /** Run from the nearest grenade that could reach us. */
+  private flee(u: Unit): Input | null {
+    for (const [, x, y, z] of this.grenades) {
+      const d = distance2d(u, { x, z });
+      // One still flying overhead is on its way to somebody else.
+      if (d > GRENADE_BLAST.radius || y - u.y > 0.9 || u.y - y > 3) continue;
+      if (!hasLineOfSight(this.map, { x, y: y + 0.4, z }, chestOf(u))) continue;
+      let away = headingTo({ x, z }, u);
+      // Turn aside when something blocks the straight way out.
+      for (const turn of [0, 0.7, -0.7, 1.4, -1.4]) {
+        const to = { x: u.x - Math.sin(away + turn) * 3, z: u.z - Math.cos(away + turn) * 3 };
+        if (!this.nav.walkable(u, to)) continue;
+        away += turn;
+        break;
+      }
+      return input({ mx: 0, mz: 1 }, away, 0, Stance.Stand, Button.Sprint);
+    }
+    return null;
+  }
+
+  /** Start a throw that lands near `at`, if that is in range and safe for our side. */
+  private windUp(u: Unit, b: Brain, at: Point): boolean {
+    const d = distance2d(u, at);
+    b.nextThrowAt = this.now + 1;
+    if (b.grenades === 0 || d < 11 || d > 27 || this.random() > 0.2) return false;
+    if (this.units.some((o) => o.team === u.team && o.life !== Life.Dead && distance2d(o, at) < 10)) return false;
+    // The AI holds in tenths of a second, so pick the shortest hold that reaches and adjust the angle.
+    for (let held = AI_INTERVAL; held <= FULL_WINDUP + 0.01; held += AI_INTERVAL) {
+      const reach = (GRENADE_GRAVITY * d) / throwSpeed(held) ** 2;
+      if (reach > 0.95) continue;
+      const angle = Math.PI / 2 - Math.asin(reach) / 2;
+      const yaw = headingTo(u, at) + (this.random() - 0.5) * 0.08;
+      b.throwing = { from: this.now + 0.4, until: this.now + 0.4 + held, yaw, pitch: angle - THROW_LIFT };
+      b.grenades--;
+      b.nextThrowAt = this.now + 12 + this.random() * 10;
+      return true;
+    }
+    return false;
   }
 
   // -- Behaviours ------------------------------------------------------------
