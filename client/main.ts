@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { boardable, poseOf, VehicleStatus } from "../shared/fleet";
 import { GRENADE_BLAST } from "../shared/grenade";
-import { type GameMap, raycastWorld } from "../shared/map";
+import { type GameMap, raycastWorld, terrainHeight } from "../shared/map";
 import { buildMap } from "../shared/map-build";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
 import { aimDirection, angleDelta, damp, pointAlong } from "../shared/math";
@@ -35,6 +35,7 @@ import { cellBox, Scenery } from "../shared/scenery";
 import { Board } from "./board";
 import { Controls } from "./controls";
 import { Effects } from "./effects";
+import { GlassShards } from "./glass";
 import { GrenadeView } from "./grenades";
 import { Hud } from "./hud";
 import { DrivePredictor, quat } from "./driving";
@@ -103,6 +104,7 @@ interface Stage {
   scenery: Scenery;
   sceneryView: SceneryView;
   effects: Effects;
+  glass: GlassShards;
   grenades: GrenadeView;
   predictor: Predictor;
   driver: DrivePredictor;
@@ -124,6 +126,7 @@ function openStage(map: GameMap): Stage {
     scenery,
     sceneryView,
     effects: new Effects(scene),
+    glass: new GlassShards(scene, (x, z) => terrainHeight(map, x, z)),
     grenades: new GrenadeView(scene, map),
     predictor: new Predictor(map, (id) => roster(id)?.role ?? "assault"),
     driver: new DrivePredictor(scenery),
@@ -141,7 +144,7 @@ function openStage(map: GameMap): Stage {
 const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, scenery, sceneryView, effects, grenades, predictor, driver, orders } = openStage(
+let { map, scene, sun, scenery, sceneryView, effects, glass, grenades, predictor, driver, orders } = openStage(
   buildMap(BUILT_IN[firstMap]()),
 );
 
@@ -150,7 +153,7 @@ function changeMap(next: GameMap): void {
   orders.reset();
   sceneryView.debris.dispose();
   disposeScene(scene);
-  ({ map, scene, sun, scenery, sceneryView, effects, grenades, predictor, driver, orders } = openStage(next));
+  ({ map, scene, sun, scenery, sceneryView, effects, glass, grenades, predictor, driver, orders } = openStage(next));
 }
 
 // -- Network events ------------------------------------------------------------
@@ -456,6 +459,7 @@ function frame(now: number): void {
   const thrown = net?.grenades() ?? [];
   grenades.update(dt, thrown, throwing, cars);
   effects.update(dt);
+  glass.update(dt);
   updateEngine();
   updateHud(alive ? own : null, thrown);
   orders.update(camera, alive ? sightLine(own) : null, states);

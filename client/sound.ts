@@ -76,6 +76,12 @@ export class Sound {
     this.burst(heavy ? { tone: 520, length: 0.5, gain: 0.4 } : { tone: 1700, length: 0.2, gain: 0.3 }, distance, pan);
   }
 
+  /** A window coming down: a crack, then a tinkle. */
+  glass(distance: number, pan: number): void {
+    this.burst({ tone: 5200, length: 0.12, gain: 0.35 }, distance, pan);
+    this.burst({ tone: 9000, length: 0.55, gain: 0.16 }, distance, pan);
+  }
+
   private burst(v: Voice, distance: number, pan: number): void {
     const c = this.context;
     if (!c || !this.noise || distance > 160) return;
