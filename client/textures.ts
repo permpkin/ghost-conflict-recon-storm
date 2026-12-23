@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { Biome, TreeKind } from "../shared/map";
 import { seededRandom } from "../shared/math";
 
 type Paint = (g: CanvasRenderingContext2D, size: number, random: () => number) => void;
@@ -37,16 +38,30 @@ const speckle = (g: CanvasRenderingContext2D, size: number, random: () => number
   g.putImageData(img, 0, 0);
 };
 
-export const groundTexture = () =>
+interface Soil {
+  base: string;
+  dark: string;
+  light: string;
+  cracks: string;
+}
+const SOIL: Record<Biome, Soil> = {
+  desert: { base: "#b39263", dark: "rgb(140 108 68 / 0.22)", light: "rgb(208 176 124 / 0.2)", cracks: "rgb(84 60 36 / 0.42)" },
+  forest: { base: "#565438", dark: "rgb(52 40 24 / 0.34)", light: "rgb(98 106 58 / 0.3)", cracks: "rgb(38 30 18 / 0.3)" },
+  swamp: { base: "#4d4a34", dark: "rgb(34 30 20 / 0.36)", light: "rgb(84 92 54 / 0.3)", cracks: "rgb(28 26 18 / 0.24)" },
+  city: { base: "#6e6c67", dark: "rgb(58 56 52 / 0.24)", light: "rgb(132 128 120 / 0.2)", cracks: "rgb(44 42 40 / 0.5)" },
+};
+
+export const groundTexture = (biome: Biome) =>
   texture(256, 3, (g, s, r) => {
-    g.fillStyle = "#b39263";
+    const { base, dark, light, cracks } = SOIL[biome];
+    g.fillStyle = base;
     g.fillRect(0, 0, s, s);
     for (let i = 0; i < 70; i++) {
-      g.fillStyle = r() < 0.5 ? "rgb(140 108 68 / 0.22)" : "rgb(208 176 124 / 0.2)";
+      g.fillStyle = r() < 0.5 ? dark : light;
       blob(g, s, r() * s, r() * s, 8 + r() * 26, 5 + r() * 16, r() * 3);
     }
-    // Cracked, dry earth.
-    g.strokeStyle = "rgb(84 60 36 / 0.42)";
+    // Cracked earth, roots or broken paving.
+    g.strokeStyle = cracks;
     for (let i = 0; i < 46; i++) {
       let x = r() * s;
       let y = r() * s;
@@ -63,6 +78,68 @@ export const groundTexture = () =>
       g.stroke();
     }
     speckle(g, s, r, 34);
+  });
+
+/** Runs along the strip, with a worn centre line. */
+export const roadTexture = () =>
+  texture(128, 61, (g, s, r) => {
+    g.fillStyle = "#454546";
+    g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 26; i++) {
+      g.fillStyle = r() < 0.5 ? "rgb(30 30 32 / 0.3)" : "rgb(96 94 90 / 0.22)";
+      blob(g, s, r() * s, r() * s, 5 + r() * 16, 4 + r() * 18, r() * 3);
+    }
+    g.fillStyle = "rgb(178 170 140 / 0.6)";
+    g.fillRect(s / 2 - 2, 0, 4, s * 0.55);
+    speckle(g, s, r, 30);
+  });
+
+/** Faint streaks on water, tinted by its material. */
+export const rippleTexture = (repeat: number) =>
+  texture(
+    128,
+    73,
+    (g, s, r) => {
+      g.fillStyle = "#c8c8c8";
+      g.fillRect(0, 0, s, s);
+      for (let i = 0; i < 60; i++) {
+        g.fillStyle = r() < 0.5 ? "rgb(255 255 255 / 0.3)" : "rgb(120 120 120 / 0.25)";
+        blob(g, s, r() * s, r() * s, 6 + r() * 18, 0.6 + r() * 1.4, (r() - 0.5) * 0.3);
+      }
+    },
+    repeat,
+  );
+
+/** Stained panels with joints. */
+export const concreteTexture = () =>
+  texture(128, 67, (g, s, r) => {
+    g.fillStyle = "#85827a";
+    g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 26; i++) {
+      g.fillStyle = r() < 0.6 ? "rgb(58 56 52 / 0.18)" : "rgb(156 152 142 / 0.2)";
+      blob(g, s, r() * s, r() * s, 3 + r() * 10, 8 + r() * 26, 0);
+    }
+    g.fillStyle = "rgb(48 46 44 / 0.6)";
+    g.fillRect(0, 0, s, 2);
+    g.fillRect(0, 0, 2, s);
+    speckle(g, s, r, 22);
+  });
+
+/** Dark stacked logs. */
+export const timberTexture = () =>
+  texture(128, 71, (g, s, r) => {
+    for (let y = 0; y < s; y += 16) {
+      const shade = r() * 18;
+      g.fillStyle = `rgb(${84 + shade} ${66 + shade} ${46 + shade * 0.8})`;
+      g.fillRect(0, y, s, 16);
+      g.fillStyle = "rgb(24 18 12 / 0.75)";
+      g.fillRect(0, y + 13, s, 3);
+      g.fillStyle = "rgb(132 110 78 / 0.3)";
+      g.fillRect(0, y + 2, s, 3);
+      g.fillStyle = "rgb(44 32 20 / 0.4)";
+      for (let i = 0; i < 5; i++) g.fillRect(r() * s, y + r() * 12, 14 + r() * 40, 1);
+    }
+    speckle(g, s, r, 24);
   });
 
 export const wallTexture = () =>
@@ -136,9 +213,9 @@ export const sandbagTexture = () =>
     speckle(g, s, r, 22);
   });
 
-export const rockTexture = () =>
+export const rockTexture = (biome: Biome) =>
   texture(128, 23, (g, s, r) => {
-    g.fillStyle = "#8d7150";
+    g.fillStyle = { desert: "#8d7150", forest: "#73746a", swamp: "#5f6454", city: "#7c7a75" }[biome];
     g.fillRect(0, 0, s, s);
     for (let i = 0; i < 60; i++) {
       g.fillStyle = r() < 0.55 ? "rgb(78 58 38 / 0.28)" : "rgb(186 156 112 / 0.24)";
@@ -220,12 +297,24 @@ export const camoTexture = (name: CamoName) =>
     speckle(g, s, r, 20);
   });
 
-/** Transparent card: "grass" tufts for the ground, "frond" for palm crowns. */
-export function plantTexture(kind: "grass" | "frond"): THREE.CanvasTexture {
-  const t = texture(64, kind === "grass" ? 37 : 41, (g, s, r) => {
-    if (kind === "grass") {
+const GRASS: Record<Biome, readonly string[]> = {
+  desert: ["#8d7c45", "#6f6636", "#a8955a"],
+  forest: ["#5c6a34", "#48562a", "#7a7c44"],
+  swamp: ["#626a34", "#4a5128", "#83804a"],
+  city: ["#6c6c48", "#585a3c", "#807c56"],
+};
+
+const cutout = (t: THREE.CanvasTexture) => {
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+};
+
+/** Transparent card of grass tufts. */
+export const grassTexture = (biome: Biome) =>
+  cutout(
+    texture(64, 37, (g, s, r) => {
       for (let i = 0; i < 26; i++) {
-        g.strokeStyle = ["#8d7c45", "#6f6636", "#a8955a"][i % 3];
+        g.strokeStyle = GRASS[biome][i % 3];
         g.lineWidth = 1.5;
         g.beginPath();
         const x = s / 2 + (r() - 0.5) * 18;
@@ -233,26 +322,94 @@ export function plantTexture(kind: "grass" | "frond"): THREE.CanvasTexture {
         g.quadraticCurveTo(x, s * 0.5, x + (r() - 0.5) * 54, 6 + r() * 26);
         g.stroke();
       }
-      return;
-    }
-    g.lineWidth = 3;
+    }),
+  );
+
+const LEAVES: Record<TreeKind, (g: CanvasRenderingContext2D, s: number, r: () => number) => void> = {
+  /** One frond, stem along the middle. */
+  palm(g, s) {
+    g.lineWidth = 6;
     g.strokeStyle = "#5d5a30";
     g.beginPath();
     g.moveTo(0, s / 2);
     g.lineTo(s, s / 2);
     g.stroke();
-    g.lineWidth = 2.5;
-    for (let x = 4; x < s; x += 4) {
-      const len = Math.sin((x / s) * Math.PI) * 24 + 5;
-      g.strokeStyle = x % 8 ? "#5c6433" : "#454d28";
+    g.lineWidth = 5;
+    for (let x = 8; x < s; x += 8) {
+      const len = Math.sin((x / s) * Math.PI) * 48 + 10;
+      g.strokeStyle = x % 16 ? "#5c6433" : "#454d28";
       for (const side of [-1, 1]) {
         g.beginPath();
         g.moveTo(x, s / 2);
-        g.lineTo(x + 9, s / 2 + side * len);
+        g.lineTo(x + 18, s / 2 + side * len);
         g.stroke();
       }
     }
-  });
-  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
-  return t;
-}
+  },
+  /** Whole tree from the side: tiers of drooping branches. */
+  pine(g, s, r) {
+    for (let y = 4; y < s; y += 3) {
+      const tier = (y % 17) / 17;
+      const reach = (y / s) * s * 0.5 * (0.5 + tier * 0.5);
+      for (const side of [-1, 1]) {
+        for (let k = 0; k < 3; k++) {
+          const len = reach * (0.5 + r() * 0.5);
+          g.strokeStyle = ["#2f3d26", "#3c4c2e", "#26321f", "#4a5a36"][Math.floor(r() * 4)];
+          g.lineWidth = 2 + r() * 2;
+          g.beginPath();
+          g.moveTo(s / 2, y - 3);
+          g.quadraticCurveTo(s / 2 + side * len * 0.6, y, s / 2 + side * len, y + 4 + r() * 5);
+          g.stroke();
+        }
+      }
+    }
+  },
+  /** A clump of leaves with ragged edges. */
+  oak(g, s, r) {
+    for (let i = 0; i < 520; i++) {
+      const a = r() * 6.28;
+      const d = Math.sqrt(r()) * s * 0.45;
+      g.fillStyle = ["#46522c", "#38431f", "#566234", "#2c361b", "#666f3e"][Math.floor(r() * 5)];
+      g.beginPath();
+      g.ellipse(s / 2 + Math.cos(a) * d, s / 2 + Math.sin(a) * d * 0.9, 4 + r() * 4, 2 + r() * 2.5, r() * 3, 0, 6.3);
+      g.fill();
+    }
+  },
+  /** Flat sprays of leaves with moss hanging from them. */
+  cypress(g, s, r) {
+    for (let i = 0; i < 46; i++) {
+      const y = 8 + r() * s * 0.5;
+      const x = s / 2 + (r() - 0.5) * (s * 0.35 + y);
+      g.fillStyle = ["#4a5534", "#3b4529", "#5a6340"][i % 3];
+      g.beginPath();
+      g.ellipse(x, y, 7 + r() * 9, 3 + r() * 3, (r() - 0.5) * 0.6, 0, 6.3);
+      g.fill();
+      g.strokeStyle = r() < 0.5 ? "#7d8464" : "#666d50";
+      g.lineWidth = 1.5 + r();
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + (r() - 0.5) * 6, y + 14 + r() * 40);
+      g.stroke();
+    }
+  },
+  /** Bare forked branches. */
+  dead(g, s, r) {
+    g.strokeStyle = "#4a3f33";
+    g.lineCap = "round";
+    const branch = (x: number, y: number, a: number, len: number, width: number) => {
+      const [tx, ty] = [x + Math.cos(a) * len, y - Math.sin(a) * len];
+      g.lineWidth = width;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(tx, ty);
+      g.stroke();
+      if (width < 1.4) return;
+      const forks = 2 + Math.floor(r() * 2);
+      for (let i = 0; i < forks; i++) branch(tx, ty, a + (r() - 0.5) * 1.9, len * (0.6 + r() * 0.25), width * 0.62);
+    };
+    for (const a of [1.57, 0.9, 2.3]) branch(s / 2, s, a, s * 0.27, 6);
+  },
+};
+
+/** Transparent card for a tree's crown. */
+export const leafTexture = (kind: TreeKind) => cutout(texture(128, 41, LEAVES[kind]));

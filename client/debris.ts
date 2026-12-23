@@ -56,6 +56,7 @@ export class Debris {
   private readonly cars: RAPIER.RigidBody[] = [];
   private readonly waiting: (() => void)[] = [];
   private owed = 0;
+  private disposed = false;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -80,6 +81,7 @@ export class Debris {
   async start(): Promise<void> {
     const { default: physics } = await import("@dimforge/rapier3d-compat");
     await physics.init();
+    if (this.disposed) return;
     this.physics = physics;
     this.world = new physics.World({ x: 0, y: -9.81, z: 0 });
     this.world.timestep = STEP;
@@ -92,9 +94,17 @@ export class Debris {
     for (const run of this.waiting.splice(0)) run();
   }
 
+  /** Free the physics world. The scene frees the meshes. */
+  dispose(): void {
+    this.disposed = true;
+    this.waiting.length = 0;
+    this.world?.free();
+    this.world = null;
+  }
+
   private whenReady(run: () => void): void {
     if (this.world) run();
-    else this.waiting.push(run);
+    else if (!this.disposed) this.waiting.push(run);
   }
 
   /** Tell the simulation which parts of an object still stand. */

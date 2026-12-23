@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { AiDirector } from "../shared/ai";
 import { applyImpact, stepImpact } from "../shared/impact";
-import { createDesertMap, terrainHeight } from "../shared/map";
+import { terrainHeight } from "../shared/map";
+import { createDesertMap } from "../shared/maps";
 import { aimAngles, seededRandom } from "../shared/math";
 import { NavGrid } from "../shared/nav";
 import { type GameEvent, packInput, parseClientMessage } from "../shared/protocol";

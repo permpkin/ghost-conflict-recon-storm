@@ -392,7 +392,7 @@ export class AiDirector {
       const d = distance2d(u, o);
       const known = b.target === o.id;
       // Low stances and distance make soldiers harder to notice.
-      const visible = skill.sight * (known ? 1.25 : [1, 0.8, 0.5][o.stance]);
+      const visible = skill.sight * this.map.sight * (known ? 1.25 : [1, 0.8, 0.5][o.stance]);
       if (d > visible || d > bestD) continue;
       const alert = known || b.lead !== null || d < 6;
       const off = Math.abs(angleDelta(u.yaw, headingTo(u, o)));

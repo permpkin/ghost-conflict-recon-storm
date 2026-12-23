@@ -3,12 +3,13 @@ import { type Grenade, GRENADE_BLAST, stepGrenade, throwGrenade } from "./grenad
 import { applyImpact, isKnockedDown, type Push, RISE_TIME } from "./impact";
 import {
   type Box,
-  createDesertMap,
   type GameMap,
   hasLineOfSight,
+  MAX_WADE,
   raycastWorld,
   standingHeight,
   terrainHeight,
+  waterDepth,
   type WorldHit,
 } from "./map";
 import { clamp, distance2d, pointAlong, turnToward, type Vec3 } from "./math";
@@ -50,6 +51,7 @@ import {
   RIDER_CAMERA_RISE,
   sightOrigin,
   SQUAD_ROLES,
+  SQUAD_SPACING,
   Stance,
   stepBody,
   type Target,
@@ -72,6 +74,8 @@ const REVIVE_SECONDS = { medic: 2.5, other: 6 };
 const HEAL_PER_SECOND = 22;
 const VEHICLE_BLAST: Blast = { radius: 8, power: 1000, damage: 160 };
 const DRUM_BLAST: Blast = { radius: 6, power: 1000, damage: 150 };
+/** How far a single placed enemy strolls from their spot. */
+const GUARD_RADIUS = 4;
 const MARK_TICKS = 20 * TICK_RATE;
 /** Keeps clear of the map edge, which AI can't walk on. */
 const MARK_MARGIN = 6;
@@ -145,7 +149,7 @@ export class World {
   constructor(
     readonly mode: Mode,
     private readonly random: () => number = Math.random,
-    map: GameMap = createDesertMap(),
+    map: GameMap,
   ) {
     // Damage belongs to this match, so never share the list of solids.
     this.map = { ...map };
@@ -348,7 +352,7 @@ export class World {
   private addSquad(team: Team): void {
     const spawn = this.map.spawns[team];
     SQUAD_ROLES.forEach((role, i) =>
-      this.addSoldier(team, role, SQUAD_NAMES[team][i], spawn.x + (i - 1.5) * 1.8, spawn.z, spawn.yaw),
+      this.addSoldier(team, role, SQUAD_NAMES[team][i], spawn.x + (i - 1.5) * SQUAD_SPACING, spawn.z, spawn.yaw),
     );
   }
 
@@ -356,12 +360,18 @@ export class World {
     for (const { x, z, radius, count } of this.map.zones) {
       for (let i = 0; i < count; i++) {
         const at = this.openSpot(x, z, radius);
-        const roll = this.random();
-        const role: Role = roll < 0.65 ? "assault" : roll < 0.85 ? "gunner" : "sniper";
-        const s = this.addSoldier(1, role, "Hostile", at.x, at.z, this.random() * Math.PI * 2);
+        const s = this.addSoldier(1, this.enemyRole(), "Hostile", at.x, at.z, this.random() * Math.PI * 2);
         s.zone = { x, z, radius };
       }
     }
+    for (const { x, z, yaw } of this.map.guards) {
+      this.addSoldier(1, this.enemyRole(), "Hostile", x, z, yaw).zone = { x, z, radius: GUARD_RADIUS };
+    }
+  }
+
+  private enemyRole(): Role {
+    const roll = this.random();
+    return roll < 0.65 ? "assault" : roll < 0.85 ? "gunner" : "sniper";
   }
 
   private openSpot(cx: number, cz: number, radius: number): { x: number; z: number } {
@@ -373,7 +383,9 @@ export class World {
       const blocked = this.map.boxes.some(
         (b) => b.kind !== "roof" && Math.abs(x - b.x) < b.hx + 0.6 && Math.abs(z - b.z) < b.hz + 0.6,
       );
-      if (!blocked) return { x, z };
+      const edge = this.map.size / 2 - MARK_MARGIN;
+      const outside = Math.abs(x) > edge || Math.abs(z) > edge || waterDepth(this.map, x, z) > MAX_WADE / 2;
+      if (!blocked && !outside) return { x, z };
     }
     return { x: cx, z: cz };
   }

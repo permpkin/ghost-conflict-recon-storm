@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import { boardable, poseOf, VehicleStatus } from "../shared/fleet";
 import { GRENADE_BLAST } from "../shared/grenade";
-import { createDesertMap, raycastWorld } from "../shared/map";
+import { type GameMap, raycastWorld } from "../shared/map";
+import { buildMap } from "../shared/map-build";
+import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
 import { aimDirection, angleDelta, damp, pointAlong } from "../shared/math";
 import { type GameEvent, type GrenadeRow, isRoomCode, type Mode, type OwnState, type RosterEntry, type Team } from "../shared/protocol";
 import {
@@ -29,7 +31,8 @@ import { DrivePredictor, quat } from "./driving";
 import { Connection } from "./net";
 import { SquadOrders } from "./orders";
 import { Predictor } from "./prediction";
-import { buildScene, moveSun } from "./scene";
+import { fetchMap, fillMapMenu } from "./maps";
+import { buildScene, disposeScene, moveSun } from "./scene";
 import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
 import { Sound } from "./sound";
@@ -40,26 +43,17 @@ const BASE_FOV = 58;
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 const menu = document.querySelector<HTMLFormElement>("#menu")!;
 const nameField = document.querySelector<HTMLInputElement>("#name")!;
+const mapField = document.querySelector<HTMLSelectElement>("#map")!;
 const roomField = document.querySelector<HTMLInputElement>("#room")!;
 const notice = document.querySelector<HTMLElement>("#notice")!;
 
-const map = createDesertMap();
-const { scene, sun } = buildScene(map);
-const scenery = new Scenery(map);
-const sceneryView = new SceneryView(scene, scenery);
-sceneryView.debris.start().catch((error: unknown) => {
-  // The match still works: damage is decided by the server, only the loose pieces are missing.
-  console.error("Debris physics didn't load", error);
-});
 const camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.08, 900);
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
 
 const hud = new Hud();
-const effects = new Effects(scene);
 const sound = new Sound();
-const grenades = new GrenadeView(scene, map);
 let net: Connection | null = null;
 let views: SoldierView[] = [];
 let states: SoldierState[] = [];
@@ -70,8 +64,6 @@ let owed = 0;
 let lastFrame = performance.now();
 
 const roster = (id: number): RosterEntry | undefined => net?.roster[id];
-const predictor = new Predictor(map, (id) => roster(id)?.role ?? "assault");
-const driver = new DrivePredictor(scenery);
 const myTeam = (): Team => net?.players.find((p) => p.id === net?.you)?.team ?? 0;
 
 const controls = new Controls(canvas, {
@@ -92,14 +84,63 @@ const controls = new Controls(canvas, {
   scroll: (direction) => orders.scroll(direction),
 });
 
-const orders = new SquadOrders(scene, {
-  map,
-  net: () => net,
-  mine: () => predictor.soldier,
-  team: () => myTeam(),
-  name: (id) => label(id),
-  alert: () => sound.ping(),
-});
+/** Everything that belongs to one map. */
+interface Stage {
+  map: GameMap;
+  scene: THREE.Scene;
+  sun: THREE.DirectionalLight;
+  scenery: Scenery;
+  sceneryView: SceneryView;
+  effects: Effects;
+  grenades: GrenadeView;
+  predictor: Predictor;
+  driver: DrivePredictor;
+  orders: SquadOrders;
+}
+
+function openStage(map: GameMap): Stage {
+  const { scene, sun } = buildScene(map);
+  const scenery = new Scenery(map);
+  const sceneryView = new SceneryView(scene, scenery);
+  sceneryView.debris.start().catch((error: unknown) => {
+    // The match still works: damage is decided by the server, only the loose pieces are missing.
+    console.error("Debris physics didn't load", error);
+  });
+  return {
+    map,
+    scene,
+    sun,
+    scenery,
+    sceneryView,
+    effects: new Effects(scene),
+    grenades: new GrenadeView(scene, map),
+    predictor: new Predictor(map, (id) => roster(id)?.role ?? "assault"),
+    driver: new DrivePredictor(scenery),
+    orders: new SquadOrders(scene, {
+      map,
+      net: () => net,
+      mine: () => predictor.soldier,
+      team: () => myTeam(),
+      name: (id) => label(id),
+      alert: () => sound.ping(),
+    }),
+  };
+}
+
+const query = new URLSearchParams(location.search);
+const linkedMap = query.get("map");
+const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
+let { map, scene, sun, scenery, sceneryView, effects, grenades, predictor, driver, orders } = openStage(
+  buildMap(BUILT_IN[firstMap]()),
+);
+
+function changeMap(next: GameMap): void {
+  clearViews();
+  orders.reset();
+  sceneryView.debris.dispose();
+  disposeScene(scene);
+  ({ map, scene, sun, scenery, sceneryView, effects, grenades, predictor, driver, orders } = openStage(next));
+}
 
 // -- Network events ------------------------------------------------------------
 
@@ -499,13 +540,16 @@ function showMenu(message: string): void {
   document.exitPointerLock();
 }
 
-function join(mode: Mode, room: string, name: string): void {
+function join(mode: Mode, room: string, name: string, mapId: string): void {
   net?.close();
   notice.textContent = "";
   const connection: Connection = new Connection(
-    scenery,
-    { mode, room, name },
+    { mode, room, name, map: mapId },
     {
+      map(file) {
+        changeMap(buildMap(file));
+        return scenery;
+      },
       roster: onRoster,
       own: onOwn,
       events: onEvents,
@@ -524,13 +568,28 @@ function join(mode: Mode, room: string, name: string): void {
   hud.show(true);
   controls.enabled = true;
   controls.stance = Stance.Stand;
-  history.replaceState(null, "", `?room=${room}&mode=${mode}`);
+  history.replaceState(null, "", `?${new URLSearchParams({ room, mode, map: mapId })}`);
 }
 
-const query = new URLSearchParams(location.search);
 roomField.value = query.get("room")?.toUpperCase() ?? randomRoom();
 nameField.value = localStorage.getItem("name") ?? "";
 if (query.get("mode") === "versus") menu.querySelector<HTMLInputElement>('[value="versus"]')!.checked = true;
+
+fillMapMenu(mapField, linkedMap).catch((error: unknown) => {
+  console.error("Couldn't list saved maps", error);
+  notice.textContent = "Saved maps couldn't be loaded. The built-in maps still work.";
+});
+/** Show the chosen map behind the menu. */
+async function previewMap(): Promise<void> {
+  const id = mapField.value;
+  try {
+    const file = await fetchMap(id);
+    if (!net && mapField.value === id) changeMap(buildMap(file));
+  } catch (error) {
+    notice.textContent = error instanceof Error ? error.message : "That map couldn't be loaded";
+  }
+}
+mapField.addEventListener("change", () => void previewMap());
 
 menu.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -542,7 +601,7 @@ menu.addEventListener("submit", (e) => {
   localStorage.setItem("name", nameField.value);
   sound.unlock();
   controls.capture();
-  join(new FormData(menu).get("mode") === "versus" ? "versus" : "coop", room, nameField.value);
+  join(new FormData(menu).get("mode") === "versus" ? "versus" : "coop", room, nameField.value, mapField.value);
 });
 
 function resize(): void {
@@ -560,7 +619,11 @@ if (import.meta.env.DEV) {
     debug: {
       get net() { return net; },
       get cars() { return carViews; },
-      controls, predictor, renderer, camera, scene, scenery, sceneryView,
+      get predictor() { return predictor; },
+      get scene() { return scene; },
+      get scenery() { return scenery; },
+      get sceneryView() { return sceneryView; },
+      controls, renderer, camera,
     },
   });
 }

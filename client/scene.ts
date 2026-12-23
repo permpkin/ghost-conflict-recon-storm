@@ -1,20 +1,25 @@
 import * as THREE from "three";
-import { type GameMap, terrainHeight } from "../shared/map";
-import { seededRandom } from "../shared/math";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { type Biome, type GameMap, terrainHeight, waterDepth } from "../shared/map";
+import { clamp, lerp, seededRandom } from "../shared/math";
+import { type Atmosphere, atmosphere } from "./atmosphere";
 import { cardGeometry } from "./scenery-view";
-import { groundTexture, plantTexture } from "./textures";
-
-const HAZE = 0xd9a878;
-const SUN_OFFSET = new THREE.Vector3(-42, 38, -30);
+import { grassTexture, groundTexture, leafTexture, rippleTexture, roadTexture } from "./textures";
 
 /** Ground, sky, plants and light for one map. SceneryView draws everything solid. */
 export function buildScene(map: GameMap): { scene: THREE.Scene; sun: THREE.DirectionalLight } {
+  const air = atmosphere(map.biome, map.hour);
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(HAZE);
-  scene.fog = new THREE.Fog(HAZE, 22, 150);
-  scene.add(sky(), terrain(map), new THREE.HemisphereLight(0xf2cfa6, 0x7a5c3c, 1.5));
+  scene.background = air.haze;
+  scene.fog = new THREE.Fog(air.haze, air.near, air.far);
+  scene.add(sky(air), terrain(map), new THREE.HemisphereLight(air.sky, air.ground, air.fill));
+  if (map.roads.length > 0) scene.add(roads(map));
+  if (map.water !== null) scene.add(water(map, map.water, air));
+  const line = treeLine(map);
+  if (line) scene.add(line);
 
-  const sun = new THREE.DirectionalLight(0xffd3a0, 2.5);
+  const sun = new THREE.DirectionalLight(air.sun, air.sunPower);
+  sun.userData.offset = air.toSun;
   sun.castShadow = true;
   sun.shadow.mapSize.setScalar(1024);
   sun.shadow.bias = -0.0008;
@@ -33,30 +38,41 @@ export function buildScene(map: GameMap): { scene: THREE.Scene; sun: THREE.Direc
 export function moveSun(sun: THREE.DirectionalLight, x: number, y: number, z: number): void {
   const snap = 2;
   sun.target.position.set(Math.round(x / snap) * snap, y, Math.round(z / snap) * snap);
-  sun.position.copy(sun.target.position).add(SUN_OFFSET);
+  sun.position.copy(sun.target.position).add(sun.userData.offset as THREE.Vector3);
   sun.target.updateMatrixWorld();
 }
 
-function sky(): THREE.Mesh {
+function sky(air: Atmosphere): THREE.Mesh {
   const mesh = new THREE.Mesh(
     new THREE.SphereGeometry(400, 24, 12),
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
+      uniforms: {
+        haze: { value: air.haze },
+        zenith: { value: air.zenith },
+        clouds: { value: air.cloud },
+        stars: { value: air.stars },
+      },
       vertexShader: `varying vec3 d; void main() {
         d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: `varying vec3 d;
+        uniform vec3 haze, zenith, clouds;
+        uniform float stars;
         float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
         void main() {
           vec3 v = normalize(d);
           float up = max(v.y, 0.0);
-          vec3 c = mix(vec3(0.695, 0.392, 0.188), vec3(0.36, 0.33, 0.36), smoothstep(0.0, 0.55, up));
+          vec3 c = mix(haze, zenith, smoothstep(0.0, 0.55, up));
           vec2 p = v.xz / (up + 0.18) * 1.5;
           float cloud = n(p) * 0.55 + n(p * 2.3) * 0.3 + n(p * 5.1) * 0.15;
-          c = mix(c, vec3(0.86, 0.5, 0.3), smoothstep(0.45, 0.8, cloud) * smoothstep(0.02, 0.2, up) * 0.6);
+          vec2 cell = v.xz / (up + 0.4) * 70.0;
+          float star = step(0.985, h(floor(cell))) * smoothstep(0.35, 0.05, length(fract(cell) - 0.5));
+          c += star * stars * 0.7 * smoothstep(0.12, 0.4, up) * (1.0 - smoothstep(0.4, 0.6, cloud));
+          c = mix(c, clouds, smoothstep(0.45, 0.8, cloud) * smoothstep(0.02, 0.2, up) * 0.6);
           gl_FragColor = vec4(c, 1.0);
           #include <colorspace_fragment>
         }`,
@@ -70,9 +86,14 @@ function sky(): THREE.Mesh {
   return mesh;
 }
 
+/** How far the ground is drawn past the edge of the map, to meet the fog. */
+const SKIRT = 170;
+
 function terrain(map: GameMap): THREE.Mesh {
-  const n = map.samples;
-  const cell = map.size / (n - 1);
+  // One extra ring of vertices carries the edge heights outward.
+  const n = map.samples + 2;
+  const cell = map.size / (map.samples - 1);
+  const place = (i: number) => (i === 0 ? -SKIRT : i === n - 1 ? map.size + SKIRT : (i - 1) * cell) - map.size / 2;
   const position = new Float32Array(n * n * 3);
   const uv = new Float32Array(n * n * 2);
   const color = new Float32Array(n * n * 3);
@@ -80,15 +101,16 @@ function terrain(map: GameMap): THREE.Mesh {
   for (let iz = 0; iz < n; iz++) {
     for (let ix = 0; ix < n; ix++) {
       const i = iz * n + ix;
-      const x = ix * cell - map.size / 2;
-      const z = iz * cell - map.size / 2;
-      position.set([x, map.heights[i], z], i * 3);
+      const [x, z] = [place(ix), place(iz)];
+      const h = map.heights[clamp(iz - 1, 0, n - 3) * map.samples + clamp(ix - 1, 0, n - 3)];
+      position.set([x, h, z], i * 3);
       uv.set([x / 5, z / 5], i * 2);
       const slope = Math.hypot(
         terrainHeight(map, x + 1, z) - terrainHeight(map, x - 1, z),
         terrainHeight(map, x, z + 1) - terrainHeight(map, x, z - 1),
       );
-      const shade = THREE.MathUtils.clamp(1.02 - slope * 0.22, 0.6, 1);
+      const wet = map.water === null ? 1 : lerp(0.55, 1, clamp((h - map.water + 0.1) / 0.6, 0, 1));
+      const shade = clamp(1.02 - slope * 0.22, 0.6, 1) * wet;
       color.set([shade, shade * 0.97, shade * 0.92], i * 3);
       // Same diagonal as terrainHeight(), so feet meet the surface.
       if (ix < n - 1 && iz < n - 1) index.push(i, i + n, i + 1, i + 1, i + n, i + n + 1);
@@ -100,19 +122,78 @@ function terrain(map: GameMap): THREE.Mesh {
   g.setAttribute("color", new THREE.BufferAttribute(color, 3));
   g.setIndex(index);
   g.computeVertexNormals();
-  const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: groundTexture(), vertexColors: true }));
+  const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: groundTexture(map.biome), vertexColors: true }));
   mesh.receiveShadow = true;
   return mesh;
 }
 
+/** Strips that follow the ground closely enough to look painted on. */
+function roads(map: GameMap): THREE.Mesh {
+  const strips = map.roads.map(({ x, z, w, d }, i) => {
+    const g = new THREE.PlaneGeometry(w, d, Math.ceil(w), Math.ceil(d)).rotateX(-Math.PI / 2).translate(x, 0, z);
+    const { position: p, uv } = g.attributes;
+    const along = d >= w;
+    for (let k = 0; k < p.count; k++) {
+      const [px, pz] = [p.getX(k), p.getZ(k)];
+      // Crossing roads get slightly different heights, so they don't flicker.
+      p.setY(k, terrainHeight(map, px, pz) + 0.025 + (i % 4) * 0.008);
+      const [across, on] = along ? [(px - x) / w, pz] : [(pz - z) / d, px];
+      uv.setXY(k, across + 0.5, on / 6);
+    }
+    g.computeVertexNormals();
+    return g;
+  });
+  const material = new THREE.MeshLambertMaterial({
+    map: roadTexture(), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  const mesh = new THREE.Mesh(mergeGeometries(strips), material);
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function water(map: GameMap, level: number, air: Atmosphere): THREE.Mesh {
+  const color = new THREE.Color(map.biome === "desert" ? 0x4d6a66 : 0x3a4a3e).lerp(air.haze, 0.4);
+  const side = map.size + SKIRT * 2;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(side, side).rotateX(-Math.PI / 2).translate(0, level, 0),
+    new THREE.MeshPhongMaterial({
+      color, specular: air.sun, shininess: 90, transparent: true, opacity: 0.8, depthWrite: false, map: rippleTexture(side / 9),
+    }),
+  );
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** Trees in the mist beyond the edge, so wooded maps don't end in a bare plain. */
+function treeLine(map: GameMap): THREE.Mesh | null {
+  if (map.biome !== "forest" && map.biome !== "swamp") return null;
+  const kind = map.biome === "forest" ? "pine" : "cypress";
+  const random = seededRandom(23);
+  const cards: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 420; i++) {
+    const out = map.size / 2 + 2 + random() * 50;
+    const along = (random() * 2 - 1) * out;
+    const [x, z] = [[along, -out], [along, out], [-out, along], [out, along]][i % 4];
+    const h = 8 + random() * 6;
+    const card = new THREE.PlaneGeometry(h * 0.55, h).rotateY(Math.atan2(-x, -z) + (random() - 0.5) * 0.6);
+    cards.push(card.translate(x, terrainHeight(map, x, z) + h * 0.47, z));
+  }
+  return new THREE.Mesh(cardGeometry(cards), new THREE.MeshLambertMaterial({ map: leafTexture(kind), alphaTest: 0.4 }));
+}
+
+const TUFTS: Record<Biome, number> = { desert: 1100, forest: 2600, swamp: 2200, city: 260 };
+
 function addPlants(scene: THREE.Scene, map: GameMap): void {
   const random = seededRandom(8);
   const grass: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 1100; i++) {
+  const count = Math.round(TUFTS[map.biome] * (map.size / 180) ** 2);
+  for (let i = 0; i < count; i++) {
     const x = (random() - 0.5) * (map.size - 16);
     const z = (random() - 0.5) * (map.size - 16);
-    if (map.boxes.some((b) => Math.abs(x - b.x) < b.hx + 0.3 && Math.abs(z - b.z) < b.hz + 0.3)) continue;
     const s = 0.35 + random() * 0.55;
+    const under = (b: { x: number; z: number }, hx: number, hz: number) => Math.abs(x - b.x) < hx + 0.3 && Math.abs(z - b.z) < hz + 0.3;
+    if (map.boxes.some((b) => under(b, b.hx, b.hz)) || map.roads.some((r) => under(r, r.w / 2, r.d / 2))) continue;
+    if (waterDepth(map, x, z) > 0.3) continue;
     for (const turn of [0, Math.PI / 2]) {
       const card = new THREE.PlaneGeometry(s * 1.3, s);
       card.rotateY(turn + i);
@@ -120,10 +201,25 @@ function addPlants(scene: THREE.Scene, map: GameMap): void {
       grass.push(card);
     }
   }
+  if (grass.length === 0) return;
   const mesh = new THREE.Mesh(
     cardGeometry(grass),
-    new THREE.MeshLambertMaterial({ map: plantTexture("grass"), alphaTest: 0.4 }),
+    new THREE.MeshLambertMaterial({ map: grassTexture(map.biome), alphaTest: 0.4 }),
   );
   mesh.receiveShadow = true;
   scene.add(mesh);
+}
+
+/** Free the graphics memory of a scene that is no longer shown. */
+export function disposeScene(scene: THREE.Scene): void {
+  scene.traverse((o) => {
+    if (o instanceof THREE.DirectionalLight) o.dispose();
+    if (!(o instanceof THREE.Mesh || o instanceof THREE.Line || o instanceof THREE.Sprite)) return;
+    if (o instanceof THREE.InstancedMesh) o.dispose();
+    (o.geometry as THREE.BufferGeometry).dispose();
+    for (const m of [o.material].flat() as (THREE.Material & { map?: THREE.Texture | null })[]) {
+      m.map?.dispose();
+      m.dispose();
+    }
+  });
 }

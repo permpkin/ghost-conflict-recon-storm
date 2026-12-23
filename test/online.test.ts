@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { AiDirector } from "../shared/ai";
-import { createDesertMap } from "../shared/map";
+import { buildMap } from "../shared/map-build";
+import { desert } from "../shared/maps";
 import { aimAngles } from "../shared/math";
 import { packInput, type RosterEntry, type ServerMessage, type SoldierRow } from "../shared/protocol";
 import { Scenery } from "../shared/scenery";
@@ -22,13 +23,13 @@ class TestClient {
   hits = 0;
   closed: { code: number; reason: string } | null = null;
   readonly socket: WebSocket;
-  readonly scenery = new Scenery(createDesertMap());
-  private readonly ai = new AiDirector(this.scenery.map);
+  scenery!: Scenery;
+  private ai!: AiDirector;
   private readonly timers: ReturnType<typeof setInterval>[] = [];
   private seq = 0;
 
-  constructor(room: string, mode: string, private readonly fights = false) {
-    this.socket = new WebSocket(`${server}/ws/${room}?mode=${mode}&name=Bot`);
+  constructor(room: string, mode: string, private readonly fights = false, map = "desert") {
+    this.socket = new WebSocket(`${server}/ws/${room}?mode=${mode}&name=Bot&map=${map}`);
     this.socket.addEventListener("message", (e) => this.receive(String(e.data)));
     this.socket.addEventListener("close", (e) => {
       this.closed = { code: e.code, reason: e.reason };
@@ -41,7 +42,11 @@ class TestClient {
 
   private receive(text: string): void {
     const m = JSON.parse(text) as ServerMessage;
-    if (m.t === "welcome") this.you = m.you;
+    if (m.t === "welcome") {
+      this.you = m.you;
+      this.scenery = new Scenery(buildMap(m.map));
+      this.ai = new AiDirector(this.scenery.map);
+    }
     if (m.t === "roster") this.roster = m.soldiers;
     if (m.t === "scenery") this.scenery.load(m.rows);
     if (m.t !== "snap") return;
@@ -151,6 +156,48 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     await wait(500);
     expect(bad.closed?.code).toBe(1008);
     expect(flood.closed?.code).toBe(1008);
+  });
+
+  it("saves, lists, plays, changes and deletes a map", async () => {
+    const api = `${server!.replace(/^ws/, "http")}/api/maps`;
+    const send = (method: string, path: string, body?: unknown, key = "") =>
+      fetch(api + path, { method, headers: { "X-Map-Key": key }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const file = { ...desert(), name: `Test ${newRoom()}` };
+    const saved = await send("POST", "", file);
+    expect(saved.status).toBe(201);
+    const { id, key } = (await saved.json()) as { id: string; key: string };
+    const listed = (await (await fetch(api)).json()) as { id: string; name: string }[];
+    expect(listed.find((m) => m.id === id)?.name).toBe(file.name);
+    expect(JSON.stringify(listed)).not.toMatch(/key|owner/);
+    expect(await (await fetch(`${api}/${id}`)).json()).toEqual(file);
+
+    const room = newRoom();
+    const first = connect(room, "coop", false, id);
+    await wait(700);
+    expect(first.scenery.map.name).toBe(file.name);
+    // Editing the map doesn't change a match already running on it, and the room's map beats the link's.
+    expect((await send("PUT", `/${id}`, { ...file, items: [] }, "0".repeat(64))).status).toBe(403);
+    expect((await send("PUT", `/${id}`, { ...file, items: [] }, key)).status).toBe(200);
+    const second = connect(room, "coop", false, "forest");
+    await wait(500);
+    expect(second.scenery.map.boxes).toEqual(first.scenery.map.boxes);
+
+    expect((await send("DELETE", `/${id}`)).status).toBe(403);
+    expect((await send("DELETE", `/${id}`, undefined, key)).status).toBe(200);
+    expect((await fetch(`${api}/${id}`)).status).toBe(404);
+    const late = connect(newRoom(), "coop", false, id);
+    await wait(500);
+    expect(late.closed?.code).toBe(4004);
+  });
+
+  it("refuses bad, unplayable and oversized maps, and saves from another site", async () => {
+    const api = `${server!.replace(/^ws/, "http")}/api/maps`;
+    const post = (body: string, headers = {}) => fetch(api, { method: "POST", body, headers });
+    expect((await post("{")).status).toBe(400);
+    expect((await post(JSON.stringify({ ...desert(), size: 5000 }))).status).toBe(400);
+    expect((await post(JSON.stringify({ ...desert(), zones: [] }))).status).toBe(422);
+    expect((await post(" ".repeat(200 * 1024))).status).toBe(413);
+    expect((await post(JSON.stringify(desert()), { Origin: "https://elsewhere.example" })).status).toBe(403);
   });
 
   it("refuses sockets opened by another site", async () => {

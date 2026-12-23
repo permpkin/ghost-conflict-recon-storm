@@ -18,6 +18,7 @@ import {
   type SoldierRow,
   type VehicleRow,
 } from "../shared/protocol";
+import type { MapFile } from "../shared/map-file";
 import type { Scenery } from "../shared/scenery";
 import { type Input, TICK_RATE } from "../shared/soldier";
 import { VEHICLE_KINDS } from "../shared/vehicle";
@@ -30,6 +31,8 @@ const DELAY_TICKS = 3.5;
 type Snapshot = Extract<ServerMessage, { t: "snap" }>;
 
 export interface NetHandlers {
+  /** Build the world for this match. */
+  map(file: MapFile): Scenery;
   roster(soldiers: RosterEntry[]): void;
   events(events: GameEvent[]): void;
   own(state: OwnState | null): void;
@@ -46,26 +49,24 @@ export class Connection {
   private readonly socket: WebSocket;
   private snapshots: Snapshot[] = [];
   private clock: number | null = null;
-  private readonly ai: AiDirector;
+  private scenery: Scenery | null = null;
+  private ai: AiDirector | null = null;
   private readonly aiTimer: ReturnType<typeof setInterval>;
   private rosterStale = false;
 
   constructor(
-    private readonly scenery: Scenery,
-    options: { room: string; mode: Mode; name: string },
+    options: { room: string; mode: Mode; name: string; map: string },
     private readonly on: NetHandlers,
   ) {
-    this.ai = new AiDirector(scenery.map);
-    const stopListening = scenery.listen((area) => this.ai.mapChanged(area));
     const url = new URL(`/ws/${options.room}`, location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("mode", options.mode);
     url.searchParams.set("name", options.name);
+    url.searchParams.set("map", options.map);
     this.socket = new WebSocket(url);
     this.socket.addEventListener("message", (e) => this.receive(JSON.parse(String(e.data)) as ServerMessage));
     this.socket.addEventListener("close", (e) => {
       clearInterval(this.aiTimer);
-      stopListening();
       on.closed(e.reason || (this.you ? "Connection lost" : "Couldn't connect to the match"));
     });
     this.aiTimer = setInterval(() => this.runAi(), AI_INTERVAL * 1000);
@@ -94,6 +95,9 @@ export class Connection {
         this.you = m.you;
         this.room = m.room;
         this.mode = m.mode;
+        this.scenery = this.on.map(m.map);
+        this.ai = new AiDirector(this.scenery.map);
+        this.scenery.listen((area) => this.ai?.mapChanged(area));
         break;
       case "players":
         this.players = m.players;
@@ -102,11 +106,11 @@ export class Connection {
         this.roster = m.soldiers;
         this.snapshots = [];
         this.latest = null;
-        this.ai.reset();
+        this.ai?.reset();
         this.rosterStale = true;
         break;
       case "scenery":
-        this.scenery.load(m.rows);
+        this.scenery?.load(m.rows);
         break;
       case "snap": {
         if (this.rosterStale) {
@@ -119,11 +123,11 @@ export class Connection {
         this.latest = m;
         this.snapshots.push(m);
         if (this.snapshots.length > 20) this.snapshots.shift();
-        if (this.isHost) this.ai.hear(m.e);
+        if (this.isHost) this.ai?.hear(m.e);
         // Explosions come first, so debris already lying there is thrown before new debris appears.
         this.on.events(m.e);
         // Solids must match the server before our own movement is replayed over its state.
-        for (const e of m.e) if (e.k === "break") this.scenery.apply(e);
+        for (const e of m.e) if (e.k === "break") this.scenery?.apply(e);
         this.on.own(m.me);
         break;
       }
@@ -131,7 +135,7 @@ export class Connection {
   }
 
   private runAi(): void {
-    if (!this.latest || !this.isHost || this.phase !== "playing") return;
+    if (!this.ai || !this.latest || !this.isHost || this.phase !== "playing") return;
     // A hidden tab's timers slow down. Going quiet lets the server hand the AI to someone else.
     if (document.hidden && this.players.length > 1) return;
     const inputs = this.ai.think(AI_INTERVAL, this.roster, this.latest.s, this.latest.orders, this.latest.v, this.latest.g);

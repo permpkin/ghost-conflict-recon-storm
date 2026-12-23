@@ -1,6 +1,6 @@
 import { bodyRadius, stepCover } from "./cover";
 import { isKnockedDown, RISE_TIME, stepImpact } from "./impact";
-import { type GameMap, raycastWorld, standingHeight, STEP_HEIGHT } from "./map";
+import { type GameMap, MAX_WADE, raycastWorld, standingHeight, STEP_HEIGHT, waterDepth } from "./map";
 import { aimDirection, clamp, pointAlong, type Vec3 } from "./math";
 
 export const TICK_RATE = 30;
@@ -35,6 +35,8 @@ export type LifeId = 0 | 1 | 2;
 
 export type Role = "assault" | "gunner" | "sniper" | "medic";
 export const SQUAD_ROLES: readonly Role[] = ["assault", "gunner", "sniper", "medic"];
+/** Gap between squad members at the start, in metres. */
+export const SQUAD_SPACING = 1.8;
 
 export interface Weapon {
   name: string;
@@ -285,17 +287,20 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input): { fired
   const turned = Math.abs(b.yaw - input.yaw) + Math.abs(b.pitch - input.pitch);
   b.yaw = input.yaw;
   b.pitch = input.pitch;
-  b.stance = input.stance;
+  const depth = waterDepth(map, b.x, b.z);
+  // Lying down in water would drown them.
+  b.stance = input.stance === Stance.Prone && depth > 0.3 ? Stance.Crouch : input.stance;
   b.buttons = input.buttons;
 
   const len = Math.max(1, Math.hypot(input.mx, input.mz));
   const mx = input.mx / len;
   const mz = input.mz / len;
-  let speed: number = SPEED[input.stance];
+  let speed: number = SPEED[b.stance];
   if (isSprinting(input)) speed = 6.4;
   else if (has(input.buttons, Button.Aim)) speed *= 0.5;
   if (has(input.buttons, Button.Lean)) speed *= 0.6;
   if (b.stagger > 0) speed *= 0.45;
+  speed *= 1 - 0.55 * Math.min(1, depth / MAX_WADE);
   const sin = Math.sin(b.yaw);
   const cos = Math.cos(b.yaw);
   // Stumbling feet can't stop the push of a hit straight away.
@@ -335,8 +340,12 @@ export function stepRider(b: Body, role: Role, input: Input, speed: number, driv
 
 function moveAndCollide(map: GameMap, b: Body): void {
   const edge = map.size / 2 - 4;
+  const [fromX, fromZ] = [b.x, b.z];
   b.x = clamp(b.x + b.vx * DT, -edge, edge);
   b.z = clamp(b.z + b.vz * DT, -edge, edge);
+  const depth = waterDepth(map, b.x, b.z);
+  // Anyone already in too deep can still walk out.
+  if (depth > MAX_WADE && depth > waterDepth(map, fromX, fromZ)) [b.x, b.z] = [fromX, fromZ];
 
   const radius = bodyRadius(b);
   const height = eyeHeight(b.stance) + 0.15;

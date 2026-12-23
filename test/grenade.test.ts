@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { AiDirector } from "../shared/ai";
 import { stepGrenade, throwGrenade } from "../shared/grenade";
-import { createDesertMap, type GameMap } from "../shared/map";
+import type { GameMap } from "../shared/map";
+import { createDesertMap } from "../shared/maps";
 import { seededRandom } from "../shared/math";
 import type { GameEvent } from "../shared/protocol";
 import { Button, createBody, type Input, Life, Stance } from "../shared/soldier";

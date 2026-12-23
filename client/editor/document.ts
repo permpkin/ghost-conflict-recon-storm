@@ -1,0 +1,184 @@
+import type { MapItem } from "../../shared/items";
+import { footprint, isTree, type Turn } from "../../shared/items";
+import type { EnemyZone, Spawn, VehicleSpawn } from "../../shared/map";
+import { type MapFile, type MapSize, packHeights, samplesFor, unpackHeights, WHITE } from "../../shared/map-file";
+import { rimAt, sketch } from "../../shared/maps/sketch";
+import { clamp } from "../../shared/math";
+import { resample } from "./brush";
+
+export type Lists = "items" | "zones" | "guards" | "spawns" | "vehicles";
+/** One placed thing. */
+export interface Ref {
+  list: Lists;
+  index: number;
+}
+
+type Body = Omit<MapFile, "heights">;
+interface State {
+  body: Body;
+  levels: Uint16Array;
+}
+
+const HISTORY = 60;
+const VEHICLE_SIZE = { jeep: [1, 2], truck: [1.4, 3.5] } as const;
+export const round = (v: number, digits = 2) => Number(v.toFixed(digits));
+
+/** The map being edited, with undo. Call `begin` before a change and `changed` after it. */
+export class MapDocument {
+  body!: Body;
+  levels!: Uint16Array;
+  /** Id under which this browser saved the map, or null for a new one. */
+  id: string | null = null;
+  private past: State[] = [];
+  private future: State[] = [];
+
+  constructor(
+    file: MapFile,
+    id: string | null,
+    private readonly onChange: () => void,
+  ) {
+    this.open(file, id);
+  }
+
+  open(file: MapFile, id: string | null): void {
+    const { heights, ...body } = structuredClone(file);
+    const levels = unpackHeights(heights, samplesFor(file.size) ** 2);
+    if (!levels) throw new Error("Map heights don't match its size");
+    Object.assign(this, { body, levels, id, past: [], future: [] });
+    this.onChange();
+  }
+
+  toFile(): MapFile {
+    return { ...structuredClone(this.body), heights: packHeights(this.levels) };
+  }
+
+  private state = (): State => ({ body: structuredClone(this.body), levels: this.levels.slice() });
+
+  begin(): void {
+    this.past.push(this.state());
+    if (this.past.length > HISTORY) this.past.shift();
+    this.future = [];
+  }
+
+  changed(): void {
+    this.onChange();
+  }
+
+  get canUndo(): boolean {
+    return this.past.length > 0;
+  }
+  get canRedo(): boolean {
+    return this.future.length > 0;
+  }
+
+  undo = (): void => this.travel(this.past, this.future);
+  redo = (): void => this.travel(this.future, this.past);
+  private travel(from: State[], to: State[]): void {
+    const next = from.pop();
+    if (!next) return;
+    to.push(this.state());
+    Object.assign(this, next);
+    this.onChange();
+  }
+
+  // -- Terrain -----------------------------------------------------------------
+
+  get samples(): number {
+    return samplesFor(this.body.size);
+  }
+
+  /** Grey level at a place on the map. */
+  levelAt(x: number, z: number): number {
+    const n = this.samples;
+    const at = (v: number) => clamp(Math.round((v + this.body.size / 2) / 2), 0, n - 1);
+    return this.levels[at(z) * n + at(x)];
+  }
+
+  metresAt = (x: number, z: number) => (this.levelAt(x, z) / WHITE) * this.body.relief;
+
+  resize(size: MapSize): void {
+    const scale = size / this.body.size;
+    this.levels = resample(this.levels, this.samples, samplesFor(size));
+    this.body.size = size;
+    for (const list of [this.body.items, this.body.zones, this.body.guards, this.body.spawns, this.body.vehicles]) {
+      for (const o of list) {
+        o.x = round(o.x * scale);
+        o.z = round(o.z * scale);
+      }
+    }
+  }
+
+  // -- Objects -----------------------------------------------------------------
+
+  get(ref: Ref): MapItem | EnemyZone | Spawn | VehicleSpawn | undefined {
+    return this.body[ref.list][ref.index];
+  }
+
+  remove({ list, index }: Ref): void {
+    // Both teams always need somewhere to start.
+    if (list !== "spawns") this.body[list].splice(index, 1);
+  }
+
+  moveTo(ref: Ref, x: number, z: number): void {
+    const o = this.get(ref);
+    if (!o) return;
+    const edge = this.body.size / 2;
+    o.x = round(clamp(x, -edge, edge));
+    o.z = round(clamp(z, -edge, edge));
+  }
+
+  /** Turn an object to the right: buildings and walls by a quarter, the rest by an eighth. */
+  turn(o: NonNullable<ReturnType<MapDocument["get"]>>): void {
+    if ("turn" in o) o.turn = ((o.turn + 3) % 4) as Turn;
+    else if ("yaw" in o) o.yaw = round((o.yaw - Math.PI / 4) % (Math.PI * 2), 3);
+  }
+
+  /** The object under a point. Small things win over what they stand on. */
+  pick(x: number, z: number, slack: number): Ref | null {
+    let best: Ref | null = null;
+    let bestSize = Infinity;
+    const offer = (list: Lists, index: number, size: number, hit: boolean) => {
+      if (!hit || size >= bestSize) return;
+      best = { list, index };
+      bestSize = size;
+    };
+    this.body.items.forEach((o, i) => {
+      const { w, d } = isTree(o.kind) ? { w: 1.6, d: 1.6 } : footprint(o);
+      const hit = Math.abs(x - o.x) < w / 2 + slack && Math.abs(z - o.z) < d / 2 + slack;
+      offer("items", i, o.kind === "road" ? 5000 + w * d : w * d, hit);
+    });
+    this.body.vehicles.forEach((o, i) => {
+      const [half, long] = VEHICLE_SIZE[o.kind];
+      offer("vehicles", i, half * long, Math.hypot(x - o.x, z - o.z) < long + slack);
+    });
+    this.body.guards.forEach((o, i) => offer("guards", i, 0.5, Math.hypot(x - o.x, z - o.z) < 1.4 + slack));
+    this.body.spawns.forEach((o, i) => offer("spawns", i, 0.6, Math.abs(x - o.x) < 3.6 + slack && Math.abs(z - o.z) < 1.4 + slack));
+    this.body.zones.forEach((o, i) => {
+      const d = Math.hypot(x - o.x, z - o.z);
+      // Zones are picked by their middle or their rim, so they don't cover everything inside.
+      offer("zones", i, 0.7, d < 1.8 + slack);
+      offer("zones", i, 4000, Math.abs(d - o.radius) < 0.6 + slack);
+    });
+    return best;
+  }
+}
+
+/** Something playable to start from: gentle ground with a raised rim, two starts and one enemy zone. */
+export function blankMap(): MapFile {
+  const size = 180;
+  return sketch({
+    name: "New map",
+    biome: "forest",
+    hour: 10,
+    size,
+    relief: 30,
+    water: null,
+    height: (x, z) => 8 + rimAt(size, x, z, 0.14) ** 2 * 10,
+    zones: [{ x: 0, z: 0, radius: 14, count: 5 }],
+    spawns: [{ x: 0, z: 68, yaw: 0 }, { x: 0, z: -68, yaw: 3.142 }],
+    vehicles: [
+      { kind: "jeep", x: 9, z: 68, yaw: 0, team: 0 },
+      { kind: "jeep", x: -9, z: -68, yaw: 3.142, team: 1 },
+    ],
+  });
+}

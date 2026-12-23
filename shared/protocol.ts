@@ -1,3 +1,5 @@
+import type { Biome } from "./map";
+import type { MapFile } from "./map-file";
 import type { Vec3 } from "./math";
 import type { Break, SceneryRow } from "./scenery";
 import {
@@ -101,7 +103,7 @@ export interface OwnState extends Body {
 }
 
 export type ServerMessage =
-  | { t: "welcome"; you: number; room: string; mode: Mode; tick: number }
+  | { t: "welcome"; you: number; room: string; mode: Mode; tick: number; map: MapFile }
   | { t: "roster"; round: number; soldiers: RosterEntry[] }
   /** All damage so far. Follows every roster. */
   | { t: "scenery"; rows: SceneryRow[] }
@@ -129,6 +131,23 @@ export type ClientMessage =
   | { t: "switch"; id: number }
   | { t: "order"; order: "follow" | "hold"; to: number | null }
   | { t: "mark"; x: number; y: number; z: number; to: number | null };
+
+/** One entry in the list of saved maps. */
+export interface MapInfo {
+  id: string;
+  name: string;
+  biome: Biome;
+  hour: number;
+  size: number;
+  enemies: number;
+  updated: number;
+}
+
+/** What a browser keeps after saving a map. The key allows changing it later. */
+export interface SavedMap {
+  id: string;
+  key: string;
+}
 
 // -- Validation. Everything from a socket is untrusted. ----------------------
 

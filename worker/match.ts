@@ -1,4 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
+import { buildMap } from "../shared/map-build";
+import type { MapFile } from "../shared/map-file";
 import {
   MAX_MESSAGE_BYTES,
   type Mode,
@@ -9,6 +11,7 @@ import {
 import { TICK_RATE } from "../shared/soldier";
 import { World } from "../shared/world";
 import type { Env } from "./index";
+import { loadMap } from "./maps";
 
 const TICK_MS = 1000 / TICK_RATE;
 /** Inputs (30/s) plus AI (10/s) with headroom for jitter. */
@@ -30,6 +33,8 @@ interface Connection {
 /** One match per room code. State lives in memory; when the last player leaves, the match ends. */
 export class Match extends DurableObject<Env> {
   private world: World | null = null;
+  /** Sent to every player, so a map edited meanwhile can't differ between them. */
+  private map: MapFile | null = null;
   private room = "";
   private connections = new Map<WebSocket, Connection>();
   private nextId = 1;
@@ -47,31 +52,43 @@ export class Match extends DurableObject<Env> {
   override async fetch(request: Request): Promise<Response> {
     const params = new URL(request.url).searchParams;
     const { 0: client, 1: server } = new WebSocketPair();
-    this.ctx.acceptWebSocket(server);
 
     if (!this.world) {
-      this.world = new World((params.get("mode") ?? "coop") as Mode);
-      this.room = params.get("room") ?? "";
-      this.sentRound = this.world.round;
+      const file = await loadMap(this.env, params.get("map") ?? "");
+      // Someone else may have opened the match during the wait. Then theirs counts.
+      if (!this.world && !file) return this.refuse(client, server, 4004, "That map no longer exists");
+      if (!this.world && file) this.open(file, params);
     }
+    return this.admit(client, server, params.get("name") ?? "Soldier");
+  }
+
+  private refuse(client: WebSocket, server: WebSocket, code: number, reason: string): Response {
+    server.accept();
+    // Close after the upgrade response is out. Closing earlier leaves the client's socket half open.
+    setTimeout(() => server.close(code, reason), 50);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** The first player in a room picks its mode and map. */
+  private open(file: MapFile, params: URLSearchParams): void {
+    this.world = new World((params.get("mode") ?? "coop") as Mode, Math.random, buildMap(file));
+    this.map = file;
+    this.room = params.get("room") ?? "";
+    this.sentRound = this.world.round;
+  }
+
+  private admit(client: WebSocket, server: WebSocket, name: string): Response {
+    const { world, map } = this;
+    if (!world || !map) throw new Error("Match isn't open");
     const id = this.nextId++;
-    if (!this.world.addPlayer(id, params.get("name") ?? "Soldier")) {
-      // Close after the upgrade response is out. Closing earlier leaves the client's socket half open.
-      setTimeout(() => server.close(4001, "This match is full"), 50);
-      return new Response(null, { status: 101, webSocket: client });
-    }
+    if (!world.addPlayer(id, name)) return this.refuse(client, server, 4001, "This match is full");
+    this.ctx.acceptWebSocket(server);
     const now = Date.now();
     this.connections.set(server, { id, windowStart: now, messages: 0, activeAt: now, lastIntent: "" });
-    this.send(server, {
-      t: "welcome",
-      you: id,
-      room: this.room,
-      mode: this.world.mode,
-      tick: this.world.tick,
-    });
-    this.send(server, { t: "roster", round: this.world.round, soldiers: this.world.roster() });
-    this.send(server, { t: "scenery", rows: this.world.scenery.state() });
-    this.broadcast({ t: "players", players: this.world.playerList() });
+    this.send(server, { t: "welcome", you: id, room: this.room, mode: world.mode, tick: world.tick, map });
+    this.send(server, { t: "roster", round: world.round, soldiers: world.roster() });
+    this.send(server, { t: "scenery", rows: world.scenery.state() });
+    this.broadcast({ t: "players", players: world.playerList() });
     this.start();
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -210,5 +227,6 @@ export class Match extends DurableObject<Env> {
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
     this.world = null;
+    this.map = null;
   }
 }

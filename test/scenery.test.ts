@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { Rocker, TreeSway } from "../client/sway";
 import { AiDirector } from "../shared/ai";
 import { nearestCover } from "../shared/cover";
-import { type BoxKind, createDesertMap, hasLineOfSight, raycastWorld, terrainHeight } from "../shared/map";
+import { type BoxKind, hasLineOfSight, raycastWorld, terrainHeight } from "../shared/map";
+import { createDesertMap } from "../shared/maps";
 import { aimAngles, seededRandom, type Vec3 } from "../shared/math";
 import { NavGrid } from "../shared/nav";
 import type { GameEvent } from "../shared/protocol";
@@ -48,7 +49,7 @@ describe("breaking scenery", () => {
 
   it("drops the part of a wall that nothing holds up", () => {
     const s = fresh();
-    const p = find(s, "brick", 10, 50);
+    const p = find(s, "brick", -5, -9);
     const { x, z, hx, y, hy } = p.whole;
     let fell = 0;
     for (let at = x - hx + 0.1; at < x + hx; at += 0.25) {
@@ -143,7 +144,7 @@ describe("explosions in a match", () => {
   });
 
   function setup() {
-    const w = new World("coop", seededRandom(5));
+    const w = new World("coop", seededRandom(5), createDesertMap());
     w.addPlayer(1, "A");
     return { w, me: w.soldiers[w.players.get(1)!.soldier!] };
   }
@@ -208,7 +209,7 @@ describe("explosions in a match", () => {
   });
 
   it("keeps AI matches running while the map falls apart", () => {
-    const w = new World("coop", seededRandom(5));
+    const w = new World("coop", seededRandom(5), createDesertMap());
     w.addPlayer(1, "A");
     const seen = new Scenery(createDesertMap());
     const ai = new AiDirector(seen.map, seededRandom(9));

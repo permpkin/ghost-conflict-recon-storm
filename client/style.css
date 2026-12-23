@@ -64,7 +64,8 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 #menu small { display: block; margin-top: 6px; font-size: 18px; font-weight: 400; color: var(--warn); }
 #menu fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
 #menu legend { padding: 0; margin-bottom: 6px; color: var(--glow); }
-#menu input:not([type="radio"]) { display: block; width: 100%; margin-top: 6px; padding: 10px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); }
+#menu a { color: var(--glow); }
+#menu select, #menu input:not([type="radio"]) { display: block; width: 100%; margin-top: 6px; padding: 10px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); }
 #menu #room { text-transform: uppercase; }
 #menu button { padding: 12px; font: inherit; font-weight: 600; color: #14110c; background: var(--warn); border: 0; cursor: pointer; }
 #menu :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }

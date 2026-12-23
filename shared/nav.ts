@@ -1,4 +1,4 @@
-import { type GameMap, terrainHeight } from "./map";
+import { type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
 import type { Area } from "./scenery";
 
 export interface Point {
@@ -45,7 +45,8 @@ export class NavGrid {
     for (let z = minZ; z <= maxZ; z++) {
       for (let x = minX; x <= maxX; x++) {
         const i = this.index(x + 0.5, z + 0.5);
-        if (i >= 0) this.blocked[i] = Math.abs(x + 0.5) > edge || Math.abs(z + 0.5) > edge ? 1 : 0;
+        const outside = Math.abs(x + 0.5) > edge || Math.abs(z + 0.5) > edge;
+        if (i >= 0) this.blocked[i] = outside || waterDepth(map, x + 0.5, z + 0.5) > MAX_WADE - 0.15 ? 1 : 0;
       }
     }
     for (const b of map.boxes) {
@@ -119,6 +120,27 @@ export class NavGrid {
       if (best) return best;
     }
     return null;
+  }
+
+  /** Everywhere that can be walked to from `from`. */
+  reachable(from: Point): (p: Point, reach?: number) => boolean {
+    const seen = new Uint8Array(this.blocked.length);
+    const start = this.nearestOpen(from);
+    const queue = start ? [this.index(start.x, start.z)] : [];
+    for (const i of queue) seen[i] = 1;
+    for (let head = 0; head < queue.length; head++) {
+      for (const step of [1, -1, this.n, -this.n]) {
+        const next = queue[head] + step;
+        // The map edge is always blocked, so rows never wrap.
+        if (this.blocked[next] || seen[next]) continue;
+        seen[next] = 1;
+        queue.push(next);
+      }
+    }
+    return (p, reach) => {
+      const open = this.nearestOpen(p, reach);
+      return open !== null && seen[this.index(open.x, open.z)] === 1;
+    };
   }
 
   walkable(a: Point, b: Point): boolean {

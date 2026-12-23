@@ -1,0 +1,692 @@
+import {
+  isTree, ITEM_KINDS, type ItemKind, ITEMS, type ItemSpec, type MapItem, usualItem,
+} from "../../shared/items";
+import { type Biome, BIOMES, type EnemyZone, type Spawn, type VehicleSpawn } from "../../shared/map";
+import { buildMap, mapProblems } from "../../shared/map-build";
+import { cleanMapName, LIMITS, MAP_SIZES, type MapFile, type MapSize, MAX_ENEMIES, parseMapFile, WHITE } from "../../shared/map-file";
+import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../../shared/maps";
+import { deleteMap, fetchMap, isMine, listMaps, MapError, saveMap } from "../maps";
+import { Artboard } from "./artboard";
+import { type Brush, dab } from "./brush";
+import { blankMap, MapDocument, type Ref, round } from "./document";
+import { Preview } from "./preview";
+
+type Tool =
+  | { type: "select" }
+  | { type: "brush"; brush: Brush }
+  | { type: "item"; kind: ItemKind }
+  | { type: "zone" }
+  | { type: "guard" }
+  | { type: "vehicle"; kind: "jeep" | "truck" };
+
+function find<T extends HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Missing #${id}`);
+  return el as T;
+}
+
+const DRAFT = "mapDraft";
+const BRUSH_LABELS: Record<Brush, string> = {
+  raise: "Raise", lower: "Lower", smooth: "Smooth", level: "Level", paint: "Paint grey", roughen: "Roughen",
+};
+const BIOME_LABELS: Record<Biome, string> = { desert: "Desert", forest: "Forest", swamp: "Swamp", city: "City" };
+
+// -- State ----------------------------------------------------------------------
+
+let tool: Tool = { type: "brush", brush: "raise" };
+let selected: Ref | null = null;
+const brush = { radius: 14, strength: 40, grey: 40 };
+/** What the next placed object looks like. Remembers the last settings for each kind. */
+const nextItem = new Map<ItemKind, MapItem>();
+const nextZone: EnemyZone = { x: 0, z: 0, radius: 12, count: 4 };
+const nextSpawn: Spawn = { x: 0, z: 0, yaw: 0 };
+const nextVehicle: VehicleSpawn = { x: 0, z: 0, yaw: 0, kind: "jeep", team: 0 };
+let pointer: { x: number; z: number } | null = null;
+
+const itemFor = (kind: ItemKind): MapItem => {
+  let o = nextItem.get(kind);
+  if (!o) nextItem.set(kind, (o = usualItem(kind, 0, 0)));
+  return o;
+};
+
+const preview = new Preview(find("preview"));
+let refreshTimer = 0;
+const status = find("status");
+
+function say(text: string, bad = false): void {
+  status.textContent = text;
+  status.classList.toggle("bad", bad);
+}
+
+const doc: MapDocument = new MapDocument(blankMap(), null, () => {
+  // The first call comes from the constructor, before anything else here exists.
+  queueMicrotask(refresh);
+});
+const board = new Artboard(find("artboard"), doc);
+
+/** Bring everything on screen in line with the map. The slow parts wait until editing pauses. */
+function refresh(): void {
+  if (selected && !doc.get(selected)) selected = null;
+  // The last complaint may no longer be true.
+  if (status.classList.contains("bad")) say("");
+  board.refreshTerrain();
+  draw();
+  drawSettings();
+  drawMapSettings();
+  find<HTMLButtonElement>("undo").disabled = !doc.canUndo;
+  find<HTMLButtonElement>("redo").disabled = !doc.canRedo;
+  scheduleRebuild();
+}
+
+function scheduleRebuild(): void {
+  clearTimeout(refreshTimer);
+  refreshTimer = window.setTimeout(rebuild, 300);
+}
+
+function rebuild(): void {
+  const file = doc.toFile();
+  localStorage.setItem(DRAFT, JSON.stringify({ file, id: doc.id }));
+  const problems = mapProblems(file);
+  showProblems(problems);
+  // Too many overlapping walls could freeze the page, just as they would the server.
+  if (!problems.some((p) => p.startsWith("There are too many"))) preview.show(buildMap(file));
+}
+
+function showProblems(problems: string[]): void {
+  const box = find("problems");
+  box.hidden = problems.length === 0;
+  box.querySelector("ul")!.replaceChildren(
+    ...problems.map((p) => {
+      const li = document.createElement("li");
+      li.textContent = p;
+      return li;
+    }),
+  );
+}
+
+// -- Artboard ---------------------------------------------------------------------
+
+function draw(): void {
+  board.draw(selected, pointer && { ...pointer, brush: tool.type === "brush" ? brush.radius : null, ghost: ghost(pointer) });
+  find("hint").textContent = hint();
+}
+
+function ghost({ x, z }: { x: number; z: number }) {
+  switch (tool.type) {
+    case "item":
+      return board.ghostOf({ ...itemFor(tool.kind), x, z });
+    case "vehicle":
+      return board.ghostOf({ ...nextVehicle, kind: tool.kind, x, z });
+    case "zone":
+      return board.enemyGhost(x, z, nextZone.radius, nextZone.count, 0);
+    case "guard":
+      return board.enemyGhost(x, z, null, 1, nextSpawn.yaw);
+    default:
+      return null;
+  }
+}
+
+function hint(): string {
+  const at = pointer ? `${doc.metresAt(pointer.x, pointer.z).toFixed(1)} m high. ` : "";
+  switch (tool.type) {
+    case "brush":
+      return `${at}Drag to ${BRUSH_LABELS[tool.brush].toLowerCase()}. [ and ] change the brush size. Scroll to zoom, right-drag to move around.`;
+    case "select":
+      return selected ? "Drag to move, R to turn, Delete to remove." : "Click something to change it.";
+    case "item":
+      return paints(tool.kind) ? "Click to place one, or drag to scatter several." : "Click to place. R turns it.";
+    default:
+      return tool.type === "zone" ? "Click to place. Enemies start at random spots inside." : "Click to place. R turns it.";
+  }
+}
+
+const paints = (kind: ItemKind) => isTree(kind) || kind === "rock";
+const vary = (v: number, [lo, , hi]: ItemSpec["h"]) => round(Math.min(hi, Math.max(lo, v * (0.8 + Math.random() * 0.4))));
+
+/** Returns false when a limit is reached. */
+function place(x: number, z: number): boolean {
+  const at = { x: round(x), z: round(z) };
+  const { body } = doc;
+  const full = (what: string, max: number) => {
+    say(`A map can have ${max} ${what} at most`, true);
+    return false;
+  };
+  switch (tool.type) {
+    case "item": {
+      if (body.items.length >= LIMITS.items) return full("objects", LIMITS.items);
+      const o = { ...itemFor(tool.kind), ...at };
+      const spec = ITEMS[tool.kind];
+      if (paints(tool.kind)) Object.assign(o, { w: vary(o.w, spec.w), d: vary(o.d, spec.d), h: vary(o.h, spec.h) });
+      body.items.push(o);
+      break;
+    }
+    case "zone":
+      if (body.zones.length >= LIMITS.zones) return full("enemy zones", LIMITS.zones);
+      body.zones.push({ ...nextZone, ...at });
+      break;
+    case "guard":
+      if (body.guards.length >= MAX_ENEMIES) return full("enemies", MAX_ENEMIES);
+      body.guards.push({ ...nextSpawn, ...at });
+      break;
+    case "vehicle":
+      if (body.vehicles.length >= LIMITS.vehicles) return full("vehicles", LIMITS.vehicles);
+      body.vehicles.push({ ...nextVehicle, kind: tool.kind, ...at });
+      break;
+  }
+  return true;
+}
+
+const inside = (p: { x: number; z: number }) => Math.max(Math.abs(p.x), Math.abs(p.z)) <= doc.body.size / 2;
+
+interface Drag {
+  kind: "pan" | "move" | "stroke" | "scatter";
+  from: { x: number; z: number };
+  /** Offset from the pointer to the object being moved. */
+  grip?: { x: number; z: number };
+  target?: number;
+  moved?: boolean;
+}
+let drag: Drag | null = null;
+
+board.canvas.addEventListener("pointerdown", (e) => {
+  const p = board.toMap(e);
+  board.canvas.setPointerCapture(e.pointerId);
+  pointer = p;
+  if (e.button !== 0) {
+    drag = { kind: "pan", from: p };
+    return;
+  }
+  if (tool.type === "select") {
+    selected = doc.pick(p.x, p.z, board.slack);
+    const o = selected && doc.get(selected);
+    drag = o ? { kind: "move", from: p, grip: { x: o.x - p.x, z: o.z - p.z } } : null;
+    drawSettings();
+    draw();
+    return;
+  }
+  if (tool.type === "brush") {
+    doc.begin();
+    drag = { kind: "stroke", from: p, target: tool.brush === "paint" ? (brush.grey / 100) * WHITE : doc.levelAt(p.x, p.z) };
+    lastDab = performance.now();
+    requestAnimationFrame(stroke);
+    return;
+  }
+  if (!inside(p)) return;
+  doc.begin();
+  if (place(p.x, p.z) && tool.type === "item" && paints(tool.kind)) drag = { kind: "scatter", from: p };
+  doc.changed();
+});
+
+board.canvas.addEventListener("pointermove", (e) => {
+  const p = board.toMap(e);
+  pointer = p;
+  if (drag?.kind === "pan") {
+    board.pan(drag.from.x - p.x, drag.from.z - p.z);
+    pointer = board.toMap(e);
+  } else if (drag?.kind === "move" && selected && drag.grip) {
+    if (!drag.moved) {
+      if (Math.hypot(p.x - drag.from.x, p.z - drag.from.z) < board.slack) return;
+      doc.begin();
+      drag.moved = true;
+    }
+    doc.moveTo(selected, p.x + drag.grip.x, p.z + drag.grip.z);
+  } else if (drag?.kind === "scatter" && Math.hypot(p.x - drag.from.x, p.z - drag.from.z) > 4.5 && inside(p)) {
+    drag.from = p;
+    const loose = () => (Math.random() - 0.5) * 3;
+    const edge = doc.body.size / 2;
+    const clampIn = (v: number) => Math.min(edge, Math.max(-edge, v));
+    if (!place(clampIn(p.x + loose()), clampIn(p.z + loose()))) drag = null;
+  }
+  draw();
+});
+
+function endDrag(): void {
+  const changed = drag?.kind === "stroke" || drag?.kind === "scatter" || drag?.moved;
+  drag = null;
+  if (changed) doc.changed();
+}
+board.canvas.addEventListener("pointerup", endDrag);
+board.canvas.addEventListener("pointercancel", endDrag);
+board.canvas.addEventListener("pointerleave", () => {
+  if (drag) return;
+  pointer = null;
+  draw();
+});
+board.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+board.canvas.addEventListener(
+  "wheel",
+  (e) => {
+    e.preventDefault();
+    board.zoomAt(e);
+    pointer = board.toMap(e);
+    draw();
+  },
+  { passive: false },
+);
+
+let lastDab = 0;
+/** Holding the brush still keeps working the ground, like an airbrush. */
+function stroke(now: number): void {
+  if (drag?.kind !== "stroke" || tool.type !== "brush" || !pointer) return;
+  const dt = Math.min(0.05, Math.max(0, (now - lastDab) / 1000));
+  lastDab = now;
+  const half = doc.body.size / 2;
+  dab(doc.levels, doc.samples, {
+    brush: tool.brush,
+    x: (pointer.x + half) / 2,
+    z: (pointer.z + half) / 2,
+    radius: brush.radius / 2,
+    // Full strength moves the ground by about 25 metres per second.
+    amount: (dt * 25 * (brush.strength / 100)) / doc.body.relief,
+    target: drag.target ?? 0,
+  });
+  board.refreshTerrain();
+  draw();
+  requestAnimationFrame(stroke);
+}
+
+new ResizeObserver(() => {
+  const { clientWidth: w, clientHeight: h } = board.canvas;
+  board.canvas.width = Math.round(w * devicePixelRatio);
+  board.canvas.height = Math.round(h * devicePixelRatio);
+  draw();
+}).observe(board.canvas);
+
+// -- Tools -------------------------------------------------------------------------
+
+function buildTools(): void {
+  const nav = find("tools");
+  const group = (title: string, tools: [string, Tool][]) => {
+    const h = document.createElement("h2");
+    h.textContent = title;
+    const box = document.createElement("div");
+    for (const [label, t] of tools) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.dataset.tool = JSON.stringify(t);
+      b.addEventListener("click", () => choose(t));
+      box.append(b);
+    }
+    nav.append(h, box);
+  };
+  const items = (name: ItemSpec["group"]) =>
+    ITEM_KINDS.filter((k) => ITEMS[k].group === name).map((kind): [string, Tool] => [ITEMS[kind].label, { type: "item", kind }]);
+  group("Edit", [["Select and move", { type: "select" }]]);
+  group("Terrain", Object.entries(BRUSH_LABELS).map(([b, label]) => [label, { type: "brush", brush: b as Brush }]));
+  for (const name of ["Trees and rocks", "Buildings", "Walls", "Props"] as const) group(name, items(name));
+  group("Enemies", [["Enemy zone", { type: "zone" }], ["Enemy spawn point", { type: "guard" }]]);
+  group("Vehicles", [["Jeep", { type: "vehicle", kind: "jeep" }], ["Truck", { type: "vehicle", kind: "truck" }]]);
+}
+
+function choose(t: Tool): void {
+  tool = t;
+  if (t.type !== "select") selected = null;
+  const key = JSON.stringify(t);
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#tools button")) {
+    b.setAttribute("aria-pressed", String(b.dataset.tool === key));
+  }
+  drawSettings();
+  draw();
+}
+
+// -- Settings ------------------------------------------------------------------------
+
+interface Slider {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  show?: (v: number) => string;
+  set(v: number): void;
+}
+
+/** `edits` says whether this changes the map, and so belongs in the undo history. */
+function slider({ label, value, min, max, step, show = String, set }: Slider, edits: boolean): HTMLElement {
+  const root = document.createElement("label");
+  root.className = "field";
+  const input = Object.assign(document.createElement("input"), { type: "range", min: String(min), max: String(max), step: String(step) });
+  input.value = String(value);
+  const out = document.createElement("output");
+  out.textContent = show(value);
+  let started = false;
+  input.addEventListener("input", () => {
+    if (edits && !started) doc.begin();
+    started = true;
+    set(Number(input.value));
+    out.textContent = show(Number(input.value));
+    board.refreshTerrain();
+    draw();
+    if (edits) scheduleRebuild();
+  });
+  input.addEventListener("change", () => {
+    started = false;
+    if (edits) doc.changed();
+  });
+  root.append(label, input, out);
+  return root;
+}
+
+function picker<T extends string | number>(
+  label: string, value: T, options: readonly (readonly [T, string])[], set: (v: T) => void, edits: boolean,
+): HTMLElement {
+  const root = document.createElement("label");
+  root.className = "field";
+  const input = document.createElement("select");
+  input.append(...options.map(([v, text], i) => new Option(text, String(i), false, v === value)));
+  input.addEventListener("change", () => {
+    if (edits) doc.begin();
+    set(options[Number(input.value)][0]);
+    if (edits) doc.changed();
+    else draw();
+  });
+  root.append(label, input);
+  return root;
+}
+
+/** Swap the fields but keep keyboard focus on the one in use. */
+function fill(box: HTMLElement, fields: HTMLElement[]): void {
+  const controls = () => [...box.querySelectorAll<HTMLElement>("input, select, button")];
+  const at = controls().indexOf(document.activeElement as HTMLElement);
+  box.replaceChildren(...fields);
+  if (at >= 0) controls()[at]?.focus();
+}
+
+const metres = (v: number) => `${v} m`;
+
+function itemFields(o: MapItem, edits: boolean): HTMLElement[] {
+  const spec = ITEMS[o.kind];
+  const names = {
+    w: spec.group === "Walls" ? "Length" : "Width",
+    d: o.kind === "road" ? "Length" : "Depth",
+    h: spec.storeys ? "Storeys" : "Height",
+  };
+  return (["w", "d", "h"] as const).flatMap((key) => {
+    const [min, , max] = spec[key];
+    if (min === max) return [];
+    const whole = key === "h" && spec.storeys;
+    const step = whole ? 1 : max - min > 20 ? 0.5 : 0.1;
+    return [slider({ label: names[key], value: o[key], min, max, step, show: whole ? String : metres, set: (v) => (o[key] = v) }, edits)];
+  });
+}
+
+const zoneFields = (o: EnemyZone, edits: boolean) => [
+  slider({ label: "Radius", value: o.radius, min: LIMITS.zoneRadius[0], max: LIMITS.zoneRadius[1], step: 1, show: metres, set: (v) => (o.radius = v) }, edits),
+  slider({ label: "Enemies", value: o.count, min: 1, max: LIMITS.zoneCount, step: 1, set: (v) => (o.count = v) }, edits),
+];
+const teamField = (o: VehicleSpawn, edits: boolean) =>
+  picker("Beside", o.team, [[0, "Team 1"], [1, "Team 2"]], (v) => (o.team = v), edits);
+
+function button(label: string, run: () => void): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = label;
+  b.addEventListener("click", run);
+  return b;
+}
+
+function drawSettings(): void {
+  const box = find("settings");
+  const title = (text: string, ...fields: HTMLElement[]) => {
+    find("settings-title").textContent = text;
+    fill(box, fields);
+  };
+  const o = selected && doc.get(selected);
+  if (selected && o) {
+    const row = document.createElement("div");
+    row.className = "row";
+    if (!("radius" in o)) row.append(button("Turn", turnIt));
+    if (selected.list !== "spawns") row.append(button("Remove", removeIt));
+    row.append(button("Show in 3D", () => preview.lookAt(o.x, doc.metresAt(o.x, o.z), o.z)));
+    if ("turn" in o) title(ITEMS[o.kind].label, ...itemFields(o, true), row);
+    else if ("radius" in o) title("Enemy zone", ...zoneFields(o, true), row);
+    else if ("kind" in o) title(o.kind === "jeep" ? "Jeep" : "Truck", teamField(o, true), row);
+    else title(selected.list === "guards" ? "Enemy spawn point" : `Team ${selected.index + 1} start`, row);
+    return;
+  }
+  switch (tool.type) {
+    case "select":
+      return title("Nothing selected");
+    case "brush": {
+      const fields = [
+        slider({ label: "Brush size", value: brush.radius, min: 4, max: 50, step: 1, show: metres, set: (v) => (brush.radius = v) }, false),
+        slider({ label: "Strength", value: brush.strength, min: 5, max: 100, step: 5, show: (v) => `${v}%`, set: (v) => (brush.strength = v) }, false),
+      ];
+      if (tool.brush === "paint") {
+        const show = (v: number) => `${((v / 100) * doc.body.relief).toFixed(1)} m`;
+        fields.push(slider({ label: "Grey", value: brush.grey, min: 0, max: 100, step: 1, show, set: (v) => (brush.grey = v) }, false));
+      }
+      return title(`${BRUSH_LABELS[tool.brush]} brush`, ...fields);
+    }
+    case "item":
+      return title(ITEMS[tool.kind].label, ...itemFields(itemFor(tool.kind), false));
+    case "zone":
+      return title("Enemy zone", ...zoneFields(nextZone, false));
+    case "guard":
+      return title("Enemy spawn point");
+    case "vehicle":
+      return title(tool.kind === "jeep" ? "Jeep" : "Truck", teamField(nextVehicle, false));
+  }
+}
+
+const clock = (hour: number) => `${String(Math.floor(hour) % 24).padStart(2, "0")}:${String(Math.round((hour % 1) * 60)).padStart(2, "0")}`;
+
+function drawMapSettings(): void {
+  const { body } = doc;
+  const name = find<HTMLInputElement>("map-name");
+  if (document.activeElement !== name) name.value = body.name;
+  const wet = body.water !== null;
+  const fields = [
+    picker("Landscape", body.biome, BIOMES.map((b) => [b, BIOME_LABELS[b]] as const), (v) => (body.biome = v), true),
+    slider({ label: "Time of day", value: body.hour, min: 0, max: 24, step: 0.5, show: clock, set: (v) => (body.hour = v) }, true),
+    picker<MapSize>("Size", body.size, MAP_SIZES.map((s) => [s, `${s} × ${s} m`] as const), (v) => doc.resize(v), true),
+    slider({ label: "White is", value: body.relief, min: LIMITS.relief[0], max: LIMITS.relief[1], step: 1, show: metres, set: setRelief }, true),
+    picker("Water", wet ? 1 : 0, [[0, "None"], [1, "Flood the low ground"]], (v) => (body.water = v ? round(body.relief * 0.2, 1) : null), true),
+  ];
+  if (wet) {
+    fields.push(slider({ label: "Water level", value: body.water!, min: 0, max: body.relief, step: 0.1, show: metres, set: (v) => (body.water = v) }, true));
+  }
+  fill(find("map-settings"), fields);
+}
+
+function setRelief(v: number): void {
+  doc.body.relief = v;
+  if (doc.body.water !== null) doc.body.water = Math.min(doc.body.water, v);
+}
+
+// -- Actions -------------------------------------------------------------------------
+
+function turnIt(): void {
+  const o = selected && doc.get(selected);
+  if (o) {
+    doc.begin();
+    doc.turn(o);
+    doc.changed();
+    return;
+  }
+  if (tool.type === "item") doc.turn(itemFor(tool.kind));
+  else if (tool.type === "vehicle") doc.turn(nextVehicle);
+  else if (tool.type === "guard") doc.turn(nextSpawn);
+  draw();
+}
+
+function removeIt(): void {
+  if (!selected || selected.list === "spawns") return;
+  doc.begin();
+  doc.remove(selected);
+  selected = null;
+  doc.changed();
+}
+
+addEventListener("keydown", (e) => {
+  if (find<HTMLDialogElement>("library").open) return;
+  const key = e.key.toLowerCase();
+  const typing = e.target instanceof HTMLInputElement && e.target.type !== "range";
+  if (typing) return;
+  if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
+    e.preventDefault();
+    if (drag) return;
+    if (key === "y" || e.shiftKey) doc.redo();
+    else doc.undo();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (key === "r") turnIt();
+  else if (key === "delete" || key === "backspace") removeIt();
+  else if (key === "escape") choose({ type: "select" });
+  else if ((key === "[" || key === "]") && tool.type === "brush") {
+    brush.radius = Math.min(50, Math.max(4, brush.radius + (key === "]" ? 2 : -2)));
+    drawSettings();
+    draw();
+  }
+});
+
+find<HTMLInputElement>("map-name").addEventListener("change", (e) => {
+  const input = e.target as HTMLInputElement;
+  const name = cleanMapName(input.value);
+  input.value = name || doc.body.name;
+  if (!name || name === doc.body.name) return;
+  doc.begin();
+  doc.body.name = name;
+  doc.changed();
+});
+
+function openFile(file: MapFile, id: string | null): void {
+  selected = null;
+  doc.open(file, id);
+  board.resetView();
+}
+
+async function save(): Promise<string | null> {
+  const file = doc.toFile();
+  const problems = mapProblems(file);
+  showProblems(problems);
+  if (problems.length > 0) {
+    say("Not saved yet. See the list on the right", true);
+    return null;
+  }
+  say("Saving…");
+  const buttons = ["save", "play"].map((id) => find<HTMLButtonElement>(id));
+  for (const b of buttons) b.disabled = true;
+  try {
+    doc.id = await saveMap(file, doc.id !== null && isMine(doc.id) ? doc.id : null);
+    localStorage.setItem(DRAFT, JSON.stringify({ file, id: doc.id }));
+    say(`Saved “${file.name}”`);
+    return doc.id;
+  } catch (error) {
+    if (error instanceof MapError) showProblems(error.problems);
+    else console.error("Save failed", error);
+    say(error instanceof MapError ? error.message : "Couldn't reach the server. Your work is kept in this browser", true);
+    return null;
+  } finally {
+    for (const b of buttons) b.disabled = false;
+  }
+}
+
+find("save").addEventListener("click", () => void save());
+find("play").addEventListener("click", async () => {
+  const id = await save();
+  if (id) location.href = `/?${new URLSearchParams({ map: id })}`;
+});
+find("undo").addEventListener("click", doc.undo);
+find("redo").addEventListener("click", doc.redo);
+find("new").addEventListener("click", () => showLibrary(true));
+find("open").addEventListener("click", () => showLibrary(false));
+
+/** Opening replaces the current map, so the list also offers a way back to it. */
+let replaced: { file: MapFile; id: string | null } | null = null;
+
+async function load(id: string): Promise<void> {
+  const mine = !isBuiltIn(id) && isMine(id);
+  const file = await fetchMap(id);
+  swap(mine ? file : { ...file, name: cleanMapName(`${file.name.slice(0, LIMITS.name - 5)} copy`) }, mine ? id : null);
+  say(mine ? `Opened “${file.name}”` : `Opened a copy of “${file.name}”`);
+}
+
+function swap(file: MapFile, id: string | null): void {
+  replaced = { file: doc.toFile(), id: doc.id };
+  openFile(file, id);
+}
+
+function showLibrary(fresh: boolean): void {
+  if (fresh) {
+    swap(blankMap(), null);
+    say("Started a new map. Open lists the one you were working on");
+    return;
+  }
+  const dialog = find<HTMLDialogElement>("library");
+  const list = dialog.querySelector("ul")!;
+  const note = find("library-note");
+  const fail = (error: unknown) => (note.textContent = error instanceof Error ? error.message : "Something went wrong");
+  const entry = (name: string, detail: string, run: () => void | Promise<void>) => {
+    const li = document.createElement("li");
+    const b = button(name, () => {
+      Promise.resolve(run()).then(() => dialog.close(), fail);
+    });
+    const small = document.createElement("small");
+    small.textContent = detail;
+    b.append(small);
+    li.append(b);
+    return li;
+  };
+  list.replaceChildren(
+    ...BUILT_IN_IDS.map((id) => entry(BUILT_IN[id]().name, "Built in. Opens as a copy", () => load(id))),
+  );
+  if (replaced) {
+    const { file, id } = replaced;
+    list.prepend(entry(file.name, "The map you had open before this one", () => swap(file, id)));
+  }
+  note.textContent = "Loading saved maps…";
+  listMaps().then((maps) => {
+    note.textContent = "";
+    for (const m of maps.sort((a, b) => Number(isMine(b.id)) - Number(isMine(a.id)))) {
+      const mine = isMine(m.id);
+      const about = `${BIOME_LABELS[m.biome]}, ${m.size} m, ${m.enemies} ${m.enemies === 1 ? "enemy" : "enemies"}`;
+      const li = entry(m.name, mine ? `Yours. ${about}` : `${about}. Opens as a copy`, () => load(m.id));
+      if (mine) li.append(deleteButton(m.id, li, fail));
+      list.append(li);
+    }
+  }, fail);
+  dialog.showModal();
+}
+
+/** Asks for a second click, because a deleted map can't be brought back. */
+function deleteButton(id: string, li: HTMLElement, fail: (error: unknown) => void): HTMLButtonElement {
+  let armed = false;
+  const b = button("Delete", () => {
+    if (!armed) {
+      armed = true;
+      b.textContent = "Delete for good?";
+      return;
+    }
+    b.disabled = true;
+    deleteMap(id).then(() => {
+      if (doc.id === id) doc.id = null;
+      li.remove();
+    }, fail);
+  });
+  return b;
+}
+
+// -- Start ---------------------------------------------------------------------------
+
+function readDraft(): { file: MapFile; id: string | null } | null {
+  try {
+    const { file, id } = JSON.parse(localStorage.getItem(DRAFT) ?? "null") as { file: unknown; id: unknown };
+    const result = parseMapFile(file);
+    return "file" in result ? { file: result.file, id: typeof id === "string" ? id : null } : null;
+  } catch {
+    // No draft, or one from an older version of the editor.
+    return null;
+  }
+}
+
+buildTools();
+choose(tool);
+const draft = readDraft();
+if (draft) openFile(draft.file, draft.id);
+const linked = new URLSearchParams(location.search).get("map");
+if (linked) {
+  load(linked).catch((error: unknown) => say(error instanceof Error ? error.message : "That map couldn't be opened", true));
+}

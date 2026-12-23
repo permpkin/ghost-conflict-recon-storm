@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Box, BoxKind } from "../shared/map";
+import type { Box, BoxKind, Look, TreeKind } from "../shared/map";
 import { seededRandom } from "../shared/math";
 import type { GameEvent } from "../shared/protocol";
 import { type Break, cellBox, cellIndex, gapTo, type Piece, type Scenery } from "../shared/scenery";
@@ -13,12 +13,14 @@ import {
   barkTexture,
   barrelTexture,
   brickTexture,
+  concreteTexture,
   crateTexture,
+  leafTexture,
   metalTexture,
   plankTexture,
-  plantTexture,
   rockTexture,
   sandbagTexture,
+  timberTexture,
   wallTexture,
 } from "./textures";
 
@@ -27,7 +29,7 @@ const TILE: Record<BoxKind, number> = {
   wall: 3, roof: 3, metal: 3, crate: 1.3, sandbag: 1.2, rock: 3, trunk: 1, brick: 1, fence: 1, barrel: 1,
 };
 /** What each material turns into: chunk look, chunk size in metres, and how many fill a cell each way. */
-const CHUNKS: Partial<Record<BoxKind, { look: BoxKind; size: [number, number, number]; most: number }>> = {
+const CHUNKS: Partial<Record<BoxKind | Look, { look: BoxKind; size: [number, number, number]; most: number }>> = {
   wall: { look: "brick", size: [0.3, 0.18, 0.2], most: 7 },
   brick: { look: "brick", size: [0.24, 0.12, 0.13], most: 6 },
   fence: { look: "fence", size: [0.11, 0.7, 0.03], most: 2 },
@@ -37,9 +39,12 @@ const CHUNKS: Partial<Record<BoxKind, { look: BoxKind; size: [number, number, nu
   crate: { look: "fence", size: [0.14, 0.9, 0.04], most: 14 },
   barrel: { look: "barrel", size: [0.4, 0.5, 0.03], most: 4 },
   trunk: { look: "trunk", size: [0.08, 0.4, 0.07], most: 8 },
+  timber: { look: "trunk", size: [0.6, 0.16, 0.16], most: 3 },
+  slab: { look: "rock", size: [0.45, 0.2, 0.4], most: 3 },
 };
+const chunksOf = (b: Box) => (b.look && CHUNKS[b.look]) ?? CHUNKS[b.kind];
 /** Built walls whose broken edges show the bricks inside. */
-const MASONRY: ReadonlySet<BoxKind> = new Set(["wall", "brick"]);
+const isMasonry = (b: Box) => (b.kind === "wall" && b.look !== "timber") || b.kind === "brick";
 /** Things drawn on their own because they move when hit. */
 const LOOSE: ReadonlySet<BoxKind> = new Set(["trunk", "crate", "barrel", "fence"]);
 /** Push from one rifle round, and from walking into something per m/s of speed. In newton seconds, exaggerated. */
@@ -67,13 +72,13 @@ interface Slice {
 /** Draws everything breakable and gives hits, bumps and explosions their physical reaction. */
 export class SceneryView {
   readonly debris: Debris;
-  private readonly materials: Record<BoxKind, THREE.MeshLambertMaterial>;
+  private readonly materials: Record<BoxKind | "timber" | "concrete", THREE.MeshLambertMaterial>;
   /** Untouched objects share one mesh per material. This is where each one sits in it. */
   private readonly slices = new Map<number, Slice>();
   private readonly intact = new Map<THREE.Mesh, Uint32Array>();
   private readonly ruins = new Map<number, THREE.Group>();
   private readonly loose = new Map<number, LooseThing>();
-  private readonly frond: THREE.MeshLambertMaterial;
+  private readonly leaves = new Map<TreeKind, THREE.MeshLambertMaterial>();
   private readonly touching = new Set<string>();
   private last: { x: number; z: number }[] = [];
 
@@ -88,15 +93,16 @@ export class SceneryView {
       metal: lambert(metalTexture()),
       crate: lambert(crateTexture()),
       sandbag: lambert(sandbagTexture()),
-      rock: lambert(rockTexture(), true),
+      rock: lambert(rockTexture(scenery.map.biome), true),
       trunk: lambert(barkTexture()),
       brick: lambert(brickTexture()),
       fence: lambert(plankTexture()),
       barrel: lambert(barrelTexture()),
+      timber: lambert(timberTexture()),
+      concrete: lambert(concreteTexture()),
     };
-    this.frond = new THREE.MeshLambertMaterial({ map: plantTexture("frond"), alphaTest: 0.4 });
-    const { brick, fence, metal, sandbag, barrel, trunk } = this.materials;
-    this.debris = new Debris(scene, scenery.map, { brick, fence, metal, sandbag, barrel, trunk });
+    const { brick, fence, metal, sandbag, barrel, trunk, rock } = this.materials;
+    this.debris = new Debris(scene, scenery.map, { brick, fence, metal, sandbag, barrel, trunk, rock });
 
     this.buildStatic();
     for (const p of scenery.pieces) if (LOOSE.has(p.whole.kind)) this.addLoose(p);
@@ -106,19 +112,25 @@ export class SceneryView {
 
   // -- Building meshes ---------------------------------------------------------
 
+  private materialOf({ kind, look }: Box): THREE.MeshLambertMaterial {
+    if (look === "timber") return this.materials.timber;
+    return look === "concrete" || look === "slab" ? this.materials.concrete : this.materials[kind];
+  }
+
   private buildStatic(): void {
-    const parts = new Map<BoxKind, { piece: Piece; geometry: THREE.BufferGeometry }[]>();
+    const parts = new Map<THREE.Material, { piece: Piece; geometry: THREE.BufferGeometry }[]>();
     const random = seededRandom(4);
     for (const piece of this.scenery.pieces) {
       const { whole } = piece;
       if (LOOSE.has(whole.kind)) continue;
       const geometry = whole.kind === "rock" ? boulder(whole, random) : boxGeometry(whole, whole);
-      const list = parts.get(whole.kind);
+      const material = this.materialOf(whole);
+      const list = parts.get(material);
       if (list) list.push({ piece, geometry });
-      else parts.set(whole.kind, [{ piece, geometry }]);
+      else parts.set(material, [{ piece, geometry }]);
     }
-    for (const [kind, list] of parts) {
-      const mesh = new THREE.Mesh(mergeGeometries(list.map((p) => p.geometry)), this.materials[kind]);
+    for (const [material, list] of parts) {
+      const mesh = new THREE.Mesh(mergeGeometries(list.map((p) => p.geometry)), material);
       mesh.castShadow = mesh.receiveShadow = true;
       let start = 0;
       for (const { piece, geometry } of list) {
@@ -175,7 +187,7 @@ export class SceneryView {
   private ruin(p: Piece): THREE.Group {
     const smooth: THREE.BufferGeometry[] = [];
     const rough: THREE.BufferGeometry[] = [];
-    const masonry = MASONRY.has(p.whole.kind);
+    const masonry = isMasonry(p.whole);
     const isRough = (i: number) => masonry && besideHole(p, i);
     for (const i of cellsLeft(p)) {
       const cell = cellBox(p, i);
@@ -185,7 +197,7 @@ export class SceneryView {
     }
     const group = new THREE.Group();
     for (const [list, material] of [
-      [smooth, this.materials[p.whole.kind]],
+      [smooth, this.materialOf(p.whole)],
       [rough, this.materials.brick],
     ] as const) {
       if (list.length === 0) continue;
@@ -211,7 +223,7 @@ export class SceneryView {
     if (kind === "trunk") {
       geometry = trunkGeometry(b.hy * 2, 0, standing(piece) / piece.ny);
       if (!damaged) {
-        t.crown = this.makeCrown(b.x);
+        t.crown = this.makeCrown(b);
         t.crown.position.y = b.hy * 2;
         root.add(t.crown);
       }
@@ -227,18 +239,14 @@ export class SceneryView {
     root.add(t.mesh);
   }
 
-  private makeCrown(turn: number): THREE.Mesh {
-    const fronds: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < 9; i++) {
-      const leaf = new THREE.PlaneGeometry(2.7, 0.95, 3, 1);
-      leaf.translate(1.35, 0, 0);
-      const p = leaf.attributes.position;
-      for (let k = 0; k < p.count; k++) p.setZ(k, -((p.getX(k) / 2.7) ** 2) * (0.9 + (i % 3) * 0.45));
-      leaf.rotateX(-Math.PI / 2);
-      leaf.rotateY((i / 9) * Math.PI * 2 + turn);
-      fronds.push(leaf);
+  private makeCrown(b: Box): THREE.Mesh {
+    const kind = (b.look ?? "palm") as TreeKind;
+    let material = this.leaves.get(kind);
+    if (!material) {
+      material = new THREE.MeshLambertMaterial({ map: leafTexture(kind), alphaTest: 0.4 });
+      this.leaves.set(kind, material);
     }
-    const mesh = new THREE.Mesh(cardGeometry(fronds), this.frond);
+    const mesh = new THREE.Mesh(cardGeometry(crownCards(kind, b.hy * 2, b.x)), material);
     mesh.castShadow = mesh.receiveShadow = true;
     return mesh;
   }
@@ -261,7 +269,7 @@ export class SceneryView {
 
   /** Turn cells into loose chunks that fly the way they were hit. */
   private burst(p: Piece, cells: readonly number[], b: Pick<Break, "push" | "origin">): void {
-    const spec = CHUNKS[p.whole.kind];
+    const spec = chunksOf(p.whole);
     if (!spec || cells.length === 0) return;
     // Fewer, bigger chunks when a lot breaks at once.
     const budget = Math.min(170, 240 * this.debris.room);
@@ -327,7 +335,7 @@ export class SceneryView {
     mesh.castShadow = mesh.receiveShadow = true;
     const log = new THREE.Group().add(mesh);
     if (high === p.ny) {
-      const crown = this.makeCrown(p.whole.x);
+      const crown = this.makeCrown(p.whole);
       crown.position.y = height - middle;
       log.add(crown);
     }
@@ -559,6 +567,55 @@ function trunkGeometry(height: number, from: number, to: number): THREE.BufferGe
   const length = (to - from) * height;
   const g = new THREE.CylinderGeometry(radius(to), radius(from), length, 6, Math.max(1, Math.round(length)));
   return g.translate(0, from * height + length / 2, 0);
+}
+
+/** Flat cards for a tree's crown. The origin is the top of the trunk. */
+export function crownCards(kind: TreeKind, height: number, turn: number): THREE.BufferGeometry[] {
+  const cards: THREE.BufferGeometry[] = [];
+  /** Upright cards crossing at the trunk. */
+  const upright = (count: number, w: number, h: number, middle: number) => {
+    for (let i = 0; i < count; i++) {
+      cards.push(new THREE.PlaneGeometry(w, h).rotateY((i / count) * Math.PI + turn).translate(0, middle, 0));
+    }
+  };
+  switch (kind) {
+    case "palm":
+      for (let i = 0; i < 9; i++) {
+        const leaf = new THREE.PlaneGeometry(2.7, 0.95, 3, 1);
+        leaf.translate(1.35, 0, 0);
+        const p = leaf.attributes.position;
+        for (let k = 0; k < p.count; k++) p.setZ(k, -((p.getX(k) / 2.7) ** 2) * (0.9 + (i % 3) * 0.45));
+        leaf.rotateX(-Math.PI / 2);
+        leaf.rotateY((i / 9) * Math.PI * 2 + turn);
+        cards.push(leaf);
+      }
+      break;
+    case "pine":
+      upright(3, height * 0.52, height * 0.95, -height * 0.31);
+      break;
+    case "cypress":
+      upright(3, height * 0.6, height * 0.62, -height * 0.17);
+      break;
+    case "dead":
+      upright(2, height * 0.75, height * 0.7, height * 0.15);
+      break;
+    case "oak": {
+      const size = height * 0.55;
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2 + turn;
+        const out = i === 0 ? 0 : size * 0.38;
+        for (const spin of [0, Math.PI / 2]) {
+          cards.push(
+            new THREE.PlaneGeometry(size, size)
+              .rotateX(0.25 * ((i % 3) - 1))
+              .rotateY(a + spin)
+              .translate(Math.cos(a) * out, size * (i === 0 ? 0.28 : 0.02 + (i % 2) * 0.12), Math.sin(a) * out),
+          );
+        }
+      }
+    }
+  }
+  return cards;
 }
 
 /** A box with its top pinched and corners jittered, close to its collision shape. */

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Map editor: Ghost Conflict</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/client/editor/style.css" />
+  </head>
+  <body>
+    <header>
+      <a href="/">Back to the game</a>
+      <label>Name <input id="map-name" maxlength="32" autocomplete="off" /></label>
+      <button type="button" id="new">New</button>
+      <button type="button" id="open">Open</button>
+      <button type="button" id="undo" title="Ctrl+Z">Undo</button>
+      <button type="button" id="redo" title="Ctrl+Shift+Z">Redo</button>
+      <p id="status" role="status"></p>
+      <button type="button" id="save">Save</button>
+      <button type="button" id="play" class="primary">Save and play</button>
+    </header>
+    <nav id="tools" aria-label="Tools"></nav>
+    <main>
+      <canvas id="artboard" aria-label="Map from above"></canvas>
+      <p id="hint"></p>
+    </main>
+    <aside>
+      <canvas id="preview" aria-label="3D preview"></canvas>
+      <section id="problems" hidden>
+        <h2>Fix before saving</h2>
+        <ul></ul>
+      </section>
+      <section>
+        <h2 id="settings-title"></h2>
+        <div id="settings"></div>
+      </section>
+      <section>
+        <h2>Map</h2>
+        <div id="map-settings"></div>
+      </section>
+    </aside>
+    <dialog id="library">
+      <h2>Open a map</h2>
+      <ul></ul>
+      <p id="library-note" role="status"></p>
+      <form method="dialog"><button>Cancel</button></form>
+    </dialog>
+    <script type="module" src="/client/editor/main.ts"></script>
+  </body>
+</html>

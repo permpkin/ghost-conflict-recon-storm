@@ -12,6 +12,8 @@ npm install
 npm start          # builds the client, then serves the game on http://localhost:8787
 ```
 
+The first start asks to set up the local map database. Press Enter to accept.
+
 Open the page in several tabs or browsers with the same room code to play together.
 
 For live reload, run `npm run build` once, then `npm run dev:server` and `npm run dev` in two
@@ -19,7 +21,7 @@ terminals and open http://localhost:5173.
 
 | Command | What it checks |
 | --- | --- |
-| `npm test` | Game rules, message validation and AI |
+| `npm test` | Game rules, maps, message validation and AI |
 | `npm run test:online` | Eight real connections against a running local server |
 | `npm run typecheck` | Client, shared and Worker code |
 
@@ -33,6 +35,21 @@ The first player in a room is the **host**. Their browser runs the AI and sends 
 soldier, in the same form a player would. The server still applies those inputs, so a host can't
 fake hits or health. If the host leaves or hides their tab, another player's browser takes over and
 the round continues.
+
+## Maps
+
+Open `/editor.html` to make one: paint the heightmap in greyscale, then place trees, buildings, enemies and
+vehicles. Work in progress is kept in the browser until you save.
+
+- **Format:** `shared/map-file.ts` defines a saved map and checks every value in it. `shared/items.ts` lists what
+  can be placed and which solids each item is made of. `shared/map-build.ts` turns a file into the world, levels
+  the ground under buildings, and lists what makes a map unplayable.
+- **Built-in maps** are in `shared/maps/`, in the same format, so the editor can open them.
+- **Storage:** `worker/maps.ts` keeps files in R2 and the list in D1. The browser that saves a map gets a key,
+  and only that key can change or delete it. The `owner` column is for accounts, which don't exist yet.
+- **In a match:** the first player in a room picks the map. The server sends it to everyone who joins.
+- **Time of day and landscape** set the light, sky and fog in `client/atmosphere.ts`, and how far AI can see.
+- **Water** slows soldiers and vehicles. Soldiers can't go deeper than 1.2 m.
 
 ## Characters
 
@@ -76,4 +93,5 @@ crashes, damage and explosions.
 - A match lives in memory, so redeploying or restarting the server ends it.
 - Every client receives every soldier's position, and in versus the host's browser also runs the
   other team's AI. Both need attention before public matches.
+- Anyone can save maps, limited only by a rate limit per address, and all saved maps are listed publicly.
 - All models, textures and sounds are generated placeholders.

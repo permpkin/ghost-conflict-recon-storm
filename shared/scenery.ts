@@ -93,11 +93,7 @@ export class Scenery {
   constructor(readonly map: GameMap) {
     this.pieces = map.boxes.map((box, id) => {
       const whole = { ...box, piece: id };
-      const cell = MATERIALS[box.kind]?.cell;
-      const count = (size: number, step: number) => (cell && size > 0.45 ? Math.max(1, Math.round(size / step)) : 1);
-      const nx = count(box.hx * 2, cell?.[0] ?? 1);
-      const ny = count(box.hy * 2, cell?.[1] ?? 1);
-      const nz = count(box.hz * 2, cell?.[0] ?? 1);
+      const [nx, ny, nz] = gridOf(box);
       return { id, whole, nx, ny, nz, broken: new Uint8Array(nx * ny * nz), boxes: [whole] };
     });
     this.health = this.pieces.map((p) => new Float32Array(p.broken.length));
@@ -377,6 +373,38 @@ export class Scenery {
   }
 }
 
+/** How many cells a solid is divided into along each axis. */
+export function gridOf(box: Box): [number, number, number] {
+  const cell = MATERIALS[box.kind]?.cell;
+  const count = (size: number, step: number) => (cell && size > 0.45 ? Math.max(1, Math.round(size / step)) : 1);
+  return [count(box.hx * 2, cell?.[0] ?? 1), count(box.hy * 2, cell?.[1] ?? 1), count(box.hz * 2, cell?.[0] ?? 1)];
+}
+
+/**
+ * Estimated steps needed to set up a map's solids, stopping once past `limit`. Many large walls piled
+ * on one spot would otherwise tie up the server, so uploaded maps are checked against this first.
+ */
+export function sceneryCost(boxes: readonly Box[], limit: number): number {
+  const grids = boxes.map(gridOf);
+  const cells = grids.map(([x, y, z]) => x * y * z);
+  let cost = cells.reduce((sum, n) => sum + n, 0);
+  for (let i = 0; i < boxes.length; i++) {
+    if (!STRUCTURAL.has(boxes[i].kind)) continue;
+    for (let k = i + 1; k < boxes.length; k++) {
+      const [a, b] = [boxes[i], boxes[k]];
+      if (!STRUCTURAL.has(b.kind) || !touching(a, b)) continue;
+      const shared = (axis: "x" | "y" | "z", half: "hx" | "hy" | "hz", n: number) => {
+        const overlap = Math.min(a[axis] + a[half], b[axis] + b[half]) - Math.max(a[axis] - a[half], b[axis] - b[half]);
+        return Math.min(n, Math.ceil((Math.max(0, overlap) / (a[half] * 2)) * n) + 1);
+      };
+      const [nx, ny, nz] = grids[i];
+      cost += boxes.length + cells[i] + shared("x", "hx", nx) * shared("y", "hy", ny) * shared("z", "hz", nz) * cells[k];
+      if (cost > limit) return cost;
+    }
+  }
+  return cost;
+}
+
 export const cellIndex = (p: Piece, cell: number): [number, number, number] => [
   cell % p.nx,
   Math.floor(cell / p.nx) % p.ny,
@@ -397,6 +425,7 @@ function cellRange(p: Piece, x0: number, x1: number, y0: number, y1: number, z0:
     hy: ((y1 - y0) * h) / 2,
     hz: ((z1 - z0) * d) / 2,
     kind: b.kind,
+    look: b.look,
     piece: p.id,
   };
 }

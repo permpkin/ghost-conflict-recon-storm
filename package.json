@@ -8,8 +8,9 @@
   },
   "scripts": {
     "dev": "vite",
-    "dev:server": "wrangler dev",
-    "start": "vite build && wrangler dev",
+    "dev:server": "npm run db && wrangler dev",
+    "db": "wrangler d1 migrations apply DB --local",
+    "start": "vite build && npm run dev:server",
     "build": "vite build",
     "deploy": "vite build && wrangler deploy",
     "typecheck": "tsc --noEmit && tsc --noEmit -p worker",

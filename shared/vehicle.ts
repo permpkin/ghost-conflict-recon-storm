@@ -1,4 +1,4 @@
-import { type Box, type GameMap, terrainHeight } from "./map";
+import { type Box, type GameMap, terrainHeight, waterDepth } from "./map";
 import { clamp, type Vec3 } from "./math";
 import { headingOf, type Quat, rotate, spin, unrotate, yawQuat } from "./quat";
 import { BODY_RADIUS, DT } from "./soldier";
@@ -247,7 +247,8 @@ export function stepVehicle(map: GameMap, s: VehicleState, kind: VehicleKind, dr
   for (let i = 0; i < SUBSTEPS; i++) {
     s.v.y -= GRAVITY * H;
     stepWheels(map, s, spec, drive);
-    s.v = vec(s.v.x * (1 - 0.04 * H), s.v.y, s.v.z * (1 - 0.04 * H));
+    const drag = 1 - (0.04 + 1.6 * Math.min(2, waterDepth(map, s.x, s.z))) * H;
+    s.v = vec(s.v.x * drag, s.v.y, s.v.z * drag);
     const calm = 1 - 0.5 * H;
     s.w = vec(s.w.x * calm, s.w.y * calm, s.w.z * calm);
     knock = Math.max(knock, hitTerrain(map, s, spec), hitProps(map, s, spec, ram));
