@@ -1,7 +1,8 @@
 import { footprint, isBuilding, itemBoxes, type MapItem } from "./items";
 import { type Box, type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
-import { type MapFile, MAX_ENEMIES, samplesFor, unpackHeights, WHITE } from "./map-file";
+import { countEnemies, type MapFile, MAX_ENEMIES, samplesFor, unpackHeights, WHITE } from "./map-file";
 import { clamp, lerp } from "./math";
+import { DRIVE_ROOM } from "./driver";
 import { NavGrid } from "./nav";
 import { sceneryCost } from "./scenery";
 import { SQUAD_SPACING } from "./soldier";
@@ -36,6 +37,7 @@ export function buildMap(file: MapFile): GameMap {
     guards: file.guards,
     spawns: file.spawns,
     vehicles: file.vehicles,
+    routes: file.routes,
   };
   levelBuildings(map, file.items.filter((i) => isBuilding(i.kind)));
   const ground = (x: number, z: number) => terrainHeight(map, x, z);
@@ -94,7 +96,7 @@ export function mapProblems(file: MapFile): string[] {
   if (map.boxes.filter((b) => b.kind !== "glass").length > MAX_BOXES || sceneryCost(map.boxes, MAX_COST) > MAX_COST) return [tooMuch];
 
   const out: string[] = [];
-  const enemies = file.zones.reduce((sum, z) => sum + z.count, file.guards.length);
+  const enemies = countEnemies(file);
   if (enemies === 0) out.push("Add at least one enemy zone or enemy spawn point");
   if (enemies > MAX_ENEMIES) out.push(`There are ${enemies} enemies. The limit is ${MAX_ENEMIES}`);
 
@@ -133,5 +135,15 @@ export function mapProblems(file: MapFile): string[] {
       if (!reachable(g)) out.push(`Enemy spawn point ${i + 1} ${cutOff}`);
     });
   }
+
+  const cutOff = (from: { x: number; z: number }, route: number | undefined, room: number | undefined, who: string) => {
+    if (route === undefined) return;
+    const reachable = new NavGrid(map, room).reachable(from);
+    const at = file.routes[route].points.findIndex((p) => !reachable(p));
+    if (at >= 0) out.push(`${who} can't get to point ${at + 1} of route ${route + 1}`);
+  };
+  file.zones.forEach((z, i) => cutOff(z, z.route, undefined, `Enemy zone ${i + 1}`));
+  file.guards.forEach((g, i) => cutOff(g, g.route, undefined, `Enemy spawn point ${i + 1}`));
+  file.vehicles.forEach((v, i) => cutOff(v, v.crew ? v.route : undefined, DRIVE_ROOM, `Vehicle ${i + 1} (${v.kind})`));
   return [...new Set(out)];
 }

@@ -28,7 +28,7 @@ export function desert(): MapFile {
     height: withPads(raw, pads),
     zones: [
       { x: 0, z: -18, radius: 15, count: 5 },
-      { x: -48, z: 6, radius: 10, count: 3 },
+      { x: -48, z: 6, radius: 10, count: 3, route: 1 },
       { x: 46, z: -34, radius: 11, count: 3 },
       { x: 4, z: -62, radius: 10, count: 2 },
     ],
@@ -41,6 +41,12 @@ export function desert(): MapFile {
       { kind: "truck", x: -8, z: 66, yaw: 0, team: 0 },
       { kind: "jeep", x: -9.5, z: -70, yaw: 3.142, team: 1 },
       { kind: "truck", x: 10.5, z: -71, yaw: 3.142, team: 1 },
+      { kind: "jeep", x: 28, z: -6, yaw: 0, team: 1, crew: 3, route: 0 },
+    ],
+    routes: [
+      // The jeep circles the compound, and the outpost in the west walks over to it.
+      { end: "return", points: [{ x: 28, z: -12 }, { x: 28, z: -46 }, { x: -4, z: -46 }, { x: -30, z: -40 }, { x: -30, z: 6 }, { x: 0, z: 14 }] },
+      { end: "return", points: [{ x: -40, z: 6 }, { x: -24, z: 8 }, { x: -22, z: -40 }] },
     ],
   });
 

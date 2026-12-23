@@ -31,7 +31,7 @@ export function forest(): MapFile {
       { ...pick(camp), radius: 14, count: 5 },
       { ...pick(hill), radius: 8, count: 3 },
       { ...pick(cabins), radius: 10, count: 3 },
-      { x: -22, z: 20, radius: 9, count: 2 },
+      { x: -22, z: 20, radius: 9, count: 2, route: 1 },
     ],
     guards: [{ x: -14, z: -52, yaw: 3.142 }],
     spawns: [
@@ -43,6 +43,11 @@ export function forest(): MapFile {
       { kind: "truck", x: -9, z: 68, yaw: 0, team: 0 },
       { kind: "jeep", x: -9, z: -72, yaw: 3.142, team: 1 },
       { kind: "truck", x: 9.5, z: -72, yaw: 3.142, team: 1 },
+      { kind: "jeep", x: 22, z: -4, yaw: 0.8, team: 1, crew: 3, route: 0 },
+    ],
+    routes: [
+      { end: "return", points: track.slice(1, -1) },
+      { end: "return", points: [{ x: -22, z: 20 }, { x: -4, z: 30 }, { x: 14, z: 38 }] },
     ],
   });
 

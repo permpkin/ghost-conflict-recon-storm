@@ -1,17 +1,16 @@
 import type { MapItem } from "../../shared/items";
 import { footprint, isTree, type Turn } from "../../shared/items";
-import type { EnemyZone, Spawn, VehicleSpawn } from "../../shared/map";
-import { type MapFile, type MapSize, packHeights, samplesFor, unpackHeights, WHITE } from "../../shared/map-file";
+import type { EnemyZone, Guard, Route, Spawn, VehicleSpawn } from "../../shared/map";
+import { LIMITS, type MapFile, type MapSize, packHeights, samplesFor, unpackHeights, WHITE } from "../../shared/map-file";
 import { rimAt, sketch } from "../../shared/maps/sketch";
 import { clamp } from "../../shared/math";
 import { resample } from "./brush";
 
 export type Lists = "items" | "zones" | "guards" | "spawns" | "vehicles";
-/** One placed thing. */
-export interface Ref {
-  list: Lists;
-  index: number;
-}
+/** One placed thing, or one point of a route. */
+export type Ref = { list: Lists; index: number } | { list: "routes"; index: number; point: number };
+/** What can be sent along a route. */
+export type Traveller = EnemyZone | Guard | VehicleSpawn;
 
 type Body = Omit<MapFile, "heights">;
 interface State {
@@ -100,7 +99,8 @@ export class MapDocument {
     const scale = size / this.body.size;
     this.levels = resample(this.levels, this.samples, samplesFor(size));
     this.body.size = size;
-    for (const list of [this.body.items, this.body.zones, this.body.guards, this.body.spawns, this.body.vehicles]) {
+    const { items, zones, guards, spawns, vehicles, routes } = this.body;
+    for (const list of [items, zones, guards, spawns, vehicles, ...routes.map((r) => r.points)]) {
       for (const o of list) {
         o.x = round(o.x * scale);
         o.z = round(o.z * scale);
@@ -110,13 +110,32 @@ export class MapDocument {
 
   // -- Objects -----------------------------------------------------------------
 
-  get(ref: Ref): MapItem | EnemyZone | Spawn | VehicleSpawn | undefined {
+  get(ref: Ref): MapItem | EnemyZone | Spawn | VehicleSpawn | Route["points"][number] | undefined {
+    if (ref.list === "routes") return this.body.routes[ref.index]?.points[ref.point];
     return this.body[ref.list][ref.index];
   }
 
-  remove({ list, index }: Ref): void {
-    // Both teams always need somewhere to start.
-    if (list !== "spawns") this.body[list].splice(index, 1);
+  remove(ref: Ref): void {
+    const { list, index } = ref;
+    if (list === "routes") {
+      const { points } = this.body.routes[index];
+      if (points.length > LIMITS.routePoints[0]) points.splice(ref.point, 1);
+      else this.removeRoute(index);
+      // Both teams always need somewhere to start.
+    } else if (list !== "spawns") this.body[list].splice(index, 1);
+  }
+
+  get travellers(): Traveller[] {
+    return [...this.body.zones, ...this.body.guards, ...this.body.vehicles];
+  }
+
+  removeRoute(index: number): void {
+    this.body.routes.splice(index, 1);
+    for (const o of this.travellers) {
+      if (o.route === undefined || o.route < index) continue;
+      if (o.route === index) delete o.route;
+      else o.route--;
+    }
   }
 
   moveTo(ref: Ref, x: number, z: number): void {
@@ -137,6 +156,11 @@ export class MapDocument {
   pick(x: number, z: number, slack: number): Ref | null {
     let best: Ref | null = null;
     let bestSize = Infinity;
+    this.body.routes.forEach((r, index) => r.points.forEach((p, point) => {
+      if (Math.hypot(x - p.x, z - p.z) >= 1.2 + slack) return;
+      best = { list: "routes", index, point };
+      bestSize = 0.4;
+    }));
     const offer = (list: Lists, index: number, size: number, hit: boolean) => {
       if (!hit || size >= bestSize) return;
       best = { list, index };

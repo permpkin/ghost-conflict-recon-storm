@@ -17,7 +17,7 @@ export function city(): MapFile {
     zones: [
       { x: 0, z: -4, radius: 14, count: 5 },
       { x: -46, z: -30, radius: 12, count: 3 },
-      { x: 46, z: 24, radius: 12, count: 3 },
+      { x: 46, z: 24, radius: 12, count: 3, route: 2 },
       { x: 44, z: -44, radius: 10, count: 2 },
     ],
     guards: [{ x: -24, z: 30, yaw: 3.142 }, { x: 24, z: -34, yaw: 0 }],
@@ -30,6 +30,13 @@ export function city(): MapFile {
       { kind: "truck", x: -24, z: 73, yaw: 0, team: 0 },
       { kind: "jeep", x: -24, z: -75, yaw: 3.142, team: 1 },
       { kind: "truck", x: 24, z: -74, yaw: 3.142, team: 1 },
+      { kind: "jeep", x: 24, z: 4, yaw: 0, team: 1, crew: 2, route: 0 },
+      { kind: "truck", x: -24, z: -20, yaw: 3.142, team: 1, crew: 4, route: 1 },
+    ],
+    routes: [
+      { end: "return", points: [{ x: 24, z: 0 }, { x: 24, z: -34 }, { x: -24, z: -34 }] },
+      { end: "return", points: [{ x: -24, z: -10 }, { x: -24, z: 30 }, { x: 24, z: 30 }] },
+      { end: "return", points: [{ x: 46, z: 30 }, { x: 24, z: 30 }, { x: 0, z: 30 }] },
     ],
   });
   const road = (x: number, z: number, w: number, d: number) => file.items.push(laid("road", x, z, w, d, { turn: 0 }));

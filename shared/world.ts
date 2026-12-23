@@ -116,6 +116,9 @@ export interface Soldier {
   name: string;
   zone?: { x: number; z: number; radius: number };
   radio?: boolean;
+  route?: number;
+  /** Id of the vehicle this enemy crews. No other AI may drive it. */
+  crew?: number;
   body: Body;
   hp: number;
   life: LifeId;
@@ -533,18 +536,30 @@ export class World {
   }
 
   private addEnemies(): void {
-    for (const { x, z, radius, count } of this.map.zones) {
+    for (const { x, z, radius, count, route } of this.map.zones) {
       for (let i = 0; i < count; i++) {
         const at = this.openSpot(x, z, radius);
         const s = this.addSoldier(1, this.enemyRole(), "Hostile", at.x, at.z, this.random() * Math.PI * 2);
         s.zone = { x, z, radius };
         s.radio = i === 0 && count > 1;
+        s.route = route;
       }
     }
-    this.map.guards.forEach(({ x, z, yaw }, i) => {
+    this.map.guards.forEach(({ x, z, yaw, route }, i) => {
       const s = this.addSoldier(1, this.enemyRole(), "Hostile", x, z, yaw);
       s.zone = { x, z, radius: GUARD_RADIUS };
       s.radio = i % GUARDS_PER_RADIO === 0;
+      s.route = route;
+    });
+    this.map.vehicles.forEach(({ x, z, yaw, route, crew = 0 }, id) => {
+      for (let i = 0; i < crew; i++) {
+        const s = this.addSoldier(1, this.enemyRole(), "Hostile", x, z, yaw);
+        s.zone = { x, z, radius: GUARD_RADIUS };
+        s.radio = i === 0 && crew > 1;
+        s.route = route;
+        s.crew = id;
+        this.fleet.man(s);
+      }
     });
   }
 
@@ -570,7 +585,9 @@ export class World {
   }
 
   roster(): RosterEntry[] {
-    return this.soldiers.map(({ id, team, role, name, zone, radio }) => ({ id, team, role, name, zone, radio }));
+    return this.soldiers.map(({ id, team, role, name, zone, radio, route, crew }) => ({
+      id, team, role, name, zone, radio, route, crew,
+    }));
   }
 
   // -- Simulation ------------------------------------------------------------

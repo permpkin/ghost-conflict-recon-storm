@@ -1,15 +1,16 @@
 import {
   isTree, ITEM_KINDS, type ItemKind, ITEMS, type ItemSpec, type MapItem, usualItem,
 } from "../../shared/items";
-import { type Biome, BIOMES, type EnemyZone, type Spawn, type VehicleSpawn } from "../../shared/map";
+import { type Biome, BIOMES, type EnemyZone, type Route, type Spawn, type VehicleSpawn } from "../../shared/map";
 import { buildMap, mapProblems } from "../../shared/map-build";
 import { cleanMapName, LIMITS, MAP_SIZES, type MapFile, type MapSize, MAX_ENEMIES, parseMapFile, WHITE } from "../../shared/map-file";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../../shared/maps";
 import { ApiError } from "../api";
 import { deleteMap, fetchMap, listMaps, saveMap } from "../maps";
 import { Artboard } from "./artboard";
+import { VEHICLES } from "../../shared/vehicle";
 import { type Brush, dab } from "./brush";
-import { blankMap, MapDocument, type Ref, round } from "./document";
+import { blankMap, MapDocument, type Ref, round, type Traveller } from "./document";
 import { Preview } from "./preview";
 
 type Tool =
@@ -18,6 +19,7 @@ type Tool =
   | { type: "item"; kind: ItemKind }
   | { type: "zone" }
   | { type: "guard" }
+  | { type: "route" }
   | { type: "vehicle"; kind: "jeep" | "truck" };
 
 function find<T extends HTMLElement>(id: string): T {
@@ -41,7 +43,9 @@ const brush = { radius: 14, strength: 40, grey: 40 };
 const nextItem = new Map<ItemKind, MapItem>();
 const nextZone: EnemyZone = { x: 0, z: 0, radius: 12, count: 4 };
 const nextSpawn: Spawn = { x: 0, z: 0, yaw: 0 };
-const nextVehicle: VehicleSpawn = { x: 0, z: 0, yaw: 0, kind: "jeep", team: 0 };
+const nextVehicle: VehicleSpawn = { x: 0, z: 0, yaw: 0, kind: "jeep", team: 1, crew: 2 };
+/** The route being drawn. It joins the map with its second point, and `index` says where. */
+let drawing: { points: Route["points"]; index: number | null; traveller: Traveller | null } | null = null;
 let pointer: { x: number; z: number } | null = null;
 
 const itemFor = (kind: ItemKind): MapItem => {
@@ -68,6 +72,8 @@ const board = new Artboard(find("artboard"), doc);
 /** Bring everything on screen in line with the map. The slow parts wait until editing pauses. */
 function refresh(): void {
   if (selected && !doc.get(selected)) selected = null;
+  // Undo can take back a route while it is being drawn.
+  if (drawing && (drawing.index === null || !doc.body.routes[drawing.index])) drawing = null;
   // The last complaint may no longer be true.
   if (status.classList.contains("bad")) say("");
   board.refreshTerrain();
@@ -122,6 +128,10 @@ function ghost({ x, z }: { x: number; z: number }) {
       return board.enemyGhost(x, z, nextZone.radius, nextZone.count, 0);
     case "guard":
       return board.enemyGhost(x, z, null, 1, nextSpawn.yaw);
+    case "route": {
+      const from = drawing && (drawing.index === null ? drawing.points : doc.body.routes[drawing.index].points).at(-1);
+      return board.routeGhost(from ? [from, { x, z }] : [{ x, z }]);
+    }
     default:
       return null;
   }
@@ -133,9 +143,12 @@ function hint(): string {
     case "brush":
       return `${at}Drag to ${BRUSH_LABELS[tool.brush].toLowerCase()}. [ and ] change the brush size. Scroll to zoom, right-drag to move around.`;
     case "select":
+      if (selected?.list === "routes") return "Drag to move this point. Delete removes it.";
       return selected ? "Drag to move, R to turn, Delete to remove." : "Click something to change it.";
     case "item":
       return paints(tool.kind) ? "Click to place one, or drag to scatter several." : "Click to place. R turns it.";
+    case "route":
+      return drawing?.points.length ? "Click to add the next point. Enter finishes the route." : "Click where the route starts.";
     default:
       return tool.type === "zone" ? "Click to place. Enemies start at random spots inside." : "Click to place. R turns it.";
   }
@@ -173,8 +186,46 @@ function place(x: number, z: number): boolean {
       if (body.vehicles.length >= LIMITS.vehicles) return full("vehicles", LIMITS.vehicles);
       body.vehicles.push({ ...nextVehicle, kind: tool.kind, ...at });
       break;
+    case "route":
+      return placePoint(at);
   }
   return true;
+}
+
+function placePoint(at: Route["points"][number]): boolean {
+  const { routes } = doc.body;
+  if (!drawing && routes.length >= LIMITS.routes) {
+    say(`A map can have ${LIMITS.routes} routes at most`, true);
+    return false;
+  }
+  if (!drawing?.points.length) drawing = { points: [at], index: null, traveller: drawing?.traveller ?? null };
+  else if (drawing.index === null) {
+    drawing.index = routes.push({ end: "return", points: [...drawing.points, at] }) - 1;
+    if (drawing.traveller) drawing.traveller.route = drawing.index;
+  } else {
+    const { points } = routes[drawing.index];
+    points.push(at);
+    if (points.length >= LIMITS.routePoints[1]) finishRoute();
+  }
+  return true;
+}
+
+/** Stop drawing and show the settings of the new route. */
+function finishRoute(): void {
+  const index = drawing?.index;
+  choose({ type: "select" });
+  if (index == null) return;
+  selected = { list: "routes", index, point: doc.body.routes[index].points.length - 1 };
+  drawSettings();
+  draw();
+}
+
+/** Draw a route that this enemy or vehicle will follow. */
+function drawRouteFrom(o: Traveller): void {
+  if (doc.body.routes.length >= LIMITS.routes) return say(`A map can have ${LIMITS.routes} routes at most`, true);
+  choose({ type: "route" });
+  drawing = { points: [], index: null, traveller: o };
+  draw();
 }
 
 const inside = (p: { x: number; z: number }) => Math.max(Math.abs(p.x), Math.abs(p.z)) <= doc.body.size / 2;
@@ -213,6 +264,12 @@ board.canvas.addEventListener("pointerdown", (e) => {
     return;
   }
   if (!inside(p)) return;
+  if (tool.type === "route" && !drawing?.points.length) {
+    // One point isn't a route yet, so there is nothing to undo.
+    placePoint({ x: round(p.x), z: round(p.z) });
+    draw();
+    return;
+  }
   doc.begin();
   if (place(p.x, p.z) && tool.type === "item" && paints(tool.kind)) drag = { kind: "scatter", from: p };
   doc.changed();
@@ -317,11 +374,13 @@ function buildTools(): void {
   group("Terrain", Object.entries(BRUSH_LABELS).map(([b, label]) => [label, { type: "brush", brush: b as Brush }]));
   for (const name of ["Trees and rocks", "Buildings", "Walls", "Props"] as const) group(name, items(name));
   group("Enemies", [["Enemy zone", { type: "zone" }], ["Enemy spawn point", { type: "guard" }]]);
+  group("Routes", [["Draw a route", { type: "route" }]]);
   group("Vehicles", [["Jeep", { type: "vehicle", kind: "jeep" }], ["Truck", { type: "vehicle", kind: "truck" }]]);
 }
 
 function choose(t: Tool): void {
   tool = t;
+  drawing = null;
   if (t.type !== "select") selected = null;
   const key = JSON.stringify(t);
   for (const b of document.querySelectorAll<HTMLButtonElement>("#tools button")) {
@@ -369,7 +428,7 @@ function slider({ label, value, min, max, step, show = String, set }: Slider, ed
   return root;
 }
 
-function picker<T extends string | number>(
+function picker<T extends string | number | undefined>(
   label: string, value: T, options: readonly (readonly [T, string])[], set: (v: T) => void, edits: boolean,
 ): HTMLElement {
   const root = document.createElement("label");
@@ -416,8 +475,29 @@ const zoneFields = (o: EnemyZone, edits: boolean) => [
   slider({ label: "Radius", value: o.radius, min: LIMITS.zoneRadius[0], max: LIMITS.zoneRadius[1], step: 1, show: metres, set: (v) => (o.radius = v) }, edits),
   slider({ label: "Enemies", value: o.count, min: 1, max: LIMITS.zoneCount, step: 1, set: (v) => (o.count = v) }, edits),
 ];
-const teamField = (o: VehicleSpawn, edits: boolean) =>
-  picker("Beside", o.team, [[0, "Team 1"], [1, "Team 2"]], (v) => (o.team = v), edits);
+const routeField = (o: Traveller) =>
+  picker<number | undefined>("Route", o.route, [[undefined, "None"], ...doc.body.routes.map((_, i) => [i, `Route ${i + 1}`] as const)], (v) => {
+    if (v === undefined) delete o.route;
+    else o.route = v;
+  }, true);
+
+/** Vehicles belong to an enemy crew, or wait empty near a team's start. */
+function vehicleFields(o: VehicleSpawn, kind: VehicleSpawn["kind"], edits: boolean): HTMLElement[] {
+  const crewed = (o.crew ?? 0) > 0;
+  const user = picker(
+    "For", crewed ? 2 : o.team, [[2, "Enemy crew"], [0, "Players, team 1"], [1, "Players, team 2"]] as const,
+    (v) => {
+      o.crew = v === 2 ? 2 : 0;
+      o.team = v === 0 ? 0 : 1;
+      if (v !== 2) delete o.route;
+      if (!edits) drawSettings();
+    }, edits,
+  );
+  if (!crewed) return [user];
+  return [user, slider({ label: "Crew", value: o.crew!, min: 1, max: VEHICLES[kind].seats.length, step: 1, set: (v) => (o.crew = v) }, edits)];
+}
+
+const ROUTE_ENDS = [["return", "Go back and forth"], ["stay", "One way, then stay"]] as const;
 
 function button(label: string, run: () => void): HTMLButtonElement {
   const b = document.createElement("button");
@@ -437,13 +517,22 @@ function drawSettings(): void {
   if (selected && o) {
     const row = document.createElement("div");
     row.className = "row";
+    if (selected.list === "routes") {
+      const { index } = selected;
+      row.append(button("Remove point", removeIt), button("Remove route", () => removeRoute(index)));
+      const route = doc.body.routes[index];
+      return title(`Route ${index + 1}`, picker("At the end", route.end, ROUTE_ENDS, (v) => (route.end = v), true), row);
+    }
     if (!("radius" in o)) row.append(button("Turn", turnIt));
     if (selected.list !== "spawns") row.append(button("Remove", removeIt));
     row.append(button("Show in 3D", () => preview.lookAt(o.x, doc.metresAt(o.x, o.z), o.z)));
+    const travels = selected.list === "zones" || selected.list === "guards" || ("crew" in o && (o.crew ?? 0) > 0);
+    const extra = travels ? [routeField(o as Traveller)] : [];
+    if (travels) row.append(button("Draw a route", () => drawRouteFrom(o as Traveller)));
     if ("turn" in o) title(ITEMS[o.kind].label, ...itemFields(o, true), row);
-    else if ("radius" in o) title("Enemy zone", ...zoneFields(o, true), row);
-    else if ("kind" in o) title(o.kind === "jeep" ? "Jeep" : "Truck", teamField(o, true), row);
-    else title(selected.list === "guards" ? "Enemy spawn point" : `Team ${selected.index + 1} start`, row);
+    else if ("radius" in o) title("Enemy zone", ...zoneFields(o, true), ...extra, row);
+    else if ("kind" in o) title(o.kind === "jeep" ? "Jeep" : "Truck", ...vehicleFields(o, o.kind, true), ...extra, row);
+    else title(selected.list === "guards" ? "Enemy spawn point" : `Team ${selected.index + 1} start`, ...extra, row);
     return;
   }
   switch (tool.type) {
@@ -467,7 +556,9 @@ function drawSettings(): void {
     case "guard":
       return title("Enemy spawn point");
     case "vehicle":
-      return title(tool.kind === "jeep" ? "Jeep" : "Truck", teamField(nextVehicle, false));
+      return title(tool.kind === "jeep" ? "Jeep" : "Truck", ...vehicleFields(nextVehicle, tool.kind, false));
+    case "route":
+      return title("Route", button("Finish route", finishRoute));
   }
 }
 
@@ -512,6 +603,13 @@ function turnIt(): void {
   draw();
 }
 
+function removeRoute(index: number): void {
+  doc.begin();
+  doc.removeRoute(index);
+  selected = null;
+  doc.changed();
+}
+
 function removeIt(): void {
   if (!selected || selected.list === "spawns") return;
   doc.begin();
@@ -535,7 +633,11 @@ addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (key === "r") turnIt();
   else if (key === "delete" || key === "backspace") removeIt();
-  else if (key === "escape") choose({ type: "select" });
+  else if (tool.type === "route" && (key === "escape" || key === "enter")) {
+    // Enter would also press the button that has the focus.
+    e.preventDefault();
+    finishRoute();
+  } else if (key === "escape") choose({ type: "select" });
   else if ((key === "[" || key === "]") && tool.type === "brush") {
     brush.radius = Math.min(50, Math.max(4, brush.radius + (key === "]" ? 2 : -2)));
     drawSettings();

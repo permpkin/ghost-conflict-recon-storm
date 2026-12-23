@@ -41,7 +41,7 @@ export function swamp(): MapFile {
       { x: west.x, z: west.z, radius: 9, count: 3 },
       { x: east.x, z: east.z, radius: 10, count: 3 },
     ],
-    guards: [{ x: -7, z: 20, yaw: 3.142 }, { x: 34, z: 30, yaw: 3.142 }, { x: 6, z: -46, yaw: 3.142 }],
+    guards: [{ x: -7, z: 20, yaw: 3.142, route: 1 }, { x: 34, z: 30, yaw: 3.142 }, { x: 6, z: -46, yaw: 3.142 }],
     spawns: [
       { x: 0, z: 68, yaw: 0 },
       { x: 0, z: -72, yaw: 3.142 },
@@ -49,6 +49,11 @@ export function swamp(): MapFile {
     vehicles: [
       { kind: "jeep", x: 8, z: 69, yaw: 0, team: 0 },
       { kind: "jeep", x: -8, z: -73, yaw: 3.142, team: 1 },
+      { kind: "jeep", x: 34, z: 26, yaw: 0, team: 1, crew: 3, route: 0 },
+    ],
+    routes: [
+      { end: "return", points: [{ x: 34, z: 30 }, { x: 43, z: -4 }, { x: 24, z: -16 }] },
+      { end: "return", points: [{ x: -7, z: 20 }, { x: -8, z: 38 }, { x: -34, z: 28 }] },
     ],
   });
   file.items.push(

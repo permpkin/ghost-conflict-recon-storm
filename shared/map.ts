@@ -28,6 +28,15 @@ export interface EnemyZone {
   z: number;
   radius: number;
   count: number;
+  /** Index of the route these enemies walk. Without one they stay in the zone. */
+  route?: number;
+}
+
+/** A rough travel plan: a line of points to pass by in order. */
+export interface Route {
+  /** What to do at the last point: turn around, or stay there. */
+  end: "return" | "stay";
+  points: { x: number; z: number }[];
 }
 
 export interface Spawn {
@@ -36,9 +45,17 @@ export interface Spawn {
   yaw: number;
 }
 
+/** An enemy who guards one spot, or walks a route from there. */
+export interface Guard extends Spawn {
+  route?: number;
+}
+
 export interface VehicleSpawn extends Spawn {
   kind: "jeep" | "truck";
   team: 0 | 1;
+  /** Enemies who start aboard in co-op and drive the route. Without a crew it waits for players. */
+  crew?: number;
+  route?: number;
 }
 
 /** A flat strip drawn on the ground. */
@@ -67,10 +84,10 @@ export interface GameMap {
   boxes: Box[];
   roads: Road[];
   zones: EnemyZone[];
-  /** Single enemies who guard one spot. */
-  guards: Spawn[];
+  guards: Guard[];
   spawns: [Spawn, Spawn];
   vehicles: VehicleSpawn[];
+  routes: Route[];
 }
 
 export interface WorldHit {

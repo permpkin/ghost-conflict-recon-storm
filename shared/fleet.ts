@@ -129,6 +129,15 @@ export class Fleet {
     return null;
   }
 
+  /** Seat an enemy in the vehicle they crew, at the start of a round. */
+  man(s: Soldier): void {
+    const v = this.vehicles[s.crew!];
+    const seat = v.seats.indexOf(null);
+    v.seats[seat] = s.id;
+    v.team = s.team;
+    this.seatRider(s, v, seat);
+  }
+
   // -- Getting in and out ------------------------------------------------------
 
   /** Get out when riding, otherwise get into the nearest vehicle in reach. */
@@ -161,8 +170,7 @@ export class Fleet {
       return;
     }
     const human = s.controller !== NOBODY;
-    // The wheel is for players. AI squad mates only ride along.
-    let seat = v.seats.findIndex((id, i) => id === null && (human || i > 0));
+    let seat = v.seats.findIndex((id, i) => id === null && (i > 0 || drives(s, v)));
     if (human && v.seats[0] !== null && this.soldiers[v.seats[0]].controller === NOBODY) {
       if (seat >= 0) v.seats[seat] = v.seats[0];
       else this.leave(this.soldiers[v.seats[0]], { vehicle: v, seat: 0 });
@@ -180,10 +188,10 @@ export class Fleet {
     this.seatRider(s, v, seat);
   }
 
-  /** Slide over to the wheel when no player has it. */
+  /** Slide over to the wheel when nobody is driving. */
   private takeWheel(s: Soldier, { vehicle, seat }: Ride): void {
     const driver = vehicle.seats[0];
-    if (seat === 0 || (driver !== null && this.soldiers[driver].controller !== NOBODY)) return;
+    if (seat === 0 || !drives(s, vehicle) || (driver !== null && drives(this.soldiers[driver], vehicle))) return;
     vehicle.seats[seat] = driver;
     vehicle.seats[0] = s.id;
     vehicle.idle = vehicle.rest = 0;
@@ -271,7 +279,7 @@ export class Fleet {
     const { v } = vehicle.state;
     const driving = vehicle.seats[0] === s.id;
     const fired = stepRider(s.body, s.role, input, Math.hypot(v.x, v.z), driving);
-    if (driving && s.controller !== NOBODY) {
+    if (driving && drives(s, vehicle)) {
       vehicle.idle = 0;
       this.advance(vehicle, driveFrom(input));
     }
@@ -293,7 +301,7 @@ export class Fleet {
   step(): void {
     this.tick++;
     for (const v of this.vehicles) {
-      const driven = v.seats[0] !== null && this.soldiers[v.seats[0]].controller !== NOBODY;
+      const driven = v.seats[0] !== null && drives(this.soldiers[v.seats[0]], v);
       if (v.idle++ > (driven ? COAST_AFTER_TICKS : 0) && v.rest < REST_TICKS) this.advance(v, PARKED);
       const { v: speed, w: turn } = v.state;
       const moving = Math.hypot(speed.x, speed.y, speed.z) > 0.2 || Math.hypot(turn.x, turn.y, turn.z) > 0.1;
@@ -501,6 +509,9 @@ export class Fleet {
     return v ? cloneVehicle(v.state) : null;
   }
 }
+
+/** The wheel is for players and for a vehicle's own enemy crew. AI squad mates only ride along. */
+const drives = (s: Soldier, v: Vehicle) => s.controller !== NOBODY || s.crew === v.id;
 
 export const driveFrom = (input: Input): Drive => ({
   throttle: clamp(input.mz, -1, 1),

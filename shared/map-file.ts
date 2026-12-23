@@ -1,6 +1,7 @@
 import { ITEM_KINDS, ITEMS, type ItemKind, type MapItem, type Turn } from "./items";
-import { type Biome, BIOMES, type EnemyZone, type Spawn, type VehicleSpawn } from "./map";
+import { type Biome, BIOMES, type EnemyZone, type Guard, type Route, type Spawn, type VehicleSpawn } from "./map";
 import { clamp } from "./math";
+import { VEHICLES } from "./vehicle";
 
 /** Saved form of a map. The editor writes it, and the server and every client build the same world from it. */
 export interface MapFile {
@@ -18,9 +19,10 @@ export interface MapFile {
   water: number | null;
   items: MapItem[];
   zones: EnemyZone[];
-  guards: Spawn[];
+  guards: Guard[];
   spawns: [Spawn, Spawn];
   vehicles: VehicleSpawn[];
+  routes: Route[];
 }
 
 /** Side length in metres. One height sample every two metres. */
@@ -35,6 +37,8 @@ export const LIMITS = {
   items: 600,
   zones: 16,
   vehicles: 8,
+  routes: 12,
+  routePoints: [2, 16],
   relief: [4, 60],
   zoneRadius: [2, 40],
   zoneCount: 16,
@@ -112,6 +116,15 @@ export function parseMapFile(value: unknown): { file: MapFile } | { error: strin
     check(name !== "", "The map needs a name");
     const relief = number(m.relief, ...LIMITS.relief, "Bad terrain height");
     check(typeof m.heights === "string" && unpackHeights(m.heights, samplesFor(size) ** 2) !== null, "Bad heightmap");
+    // Maps saved before routes existed don't have this field.
+    const routes = list(m.routes ?? [], LIMITS.routes, "routes", (o): Route => {
+      const [least, most] = LIMITS.routePoints;
+      const points = list(o.points, most, "points on a route", (p) => ({ x: at(p.x), z: at(p.z) }));
+      check(points.length >= least, `A route needs at least ${least} points`);
+      return { end: choice(o.end, ["return", "stay"] as const, "Bad route"), points };
+    });
+    const routed = (o: Record<string, unknown>) =>
+      o.route === undefined ? {} : { route: whole(o.route, 0, routes.length - 1, "Bad route") };
     const spawns = list(m.spawns, 2, "team starts", spawn);
     check(spawns.length === 2, "The map needs two team starts");
     return {
@@ -130,14 +143,21 @@ export function parseMapFile(value: unknown): { file: MapFile } | { error: strin
           z: at(o.z),
           radius: number(o.radius, ...LIMITS.zoneRadius, "Bad enemy zone size"),
           count: whole(o.count, 1, LIMITS.zoneCount, "Bad enemy count"),
+          ...routed(o),
         })),
-        guards: list(m.guards, MAX_ENEMIES, "enemy spawn points", spawn),
+        guards: list(m.guards, MAX_ENEMIES, "enemy spawn points", (o) => ({ ...spawn(o), ...routed(o) })),
         spawns: spawns as [Spawn, Spawn],
-        vehicles: list(m.vehicles, LIMITS.vehicles, "vehicles", (o) => ({
-          ...spawn(o),
-          kind: choice(o.kind, ["jeep", "truck"] as const, "Bad vehicle"),
-          team: choice(o.team, [0, 1] as const, "Bad vehicle team"),
-        })),
+        vehicles: list(m.vehicles, LIMITS.vehicles, "vehicles", (o) => {
+          const kind = choice(o.kind, ["jeep", "truck"] as const, "Bad vehicle");
+          return {
+            ...spawn(o),
+            kind,
+            team: choice(o.team, [0, 1] as const, "Bad vehicle team"),
+            ...(o.crew === undefined ? {} : { crew: whole(o.crew, 0, VEHICLES[kind].seats.length, "Bad vehicle crew") }),
+            ...routed(o),
+          };
+        }),
+        routes,
       },
     };
   } catch (e) {
@@ -145,6 +165,9 @@ export function parseMapFile(value: unknown): { file: MapFile } | { error: strin
     throw e;
   }
 }
+
+export const countEnemies = ({ zones, guards, vehicles }: Pick<MapFile, "zones" | "guards" | "vehicles">) =>
+  zones.reduce((sum, z) => sum + z.count, guards.length) + vehicles.reduce((sum, v) => sum + (v.crew ?? 0), 0);
 
 /** Leaves room for both squads in one AI message and one snapshot. */
 export const MAX_ENEMIES = 24;

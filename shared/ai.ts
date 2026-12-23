@@ -1,7 +1,8 @@
+import { DRIVE_ROOM, Driver } from "./driver";
 import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
 import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } from "./grenade";
-import { type GameMap, hasLineOfSight } from "./map";
-import { aimAngles, angleDelta, distance2d, type Vec3 } from "./math";
+import { type GameMap, hasLineOfSight, type Route } from "./map";
+import { aimAngles, angleDelta, distance2d, headingTo, type Vec3 } from "./math";
 import { NavGrid, type Point } from "./nav";
 import {
   type AiInput,
@@ -17,9 +18,10 @@ import {
   type VehicleRow,
 } from "./protocol";
 import { headingOf } from "./quat";
+import { joinRoute, type Leg, nextLeg } from "./route";
 import type { Area } from "./scenery";
 import { bodyPoints, Button, eyePosition, type Input, Life, Stance, type StanceId } from "./soldier";
-import { outline, type Pose, rayVehicle, VEHICLE_KINDS, type VehicleKind, VEHICLES } from "./vehicle";
+import { isOverturned, outline, type Pose, rayVehicle, VEHICLE_KINDS, type VehicleKind, VEHICLES } from "./vehicle";
 
 /** The AI thinks ten times a second. The server repeats the last input in between. */
 export const AI_INTERVAL = 0.1;
@@ -51,6 +53,7 @@ interface Car {
   seats: (number | null)[];
   /** Metres moved since the last thought. */
   moved: number;
+  flat: boolean;
 }
 
 interface Command {
@@ -94,9 +97,17 @@ interface Brain {
   pushUntil: number;
   wanderAt: number;
   lookYaw: number | null;
+  /** Progress on the route, or null while off it. `done` is the far end of a one-way route. */
+  leg: (Leg & { giveUpAt: number; pauseUntil: number }) | "done" | null;
+  /** Direction last walked along the route, for joining it again. */
+  wentBy: Leg | null;
+  /** Last place on the route. Alerted soldiers don't stray far from it. */
+  post: Point | null;
   wobble: number;
   /** Last press of the get in or out key, which needs a release in between. */
   rideAt: number;
+  /** A driver waits for the rest of the crew until this time. */
+  waitUntil: number;
   grenades: number;
   nextThrowAt: number;
   /** A throw being wound up. */
@@ -124,7 +135,6 @@ const FORMATION: readonly Point[] = [
   { x: -4.4, z: 5.2 },
 ];
 
-const headingTo = (from: Point, to: Point) => Math.atan2(from.x - to.x, from.z - to.z);
 const headOf = (u: Unit): Vec3 => bodyPoints(u).head;
 const chestOf = (u: Unit): Vec3 => bodyPoints(u).chest;
 
@@ -134,6 +144,10 @@ export class AiDirector {
   private readonly brains = new Map<number, Brain>();
   private units: Unit[] = [];
   private cars: Car[] = [];
+  /** By vehicle id, for vehicles with an enemy crew. */
+  private readonly drivers = new Map<number, Driver>();
+  /** Same as `nav` with room for a vehicle. Built when somebody first drives. */
+  private driveNav: NavGrid | null = null;
   private grenades: readonly GrenadeRow[] = [];
   private now = 0;
   private plansLeft = 0;
@@ -147,6 +161,7 @@ export class AiDirector {
 
   reset(): void {
     this.brains.clear();
+    this.drivers.clear();
     this.units = [];
     this.cars = [];
   }
@@ -154,6 +169,7 @@ export class AiDirector {
   /** Something broke: paths may have opened, and cover there may be gone. */
   mapChanged(area: Area): void {
     this.nav.refresh(area);
+    this.driveNav?.refresh(area);
     for (const b of this.brains.values()) {
       const c = b.cover;
       if (!c || c.x < area.minX - 2 || c.x > area.maxX + 2 || c.z < area.minZ - 2 || c.z > area.maxZ + 2) continue;
@@ -241,6 +257,7 @@ export class AiDirector {
         usable: r[11] === VehicleStatus.Fine,
         seats: r[12],
         moved: before ? distance2d(before.pose, pose) : 0,
+        flat: r[13] !== 0,
       };
     });
     const parked = this.cars.filter((c) => c.moved < 0.1);
@@ -275,8 +292,12 @@ export class AiDirector {
         pushUntil: 0,
         wanderAt: this.now + this.random() * 6,
         lookYaw: null,
+        leg: null,
+        wentBy: null,
+        post: null,
         wobble: this.random() * 100,
         rideAt: -Infinity,
+        waitUntil: 0,
         grenades: 2,
         nextThrowAt: this.now + 4 + this.random() * 8,
         throwing: null,
@@ -317,7 +338,7 @@ export class AiDirector {
     const car = this.cars.find((c) => c.seats.includes(u.id));
     if (car) {
       b.throwing = null;
-      return this.rideAlong(u, b, car, skill, order);
+      return u.crew === car.id ? this.crewAboard(u, b, car) : this.rideAlong(u, b, car, skill, order);
     }
     const escape = this.flee(u);
     if (escape) {
@@ -379,17 +400,73 @@ export class AiDirector {
     return best;
   }
 
-  private climbIn(u: Unit, b: Brain, car: Car): Input {
+  private climbIn(u: Unit, b: Brain, car: Car, slow = false): Input {
     if (outline(car.pose, car.kind, u.x, u.z).gap < BOARD_RANGE - 0.2) {
       return input(STILL, headingTo(u, car.pose), 0, Stance.Stand, this.pressRide(b));
     }
-    return this.advance(u, b, car.pose, { sprint: true });
+    return this.advance(u, b, car.pose, { sprint: !slow });
   }
 
-  private pressRide(b: Brain): number {
+  private pressRide(b: Brain, button: number = Button.Ride): number {
     if (this.now - b.rideAt < 0.55) return 0;
     b.rideAt = this.now;
-    return Button.Ride;
+    return button;
+  }
+
+  private routeOf(u: Unit): Route | null {
+    return u.route === undefined ? null : this.map.routes[u.route];
+  }
+
+  /** The vehicle this enemy should get back into, if it is still theirs and has somewhere to go. */
+  private ownCar(u: Unit): Car | null {
+    const car = this.cars.find((c) => c.id === u.crew);
+    if (!car?.usable || distance2d(u, car.pose) > 60 || this.drivers.get(car.id)?.finished) return null;
+    const theirs = car.seats.every((id) => id === null || this.units[id].team === u.team);
+    return theirs && car.seats.includes(null) ? car : null;
+  }
+
+  /** Enemies who came with this vehicle: drive the route, and get out to deal with any trouble. */
+  private crewAboard(u: Unit, b: Brain, car: Car): Input {
+    b.path = [];
+    b.goal = null;
+    b.leg = null;
+    b.cover = null;
+    b.coverCheckAt = this.now + 1;
+    const enemy = this.spot(u, b, GARRISON);
+    let driver = this.drivers.get(car.id);
+    if (!driver) this.drivers.set(car.id, (driver = new Driver(car.kind, (this.driveNav ??= new NavGrid(this.map, DRIVE_ROOM)))));
+
+    const alarmed = car.seats.some((id) => {
+      const mate = id === null ? undefined : this.brains.get(id);
+      if (!mate) return false;
+      // Noise far away isn't worth stopping for.
+      return mate.target !== null || (mate.lead !== null && (mate.chase || distance2d(mate.lead, car.pose) < 30));
+    });
+    const yaw = headingOf(car.pose.q);
+    const seat = car.seats.indexOf(u.id);
+    if (alarmed || !car.usable || driver.finished || isOverturned(car.pose)) {
+      driver.pause();
+      b.post = { x: u.x, z: u.z };
+      if (car.moved < 0.15) return input(STILL, u.yaw, 0, Stance.Crouch, this.pressRide(b));
+      if (seat === 0) return input(STILL, yaw, 0, Stance.Crouch, Button.Handbrake);
+      return enemy ? { ...this.fight(u, b, enemy, GARRISON, NO_ORDER), mx: 0, mz: 0 } : input(STILL, u.yaw, 0, Stance.Crouch, 0);
+    }
+    if (seat !== 0) {
+      const takes = car.seats[0] === null && car.seats.find((id) => id !== null) === u.id;
+      return input(STILL, yaw + VEHICLES[car.kind].seats[seat].yaw, 0, Stance.Crouch, takes ? this.pressRide(b, Button.Handbrake) : 0);
+    }
+    const route = this.routeOf(u);
+    const late = this.units.some(
+      (o) => o.crew === car.id && o.life === Life.Active && !car.seats.includes(o.id) && distance2d(o, car.pose) < 25,
+    );
+    if (!late) b.waitUntil = this.now + 15;
+    if (!route || (late && this.now < b.waitUntil)) {
+      driver.pause();
+      return input(STILL, yaw, 0, Stance.Crouch, Button.Handbrake);
+    }
+    const others = this.cars.filter((c) => c !== car);
+    const { throttle, steer, handbrake } = driver.drive(car.pose, route, others, car.flat, this.now, AI_INTERVAL);
+    return input({ mx: steer, mz: throttle }, yaw, 0, Stance.Crouch, handbrake ? Button.Handbrake : 0);
   }
 
   private rideAlong(u: Unit, b: Brain, car: Car, skill: Skill, order: Command): Input {
@@ -636,19 +713,24 @@ export class AiDirector {
     return hasLineOfSight(this.map, threat, { x: p.x, y: u.y + 1.6, z: p.z }) ? "stand" : null;
   }
 
-  /** Where a placed enemy belongs while nothing is going on. */
-  private homeOf(u: Unit): Point & { radius: number } {
-    return u.zone!;
+  /** Where a placed enemy belongs while nothing is going on: their zone, or wherever they had got to on their route. */
+  private homeOf(u: Unit, b: Brain): Point & { radius: number } {
+    return b.post ? { ...b.post, radius: 5 } : u.zone!;
   }
 
   private patrol(u: Unit, b: Brain): Input {
-    const zone = this.homeOf(u);
+    const zone = this.homeOf(u, b);
     if (b.lead) {
+      if (b.leg !== "done") b.leg = null;
       // Investigate, but don't abandon the post for a distant noise. Finish a radio call before moving off.
       const go = b.chase || distance2d(b.lead, zone) < zone.radius + 24;
       if (go && !b.calling) return this.search(u, b, b.lead);
       return input(STILL, headingTo(u, b.lead), 0, Stance.Crouch, Button.Aim);
     }
+    const car = this.ownCar(u);
+    if (car) return this.climbIn(u, b, car, true);
+    const route = this.routeOf(u);
+    if (route && b.leg !== "done") return this.followRoute(u, b, route);
     const away = distance2d(u, zone) > zone.radius + 2;
     if (this.now > b.wanderAt) {
       b.wanderAt = this.now + 6 + this.random() * 9;
@@ -685,6 +767,40 @@ export class AiDirector {
     }
     if (b.goal && distance2d(u, b.goal) > 1) return this.advance(u, b, b.goal, {});
     return input(STILL, b.lookYaw ?? u.yaw, 0, Stance.Stand, Button.Aim);
+  }
+
+  private followRoute(u: Unit, b: Brain, route: Route): Input {
+    b.post = { x: u.x, z: u.z };
+    let leg = b.leg as Exclude<Brain["leg"], "done">;
+    if (!leg) {
+      b.wentBy = joinRoute(route, u, b.wentBy);
+      b.leg = leg = { ...b.wentBy, giveUpAt: this.giveUpAt(u, route.points[b.wentBy.to]), pauseUntil: 0 };
+    }
+    // Everyone keeps their own place, so a patrol doesn't walk in one spot.
+    const a = u.id * 2.4;
+    const point = route.points[leg.to];
+    const beside = { x: point.x + Math.cos(a) * 1.8, z: point.z + Math.sin(a) * 1.8 };
+    const goal = this.nav.isOpen(beside.x, beside.z) ? beside : point;
+    if (distance2d(u, goal) < 1.5 || distance2d(u, point) < 1 || this.now > leg.giveUpAt) {
+      const next = nextLeg(route, leg);
+      if (!next) {
+        b.leg = "done";
+        b.post = point;
+        return input(STILL, u.yaw, 0, Stance.Stand, 0);
+      }
+      const turned = next.step !== leg.step;
+      b.wentBy = next;
+      const pause = turned ? 2 + this.random() * 3 : 0;
+      b.leg = leg = { ...next, giveUpAt: pause + this.giveUpAt(u, route.points[next.to]), pauseUntil: this.now + pause };
+      b.replanAt = 0;
+    }
+    if (this.now < leg.pauseUntil) return input(STILL, u.yaw, 0, Stance.Stand, 0);
+    return this.advance(u, b, goal, { slow: true });
+  }
+
+  /** Long enough to walk there with detours. After that the next point is tried. */
+  private giveUpAt(from: Point, to: Point): number {
+    return this.now + 15 + distance2d(from, to);
   }
 
   private support(u: Unit, b: Brain, order: Command): Input {

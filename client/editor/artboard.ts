@@ -1,12 +1,15 @@
 import { footprint, isBuilding, isTree, type MapItem } from "../../shared/items";
+import type { Route } from "../../shared/map";
 import { WHITE } from "../../shared/map-file";
-import { clamp } from "../../shared/math";
+import { clamp, headingTo } from "../../shared/math";
 import { SQUAD_SPACING } from "../../shared/soldier";
+import { joinRoute } from "../../shared/route";
 import type { MapDocument, Ref } from "./document";
 
 const TEAM = ["#6fb7e0", "#e08a5b"];
 const ENEMY = "#e2543a";
 const PICKED = "#e8c530";
+const ROUTE = "#7fe0b0";
 
 const FILL: Partial<Record<MapItem["kind"], string>> = {
   pine: "#3f7a45", oak: "#5d8f3c", palm: "#8f9a45", cypress: "#5f7d57", dead: "#8a7763",
@@ -91,7 +94,7 @@ export class Artboard {
 
   draw(selected: Ref | null, cursor: Cursor | null): void {
     const { g, canvas, doc, scale } = this;
-    const { size, items, zones, guards, spawns, vehicles } = doc.body;
+    const { size, items, zones, guards, spawns, vehicles, routes } = doc.body;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.fillStyle = "#0b151c";
     g.fillRect(0, 0, canvas.width, canvas.height);
@@ -104,13 +107,28 @@ export class Artboard {
 
     for (const o of items) if (o.kind === "road") drawItem(g, o, px);
     for (const o of items) if (o.kind !== "road") drawItem(g, o, px);
-    vehicles.forEach((v) => drawVehicle(g, v.kind, v.x, v.z, v.yaw, TEAM[v.team], px));
+    vehicles.forEach((v) => drawVehicle(g, v.kind, v.x, v.z, v.yaw, v.crew ? ENEMY : TEAM[v.team], px));
     zones.forEach((z) => drawZone(g, z.x, z.z, z.radius, z.count, px));
     guards.forEach((o) => drawFacing(g, o.x, o.z, o.yaw, ENEMY, 1.3, px));
     spawns.forEach((s, team) => {
       for (let i = 0; i < 4; i++) drawFacing(g, s.x + (i - 1.5) * SQUAD_SPACING, s.z, s.yaw, TEAM[team], 0.8, px);
       text(g, `Team ${team + 1}`, s.x, s.z + 3.4, TEAM[team], px);
     });
+
+    // A dashed line ties each traveller to where it joins its route.
+    g.strokeStyle = ROUTE;
+    g.lineWidth = px;
+    g.setLineDash([3 * px, 4 * px]);
+    for (const o of doc.travellers) {
+      if (o.route === undefined) continue;
+      const join = routes[o.route].points[joinRoute(routes[o.route], o).to];
+      g.beginPath();
+      g.moveTo(o.x, o.z);
+      g.lineTo(join.x, join.z);
+      g.stroke();
+    }
+    g.setLineDash([]);
+    routes.forEach((r, i) => drawRoute(g, r, `Route ${i + 1}`, px));
 
     const o = selected && doc.get(selected);
     if (o) {
@@ -120,6 +138,7 @@ export class Artboard {
       if ("turn" in o) ({ w, d } = isTree(o.kind) ? { w: 2, d: 2 } : footprint(o));
       else if ("radius" in o) w = d = o.radius * 2;
       else if (selected.list === "spawns") w = 8;
+      else if (selected.list === "routes") w = d = 2;
       else if ("kind" in o) w = d = o.kind === "truck" ? 8 : 5;
       g.strokeRect(o.x - w / 2 - 3 * px, o.z - d / 2 - 3 * px, w + 6 * px, d + 6 * px);
     }
@@ -137,12 +156,17 @@ export class Artboard {
     }
   }
 
-  ghostOf(o: MapItem | { kind: "jeep" | "truck"; x: number; z: number; yaw: number; team: 0 | 1 }) {
+  ghostOf(o: MapItem | { kind: "jeep" | "truck"; x: number; z: number; yaw: number; team: 0 | 1; crew?: number }) {
     return (g: CanvasRenderingContext2D) => {
       const px = devicePixelRatio / this.scale;
       if ("turn" in o) drawItem(g, o, px);
-      else drawVehicle(g, o.kind, o.x, o.z, o.yaw, TEAM[o.team], px);
+      else drawVehicle(g, o.kind, o.x, o.z, o.yaw, o.crew ? ENEMY : TEAM[o.team], px);
     };
+  }
+
+  /** The next stretch of a route being drawn. */
+  routeGhost(points: Route["points"]) {
+    return (g: CanvasRenderingContext2D) => drawRoute(g, { end: "stay", points }, "", devicePixelRatio / this.scale);
   }
 
   enemyGhost(x: number, z: number, radius: number | null, count: number, yaw: number) {
@@ -203,6 +227,39 @@ function drawZone(g: CanvasRenderingContext2D, x: number, z: number, r: number, 
   g.stroke();
   g.setLineDash([]);
   text(g, `${count} ${count === 1 ? "enemy" : "enemies"}`, x, z, "#ffb4a2", px);
+}
+
+/** A line through the points, with an arrow at each end where travellers go on or turn round. */
+function drawRoute(g: CanvasRenderingContext2D, { end, points }: Route, label: string, px: number): void {
+  const line = () => {
+    g.beginPath();
+    for (const p of points) g.lineTo(p.x, p.z);
+    g.stroke();
+  };
+  g.lineJoin = "round";
+  g.strokeStyle = "rgb(0 0 0 / 0.6)";
+  g.lineWidth = 5 * px;
+  line();
+  g.strokeStyle = ROUTE;
+  g.lineWidth = 2.5 * px;
+  line();
+  const r = 5 * px;
+  const arrow = (from: Route["points"][number], to: Route["points"][number]) =>
+    drawFacing(g, to.x, to.z, headingTo(from, to), ROUTE, r, px);
+  g.fillStyle = ROUTE;
+  points.forEach((p, i) => {
+    if (i === points.length - 1 || (i === 0 && end === "return")) return;
+    g.strokeStyle = "rgb(0 0 0 / 0.7)";
+    g.lineWidth = px;
+    ring(g, p.x, p.z, r);
+    g.fill();
+    g.stroke();
+  });
+  if (points.length > 1) {
+    arrow(points.at(-2)!, points.at(-1)!);
+    if (end === "return") arrow(points[1], points[0]);
+  }
+  if (label) text(g, label, points[0].x, points[0].z - 14 * px, ROUTE, px);
 }
 
 /** A dot with a point showing which way it faces. */

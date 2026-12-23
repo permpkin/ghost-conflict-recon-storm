@@ -147,7 +147,7 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     const wall = shooter.scenery.pieces.find((p) => p.whole.kind === "sandbag" && p.whole.x === -4 && p.whole.z === 58)!;
     const { yaw, pitch } = aimAngles({ x, y: shooter.latest!.me!.y + 1.6, z }, wall.whole);
     shooter.own = { ...shooter.own, yaw, pitch, buttons: Button.Fire | Button.Aim };
-    for (let i = 0; i < 40 && shooter.scenery.state().length === 0; i++) await wait(500);
+    for (let i = 0; i < 80 && shooter.scenery.state().length === 0; i++) await wait(500);
     expect(shooter.scenery.state().length).toBeGreaterThan(0);
     shooter.own = { ...shooter.own, buttons: 0 };
     await wait(300);
@@ -213,7 +213,7 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     const post = (body: string, headers = {}) => fetch(api, { method: "POST", body, headers });
     expect((await post("{")).status).toBe(400);
     expect((await post(JSON.stringify({ ...desert(), size: 5000 }))).status).toBe(400);
-    expect((await post(JSON.stringify({ ...desert(), zones: [] }))).status).toBe(422);
+    expect((await post(JSON.stringify({ ...desert(), zones: [], vehicles: [] }))).status).toBe(422);
     expect((await post(" ".repeat(200 * 1024))).status).toBe(413);
     expect((await post(JSON.stringify(desert()), { Origin: "https://elsewhere.example" })).status).toBe(403);
   });

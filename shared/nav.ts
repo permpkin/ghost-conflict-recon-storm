@@ -19,7 +19,11 @@ export class NavGrid {
   /** Cells closed for now by parked vehicles. */
   private parked: number[] = [];
 
-  constructor(private readonly map: GameMap) {
+  constructor(
+    private readonly map: GameMap,
+    /** Clearance to keep from solids, in metres. */
+    private readonly pad = 0.42,
+  ) {
     this.n = Math.floor(map.size);
     this.half = map.size / 2;
     const cells = this.n * this.n;
@@ -35,9 +39,8 @@ export class NavGrid {
   refresh(area: Area): void {
     // Parked vehicles are marked again on the next setParked call.
     this.setParked([], 0, () => false);
-    const { map } = this;
-    const pad = 0.42;
-    const edge = this.half - 5;
+    const { map, pad } = this;
+    const edge = this.half - 4.6 - pad;
     const minX = Math.floor(area.minX - pad);
     const maxX = area.maxX + pad;
     const minZ = Math.floor(area.minZ - pad);

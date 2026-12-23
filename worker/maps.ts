@@ -1,4 +1,4 @@
-import { type MapFile, LIMITS, parseMapFile } from "../shared/map-file";
+import { countEnemies, type MapFile, LIMITS, parseMapFile } from "../shared/map-file";
 import { mapProblems } from "../shared/map-build";
 import { BUILT_IN, isBuiltIn, isSavedId } from "../shared/maps";
 import type { MapInfo, SavedMap } from "../shared/protocol";
@@ -119,7 +119,7 @@ async function saveMap(
   const saved = existing ?? { id: crypto.randomUUID(), key: newKey() };
   // Changing a map that has an owner takes that owner's account, so an account here always ends up owning it.
   const listed = account !== null;
-  const enemies = file.zones.reduce((sum, z) => sum + z.count, file.guards.length);
+  const enemies = countEnemies(file);
   // The file goes first, so the list never shows a map that can't be loaded.
   await env.MAPS.put(keyFor(saved.id), JSON.stringify(file), { httpMetadata: { contentType: "application/json" } });
   const now = Date.now();

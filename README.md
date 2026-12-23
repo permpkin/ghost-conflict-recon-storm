@@ -82,7 +82,7 @@ side takes over and the round continues. While a side has no players, the other 
 ## Maps
 
 Open `/editor.html` to make one: paint the heightmap in greyscale, then place trees, buildings, enemies and
-vehicles. Work in progress is kept in the browser until you save.
+vehicles, and draw routes for them. Work in progress is kept in the browser until you save.
 
 - **Format:** `shared/map-file.ts` defines a saved map and checks every value in it. `shared/items.ts` lists what
   can be placed and which solids each item is made of. `shared/map-build.ts` turns a file into the world, levels
@@ -92,6 +92,9 @@ vehicles. Work in progress is kept in the browser until you save.
   belongs to that account and is listed for everyone. A guest's map is unlisted, and only the browser that saved
   it can change it. Saving it again while signed in claims it for the account.
 - **In a match:** the first player in a room picks the map. The server sends it to everyone who joins.
+- **Routes** are rough lines that enemies walk and enemy crews drive, back and forth or one way. Obstacles are
+  steered around. Anyone who notices a player leaves the route and joins it again at its nearest point.
+  `shared/route.ts` keeps the order of points and `shared/driver.ts` steers. The host player's browser runs both.
 - **Time of day and landscape** set the light, sky and fog in `client/atmosphere.ts`, and how far AI can see.
 - **Water** slows soldiers and vehicles. Soldiers can't go deeper than 1.2 m.
 
@@ -130,6 +133,8 @@ crashes, damage and explosions.
 
 - The first player in drives. Passengers can shoot, the driver can't.
 - AI squad mates on follow get in with a player and get out with them. They never drive.
+- Vehicles placed for an enemy crew only have one in co-op. The crew stops and gets out when alerted, then drives
+  on. Once a vehicle is empty, players can take it.
 - Nobody can board a vehicle that has an enemy in it.
 - A vehicle at zero condition burns for four seconds, then explodes.
 - Tyres pop one at a time. Each flat drops that corner, halves its grip, drags, lowers top speed and pulls the

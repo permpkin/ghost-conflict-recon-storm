@@ -45,6 +45,10 @@ export interface RosterEntry {
   zone?: { x: number; z: number; radius: number };
   /** Carries a radio, and can call in enemies from further away. */
   radio?: boolean;
+  /** Index of the map route this enemy follows. */
+  route?: number;
+  /** Id of the vehicle this enemy crews. */
+  crew?: number;
 }
 
 /** What a player has done in the current match. */

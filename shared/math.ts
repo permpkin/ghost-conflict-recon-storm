@@ -39,6 +39,10 @@ export const pointAlong = (o: Vec3, d: Vec3, t: number): Vec3 => ({
 export const distance2d = (a: { x: number; z: number }, b: { x: number; z: number }) =>
   Math.hypot(a.x - b.x, a.z - b.z);
 
+/** Yaw that faces from one place to another. */
+export const headingTo = (from: { x: number; z: number }, to: { x: number; z: number }) =>
+  Math.atan2(from.x - to.x, from.z - to.z);
+
 /** Small seeded generator (mulberry32), so server and clients build the same map. */
 export function seededRandom(seed: number): () => number {
   let s = seed >>> 0;
