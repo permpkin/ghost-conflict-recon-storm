@@ -1,3 +1,5 @@
+import { bodyRadius, stepCover } from "./cover";
+import { isKnockedDown, RISE_TIME, stepImpact } from "./impact";
 import { type GameMap, raycastWorld, standingHeight, STEP_HEIGHT } from "./map";
 import { aimDirection, clamp, pointAlong, type Vec3 } from "./math";
 
@@ -13,9 +15,11 @@ export const Button = {
   Sprint: 4,
   Reload: 8,
   Use: 16,
+  /** Which shoulder the camera is over, and which way Lean goes. */
   LeftShoulder: 32,
+  Lean: 64,
 } as const;
-export const ALL_BUTTONS = 63;
+export const ALL_BUTTONS = 127;
 
 export const Stance = { Stand: 0, Crouch: 1, Prone: 2 } as const;
 export type StanceId = 0 | 1 | 2;
@@ -43,6 +47,8 @@ export interface Weapon {
   settle: number;
   /** Camera field of view while aiming. */
   aimFov: number;
+  /** How hard a hit shoves the target. An assault rifle is 1. */
+  impact: number;
 }
 
 export const WEAPONS: Record<Role, Weapon> = {
@@ -58,6 +64,7 @@ export const WEAPONS: Record<Role, Weapon> = {
     kick: 0.0075,
     settle: 0.075,
     aimFov: 40,
+    impact: 1,
   },
   gunner: {
     name: "Machine gun",
@@ -71,6 +78,7 @@ export const WEAPONS: Record<Role, Weapon> = {
     kick: 0.0065,
     settle: 0.055,
     aimFov: 44,
+    impact: 1.1,
   },
   sniper: {
     name: "Sniper rifle",
@@ -84,6 +92,7 @@ export const WEAPONS: Record<Role, Weapon> = {
     kick: 0.05,
     settle: 0.06,
     aimFov: 14,
+    impact: 2.8,
   },
   medic: {
     name: "Carbine",
@@ -97,6 +106,7 @@ export const WEAPONS: Record<Role, Weapon> = {
     kick: 0.0065,
     settle: 0.08,
     aimFov: 44,
+    impact: 0.85,
   },
 };
 
@@ -129,6 +139,24 @@ export interface Body {
   cooldown: number;
   reloading: number;
   spread: number;
+  /** Sideways lean from -1 (left) to 1 (right). */
+  lean: number;
+  /** Torso knocked off the aim line, in radians. Shots follow it. */
+  twist: number;
+  twistSpeed: number;
+  tilt: number;
+  tiltSpeed: number;
+  /** Seconds of stumbling left. */
+  stagger: number;
+  /** Falls to zero as hits land. At zero the soldier goes down. */
+  poise: number;
+  /** Seconds until back on their feet, or 0 when standing. */
+  knock: number;
+  /** Yaw the head points toward after a fall. */
+  fall: number;
+  /** Direction to the cover being hugged. Its length is how settled they are, up to 1. */
+  coverX: number;
+  coverZ: number;
 }
 
 export function createBody(role: Role, x: number, y: number, z: number, yaw: number): Body {
@@ -149,6 +177,17 @@ export function createBody(role: Role, x: number, y: number, z: number, yaw: num
     cooldown: 0,
     reloading: 0,
     spread: w.minSpread,
+    lean: 0,
+    twist: 0,
+    twistSpeed: 0,
+    tilt: 0,
+    tiltSpeed: 0,
+    stagger: 0,
+    poise: 1,
+    knock: 0,
+    fall: 0,
+    coverX: 0,
+    coverZ: 0,
   };
 }
 
@@ -168,8 +207,50 @@ export function isSprinting(input: Pick<Input, "buttons" | "mz" | "stance">): bo
   );
 }
 
+/** Head movement at full lean, by stance: sideways, then down. */
+const LEAN_REACH = [0.44, 0.4, 0.2] as const;
+const LEAN_DROP = 0.08;
+
+const rightOf = (yaw: number) => ({ x: Math.cos(yaw), y: 0, z: -Math.sin(yaw) });
+
+/** Eye position including lean and being knocked down. */
+export function eyePosition(b: Pick<Body, "x" | "y" | "z" | "yaw" | "stance" | "lean" | "knock">): Vec3 {
+  const side = rightOf(b.yaw);
+  const reach = b.lean * LEAN_REACH[b.stance];
+  const up = 1 - clamp(b.knock / RISE_TIME, 0, 1);
+  return {
+    x: b.x + side.x * reach,
+    y: b.y + 0.35 + (eyeHeight(b.stance) - 0.35) * up - Math.abs(b.lean) * LEAN_DROP,
+    z: b.z + side.z * reach,
+  };
+}
+
+/** Where the gun points: the player's aim plus whatever a hit has done to the torso. */
+export const gunDirection = (b: Body) => aimDirection(b.yaw + b.twist, b.pitch + b.tilt);
+
+function stepLean(map: GameMap, b: Body, input: Input): void {
+  let want = has(input.buttons, Button.Lean) && !isSprinting(input) ? sideOf(input.buttons) : 0;
+  if (want !== 0) {
+    // Don't put the head through a wall.
+    const right = rightOf(b.yaw);
+    const dir = { x: right.x * want, y: 0, z: right.z * want };
+    const reach = LEAN_REACH[b.stance];
+    const from = { x: b.x, y: b.y + eyeHeight(b.stance) - LEAN_DROP, z: b.z };
+    const wall = raycastWorld(map, from, dir, reach + 0.2);
+    if (wall) want *= clamp((wall.t - 0.2) / reach, 0, 1);
+  }
+  b.lean += (want - b.lean) * (1 - Math.exp(-12 * DT));
+  if (want === 0 && Math.abs(b.lean) < 0.004) b.lean = 0;
+}
+
+const NO_CONTROL = ~(Button.Fire | Button.Aim | Button.Sprint | Button.Reload | Button.Use | Button.Lean);
+
 /** Advance one soldier by one tick. Runs identically on the server and in client prediction. */
-export function stepBody(map: GameMap, b: Body, role: Role, input: Input): { fired: boolean } {
+export function stepBody(map: GameMap, b: Body, role: Role, raw: Input): { fired: boolean } {
+  stepImpact(b);
+  let input = raw;
+  if (isKnockedDown(b)) input = { ...raw, mx: 0, mz: 0, buttons: raw.buttons & NO_CONTROL };
+  else if (b.stagger > 0) input = { ...raw, buttons: raw.buttons & ~Button.Sprint };
   const turned = Math.abs(b.yaw - input.yaw) + Math.abs(b.pitch - input.pitch);
   b.yaw = input.yaw;
   b.pitch = input.pitch;
@@ -182,17 +263,24 @@ export function stepBody(map: GameMap, b: Body, role: Role, input: Input): { fir
   let speed: number = SPEED[input.stance];
   if (isSprinting(input)) speed = 6.4;
   else if (has(input.buttons, Button.Aim)) speed *= 0.5;
+  if (has(input.buttons, Button.Lean)) speed *= 0.6;
+  if (b.stagger > 0) speed *= 0.45;
   const sin = Math.sin(b.yaw);
   const cos = Math.cos(b.yaw);
-  const grip = 1 - Math.exp(-11 * DT);
-  b.vx += ((mx * cos - mz * sin) * speed - b.vx) * grip;
-  b.vz += ((-mx * sin - mz * cos) * speed - b.vz) * grip;
+  // Stumbling feet can't stop the push of a hit straight away.
+  const grip = 1 - Math.exp(-(b.stagger > 0 || isKnockedDown(b) ? 4 : 11) * DT);
+  const moveX = mx * cos - mz * sin;
+  const moveZ = -mx * sin - mz * cos;
+  b.vx += (moveX * speed - b.vx) * grip;
+  b.vz += (moveZ * speed - b.vz) * grip;
   if (mx === 0 && mz === 0 && Math.hypot(b.vx, b.vz) < 0.05) {
     b.vx = 0;
     b.vz = 0;
   }
 
+  stepCover(map, b, b.stance === Stance.Crouch && !isKnockedDown(b), moveX, moveZ);
   moveAndCollide(map, b);
+  stepLean(map, b, input);
   return { fired: stepWeapon(b, WEAPONS[role], input, turned) };
 }
 
@@ -201,6 +289,7 @@ function moveAndCollide(map: GameMap, b: Body): void {
   b.x = clamp(b.x + b.vx * DT, -edge, edge);
   b.z = clamp(b.z + b.vz * DT, -edge, edge);
 
+  const radius = bodyRadius(b);
   const height = eyeHeight(b.stance) + 0.15;
   for (const box of map.boxes) {
     if (box.y + box.hy <= b.y + STEP_HEIGHT || box.y - box.hy >= b.y + height) continue;
@@ -211,15 +300,15 @@ function moveAndCollide(map: GameMap, b: Body): void {
     const ox = dx - px;
     const oz = dz - pz;
     const d2 = ox * ox + oz * oz;
-    if (d2 >= BODY_RADIUS * BODY_RADIUS) continue;
+    if (d2 >= radius * radius) continue;
     if (d2 > 1e-8) {
       const d = Math.sqrt(d2);
-      b.x += (ox / d) * (BODY_RADIUS - d);
-      b.z += (oz / d) * (BODY_RADIUS - d);
+      b.x += (ox / d) * (radius - d);
+      b.z += (oz / d) * (radius - d);
     } else if (box.hx - Math.abs(dx) < box.hz - Math.abs(dz)) {
-      b.x = box.x + Math.sign(dx || 1) * (box.hx + BODY_RADIUS);
+      b.x = box.x + Math.sign(dx || 1) * (box.hx + radius);
     } else {
-      b.z = box.z + Math.sign(dz || 1) * (box.hz + BODY_RADIUS);
+      b.z = box.z + Math.sign(dz || 1) * (box.hz + radius);
     }
   }
 
@@ -274,12 +363,10 @@ export function applyKick(b: Body, role: Role): void {
 export const sideOf = (buttons: number) => (has(buttons, Button.LeftShoulder) ? -1 : 1);
 
 export function muzzlePosition(b: Body): Vec3 {
+  const eye = eyePosition(b);
+  const right = rightOf(b.yaw);
   const side = sideOf(b.buttons) * 0.16;
-  return {
-    x: b.x + Math.cos(b.yaw) * side,
-    y: b.y + eyeHeight(b.stance) - 0.12,
-    z: b.z - Math.sin(b.yaw) * side,
-  };
+  return { x: eye.x + right.x * side, y: eye.y - 0.12, z: eye.z + right.z * side };
 }
 
 export const CAMERA_SIDE = 0.55;
@@ -290,8 +377,11 @@ export const CAMERA_RISE = 0.14;
  * so the reticle and the server agree on what is being aimed at.
  */
 export function sightOrigin(map: GameMap, b: Body, side = sideOf(b.buttons)): Vec3 {
-  const pivot = { x: b.x, y: b.y + eyeHeight(b.stance) + CAMERA_RISE, z: b.z };
-  const right = { x: Math.cos(b.yaw) * Math.sign(side || 1), y: 0, z: -Math.sin(b.yaw) * Math.sign(side || 1) };
+  const pivot = eyePosition(b);
+  pivot.y += CAMERA_RISE;
+  const sign = Math.sign(side || 1);
+  const out = rightOf(b.yaw);
+  const right = { x: out.x * sign, y: 0, z: out.z * sign };
   const reach = Math.abs(side) * CAMERA_SIDE;
   const wall = raycastWorld(map, pivot, right, reach + 0.15);
   return pointAlong(pivot, right, wall ? Math.max(0, wall.t - 0.15) : reach);
@@ -307,6 +397,9 @@ export interface Target {
   yaw: number;
   stance: StanceId;
   life: LifeId;
+  lean: number;
+  knock: number;
+  fall: number;
 }
 
 /** Distance along a ray to a capsule from `a` to `b`, or Infinity. */
@@ -343,20 +436,30 @@ function raySphere(o: Vec3, d: Vec3, c: Vec3, r: number): number {
   return t >= 0 ? t : Infinity;
 }
 
+/** Main points of the body, shared by hit tests and by the AI's idea of what it can see. */
+export function bodyPoints(s: Omit<Target, "life">): { head: Vec3; chest: Vec3; hips: Vec3; feet: Vec3 } {
+  const lying = s.knock > RISE_TIME * 0.5;
+  const f = aimDirection(lying ? s.fall : s.yaw, 0);
+  const right = rightOf(s.yaw);
+  const reach = lying ? 0 : s.lean * LEAN_REACH[s.stance];
+  const at = (forward: number, up: number, lean = 0): Vec3 => ({
+    x: s.x + f.x * forward + right.x * reach * lean,
+    y: s.y + up - Math.abs(s.lean) * LEAN_DROP * lean,
+    z: s.z + f.z * forward + right.z * reach * lean,
+  });
+  if (lying) return { head: at(0.75, 0.16), chest: at(0.45, 0.18), hips: at(0, 0.16), feet: at(-0.8, 0.1) };
+  if (s.stance === Stance.Prone) {
+    return { head: at(0.55, 0.32, 1), chest: at(0.25, 0.22, 0.7), hips: at(-0.35, 0.2), feet: at(-1.1, 0.12) };
+  }
+  if (s.stance === Stance.Crouch) {
+    return { head: at(0.1, 1.14, 1), chest: at(0.05, 0.85, 0.7), hips: at(0, 0.5, 0.2), feet: at(0, 0.15) };
+  }
+  return { head: at(0.03, 1.66, 1), chest: at(0, 1.35, 0.75), hips: at(0, 0.95, 0.25), feet: at(0, 0.12) };
+}
+
 export function raySoldier(o: Vec3, d: Vec3, s: Target): { t: number; zone: HitZone } | null {
   if (s.life !== Life.Active) return null;
-  const f = aimDirection(s.yaw, 0);
-  const at = (forward: number, up: number): Vec3 => ({
-    x: s.x + f.x * forward,
-    y: s.y + up,
-    z: s.z + f.z * forward,
-  });
-  const [head, chest, hips, feet] =
-    s.stance === Stance.Prone
-      ? [at(0.55, 0.32), at(0.25, 0.22), at(-0.35, 0.2), at(-1.1, 0.12)]
-      : s.stance === Stance.Crouch
-        ? [at(0.1, 1.14), at(0.05, 0.85), at(0, 0.5), at(0, 0.15)]
-        : [at(0.03, 1.66), at(0, 1.35), at(0, 0.95), at(0, 0.12)];
+  const { head, chest, hips, feet } = bodyPoints(s);
   let best: { t: number; zone: HitZone } | null = null;
   const test = (t: number, zone: HitZone) => {
     if (t < (best?.t ?? Infinity)) best = { t, zone };

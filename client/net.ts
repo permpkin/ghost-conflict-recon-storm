@@ -4,12 +4,16 @@ import { angleDelta, lerp } from "../shared/math";
 import {
   type GameEvent,
   type Mode,
+  type Mark,
+  type OrderRow,
+  ORDERS,
   type Order,
   type OwnState,
   packInput,
   type Phase,
   type PlayerInfo,
   type RosterEntry,
+  round,
   type ServerMessage,
   type SoldierRow,
 } from "../shared/protocol";
@@ -69,8 +73,13 @@ export class Connection {
     return this.latest?.phase ?? "playing";
   }
 
-  order(team: 0 | 1): Order {
-    return this.latest?.orders[team] ?? "follow";
+  orderOf(soldier: number): Order {
+    const row: OrderRow | undefined = this.latest?.orders.find((o) => o[0] === soldier);
+    return row ? ORDERS[row[1]] : "follow";
+  }
+
+  get marks(): Mark[] {
+    return this.latest?.marks ?? [];
   }
 
   private receive(m: ServerMessage): void {
@@ -144,8 +153,12 @@ export class Connection {
     this.send({ t: "switch", id });
   }
 
-  setOrder(order: Order): void {
-    this.send({ t: "order", order });
+  setOrder(order: "follow" | "hold", to: number | null): void {
+    this.send({ t: "order", order, to });
+  }
+
+  placeMark(at: { x: number; y: number; z: number }, to: number | null): void {
+    this.send({ t: "mark", x: round(at.x, 2), y: round(at.y, 2), z: round(at.z, 2), to });
   }
 
   close(): void {
@@ -168,5 +181,12 @@ function blend(a: SoldierRow, b: SoldierRow, t: number): SoldierState {
     life: b[7],
     buttons: b[8],
     reloading: b[11] === 1,
+    lean: lerp(a[13], b[13], t),
+    twist: lerp(a[14], b[14], t),
+    tilt: lerp(a[15], b[15], t),
+    stagger: b[16],
+    coverX: lerp(a[19], b[19], t),
+    coverZ: lerp(a[20], b[20], t),
+    knock: a[17] > b[17] ? lerp(a[17], b[17], t) : b[17],
   };
 }

@@ -44,4 +44,21 @@ export class Sound {
     source.connect(filter).connect(gain).connect(panner).connect(c.destination);
     source.start(at, Math.random() * 0.4, length);
   }
+
+  /** Two rising tones when a teammate marks a spot. */
+  ping(): void {
+    const c = this.context;
+    if (!c) return;
+    [660, 990].forEach((pitch, i) => {
+      const at = c.currentTime + i * 0.11;
+      const tone = c.createOscillator();
+      tone.frequency.value = pitch;
+      const gain = c.createGain();
+      gain.gain.setValueAtTime(0.12, at);
+      gain.gain.exponentialRampToValueAtTime(0.0005, at + 0.22);
+      tone.connect(gain).connect(c.destination);
+      tone.start(at);
+      tone.stop(at + 0.24);
+    });
+  }
 }
