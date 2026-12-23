@@ -43,6 +43,8 @@ export interface RosterEntry {
   name: string;
   /** Centre and radius the AI patrols. Only enemies in co-op have one. */
   zone?: { x: number; z: number; radius: number };
+  /** Carries a radio, and can call in enemies from further away. */
+  radio?: boolean;
 }
 
 /** What a player has done in the current match. */
@@ -125,6 +127,12 @@ export type VehicleRow = [
 /** [soldier, index into ORDERS, player who gave it, x, z]. Soldiers on plain follow are left out. */
 export type OrderRow = [number, number, number, number, number];
 
+/**
+ * What an alerted enemy knows: [soldier, x, z, seconds since a player was there, 1 to go there or 0 for a mere noise,
+ * seconds until their radio call goes out or null].
+ */
+export type AlertRow = [number, number, number, number, 0 | 1, number | null];
+
 /** [id, x, y, z] */
 export type GrenadeRow = [number, number, number, number];
 
@@ -153,6 +161,10 @@ export type GameEvent =
   | { k: "down"; id: number; by: number; dead: boolean; zone: HitZone }
   | { k: "revived"; id: number; by: number }
   | { k: "throw"; id: number }
+  /** An enemy tells the others nearby about a player. */
+  | { k: "shout"; id: number }
+  /** A radio call went out, or was cut off. */
+  | { k: "radio"; id: number; sent: boolean }
   | ({ k: "break" } & Break)
   /** An explosion. Its breaks follow as separate events. */
   | { k: "blast"; at: Vec3; radius: number; by: number }
@@ -188,6 +200,7 @@ export type ServerMessage =
       left: number | null;
       s: SoldierRow[];
       g: GrenadeRow[];
+      a: AlertRow[];
       e: GameEvent[];
       v: VehicleRow[];
       me: OwnState | null;
@@ -199,9 +212,16 @@ export type ServerMessage =
       marks: Mark[];
     };
 
+/** What the AI host wants one soldier to do, and which opponent that soldier sees, if any. */
+export interface AiInput {
+  id: number;
+  input: Input;
+  sees: number | null;
+}
+
 export type ClientMessage =
   | { t: "in"; input: Input; view: number }
-  | { t: "ai"; inputs: { id: number; input: Input }[] }
+  | { t: "ai"; inputs: AiInput[] }
   | { t: "switch"; id: number }
   | { t: "order"; order: "follow" | "hold"; to: number | null }
   | { t: "mark"; x: number; y: number; z: number; to: number | null }
@@ -254,6 +274,9 @@ export const packInput = (i: Input): number[] => [
   i.stance,
 ];
 
+/** Wire form: [soldier, input, soldier it sees] */
+export const packAi = ({ id, input, sees }: AiInput) => [id, packInput(input), sees];
+
 function parseInput(v: unknown): Input | null {
   if (!Array.isArray(v) || v.length !== 7) return null;
   const [seq, mx, mz, yaw, pitch, buttons, stance] = v as unknown[];
@@ -288,12 +311,12 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     }
     case "ai": {
       if (!Array.isArray(m.i) || m.i.length > 32) return null;
-      const inputs: { id: number; input: Input }[] = [];
+      const inputs: AiInput[] = [];
       for (const row of m.i as unknown[]) {
-        if (!Array.isArray(row) || !isId(row[0])) return null;
+        if (!Array.isArray(row) || !isId(row[0]) || !isRecipient(row[2])) return null;
         const input = parseInput(row[1]);
         if (!input) return null;
-        inputs.push({ id: row[0], input });
+        inputs.push({ id: row[0], input, sees: row[2] });
       }
       return { t: "ai", inputs };
     }

@@ -3,7 +3,7 @@ import { AiDirector } from "../shared/ai";
 import { buildMap } from "../shared/map-build";
 import { desert } from "../shared/maps";
 import { aimAngles } from "../shared/math";
-import { type MapInfo, type MatchSummary, packInput, type PlayerInfo, type RoomInfo, type RosterEntry, type ServerMessage, type SoldierRow } from "../shared/protocol";
+import { type MapInfo, type MatchSummary, packAi, packInput, type PlayerInfo, type RoomInfo, type RosterEntry, type ServerMessage, type SoldierRow } from "../shared/protocol";
 import { Scenery } from "../shared/scenery";
 import { Button, type Input } from "../shared/soldier";
 
@@ -86,11 +86,11 @@ class TestClient {
     const mine = s.me?.id;
     // Let the AI steer this client's own soldier too, so the test plays a real fight.
     const rows = s.s.map((r) => (this.fights && r[0] === mine ? (r.with(10, 0) as SoldierRow) : r));
-    const inputs = this.ai.think(0.1, this.roster, rows, s.orders, s.v, s.g, ([0, 1] as const).filter((t) => s.hosts[t] === this.you && !(t === 0 && this.passive)));
+    const inputs = this.ai.think(0.1, this.roster, rows, s.orders, s.v, s.g, ([0, 1] as const).filter((t) => s.hosts[t] === this.you && !(t === 0 && this.passive)), s.a);
     const own = inputs.find((i) => i.id === mine);
     if (own) this.own = own.input;
     this.socket.send(
-      JSON.stringify({ t: "ai", i: inputs.filter((i) => i.id !== mine).map((i) => [i.id, packInput(i.input)]) }),
+      JSON.stringify({ t: "ai", i: inputs.filter((i) => i.id !== mine).map(packAi) }),
     );
   }
 

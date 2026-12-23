@@ -4,6 +4,8 @@ import { type GameMap, hasLineOfSight } from "./map";
 import { aimAngles, angleDelta, distance2d, type Vec3 } from "./math";
 import { NavGrid, type Point } from "./nav";
 import {
+  type AiInput,
+  type AlertRow,
   type GameEvent,
   type GrenadeRow,
   type Order,
@@ -69,10 +71,18 @@ interface Brain {
   goal: Point | null;
   replanAt: number;
   target: number | null;
+  /** When the target was last in view. */
+  seenAt: number;
   spottedAt: number;
-  /** Last known enemy position, and when it was known. */
+  /** Last known enemy position, and when it was known. Placed enemies get theirs from the server. */
   lead: Point | null;
   leadAt: number;
+  /** Go to the lead, rather than just watch that way. */
+  chase: boolean;
+  /** Busy with a radio call. */
+  calling: boolean;
+  /** The lead this soldier has reached and is searching around. */
+  searching: Point | null;
   burstUntil: number;
   nextBurstAt: number;
   cover: CoverSpot | null;
@@ -152,7 +162,7 @@ export class AiDirector {
     }
   }
 
-  /** Gunfire tells anyone in earshot, or near the impact, roughly where the shooter is. */
+  /** Gunfire tells squads in earshot, or near the impact, roughly where the shooter is. */
   hear(events: readonly GameEvent[]): void {
     for (const e of events) {
       if (e.k !== "shot") continue;
@@ -161,7 +171,7 @@ export class AiDirector {
       const team = this.units[e.id]?.team;
       for (const u of this.units) {
         const brain = this.brains.get(u.id);
-        if (!brain || u.team === team) continue;
+        if (!brain || u.zone || u.team === team) continue;
         const range = distance2d(u, from);
         if (range > HEARING && distance2d(u, impact) > 7) continue;
         const blur = range * 0.15;
@@ -181,7 +191,8 @@ export class AiDirector {
     vehicles: readonly VehicleRow[] = [],
     grenades: readonly GrenadeRow[] = [],
     teams: readonly Team[] = [0, 1],
-  ): { id: number; input: Input }[] {
+    alerts: readonly AlertRow[] = [],
+  ): AiInput[] {
     this.now += dt;
     this.plansLeft = 3;
     this.units = rows.map((r) => ({
@@ -204,13 +215,17 @@ export class AiDirector {
     this.trackCars(vehicles);
     this.grenades = grenades;
     const given = new Map(orders.map(([id, kind, by, x, z]) => [id, { kind: ORDERS[kind], by, x, z }]));
-    const out: { id: number; input: Input }[] = [];
+    const known = new Map(alerts.map((a) => [a[0], a]));
+    const out: AiInput[] = [];
     for (const u of this.units) {
       if (u.human || u.life !== Life.Active || !teams.includes(u.team)) {
         this.brains.delete(u.id);
         continue;
       }
-      out.push({ id: u.id, input: this.control(u, given.get(u.id) ?? NO_ORDER) });
+      const b = this.brainOf(u);
+      if (u.zone) this.recall(b, known.get(u.id));
+      const input = this.control(u, given.get(u.id) ?? NO_ORDER);
+      out.push({ id: u.id, input, sees: b.seenAt === this.now ? b.target : null });
     }
     return out;
   }
@@ -244,9 +259,13 @@ export class AiDirector {
         goal: null,
         replanAt: 0,
         target: null,
+        seenAt: -Infinity,
         spottedAt: 0,
         lead: null,
         leadAt: -Infinity,
+        chase: false,
+        calling: false,
+        searching: null,
         burstUntil: 0,
         nextBurstAt: 0,
         cover: null,
@@ -270,6 +289,24 @@ export class AiDirector {
   private setLead(b: Brain, at: Point): void {
     b.lead = at;
     b.leadAt = this.now;
+  }
+
+  /** Take over what the server remembers for a placed enemy. Without a row they have given up. */
+  private recall(b: Brain, row: AlertRow | undefined): void {
+    if (row) {
+      const [, x, z, age, chase, call] = row;
+      b.lead = { x, z };
+      b.leadAt = this.now - age;
+      b.chase = chase === 1;
+      b.calling = call !== null;
+    } else if (b.lead) {
+      b.lead = null;
+      b.calling = false;
+      b.searching = null;
+      b.goal = null;
+      b.path = [];
+      b.wanderAt = this.now + 1 + this.random() * 2;
+    }
   }
 
   private control(u: Unit, order: Command): Input {
@@ -307,7 +344,7 @@ export class AiDirector {
       b.pushUntil = this.now + 3;
     }
     b.cover = null;
-    if (b.lead && this.now - b.leadAt > LEAD_MEMORY) b.lead = null;
+    if (!u.zone && b.lead && this.now - b.leadAt > LEAD_MEMORY) b.lead = null;
     return u.zone ? this.patrol(u, b) : this.support(u, b, order);
   }
 
@@ -414,6 +451,9 @@ export class AiDirector {
       b.target = best.id;
       b.spottedAt = this.now;
     }
+    b.seenAt = this.now;
+    // The server passes this on for placed enemies.
+    if (u.zone) return best;
     this.setLead(b, { x: best.x, z: best.z });
     // Call it out to nearby teammates.
     for (const o of this.units) {
@@ -596,25 +636,55 @@ export class AiDirector {
     return hasLineOfSight(this.map, threat, { x: p.x, y: u.y + 1.6, z: p.z }) ? "stand" : null;
   }
 
+  /** Where a placed enemy belongs while nothing is going on. */
+  private homeOf(u: Unit): Point & { radius: number } {
+    return u.zone!;
+  }
+
   private patrol(u: Unit, b: Brain): Input {
+    const zone = this.homeOf(u);
     if (b.lead) {
-      // Investigate, but don't abandon the post for a distant noise.
-      const zone = u.zone!;
-      const leash = zone.radius + 24;
-      if (distance2d(b.lead, zone) < leash && distance2d(u, b.lead) > 3) {
-        return this.advance(u, b, b.lead, { aim: true });
-      }
+      // Investigate, but don't abandon the post for a distant noise. Finish a radio call before moving off.
+      const go = b.chase || distance2d(b.lead, zone) < zone.radius + 24;
+      if (go && !b.calling) return this.search(u, b, b.lead);
       return input(STILL, headingTo(u, b.lead), 0, Stance.Crouch, Button.Aim);
     }
+    const away = distance2d(u, zone) > zone.radius + 2;
     if (this.now > b.wanderAt) {
       b.wanderAt = this.now + 6 + this.random() * 9;
       b.lookYaw = this.random() * Math.PI * 2;
-      b.goal = this.random() < 0.7 ? this.pointIn(u.zone!) : null;
+      b.goal = away || this.random() < 0.7 ? this.pointIn(zone) : null;
       b.path = [];
       b.replanAt = 0;
     }
-    if (b.goal && distance2d(u, b.goal) > 1) return this.advance(u, b, b.goal, { slow: true });
+    if (b.goal && distance2d(u, b.goal) > 1) return this.advance(u, b, b.goal, { slow: !away });
     return input(STILL, b.lookYaw ?? u.yaw, 0, Stance.Stand, 0);
+  }
+
+  /** Go to where a player was last known to be, then check places around it until the server says to give up. */
+  private search(u: Unit, b: Brain, lead: Point): Input {
+    // Fresh news from elsewhere starts the search over.
+    if (b.searching && distance2d(b.searching, lead) > 4) b.searching = null;
+    if (!b.searching) {
+      const gap = distance2d(u, lead);
+      const step = this.advance(u, b, lead, gap > 18 ? { sprint: true } : { aim: true });
+      const stuck = b.path.length === 0 && b.goal !== null && distance2d(b.goal, lead) <= 1.2;
+      if (gap > 3 && !stuck) return step;
+      b.searching = lead;
+      b.wanderAt = this.now + 1.5;
+      b.lookYaw = u.yaw;
+      b.goal = null;
+    }
+    if (this.now > b.wanderAt) {
+      b.wanderAt = this.now + 4 + this.random() * 3;
+      b.lookYaw = this.random() * Math.PI * 2;
+      // The longer ago it was, the further they may have gone.
+      b.goal = this.pointIn({ ...lead, radius: Math.min(18, 6 + (this.now - b.leadAt) * 0.6) });
+      b.path = [];
+      b.replanAt = 0;
+    }
+    if (b.goal && distance2d(u, b.goal) > 1) return this.advance(u, b, b.goal, {});
+    return input(STILL, b.lookYaw ?? u.yaw, 0, Stance.Stand, Button.Aim);
   }
 
   private support(u: Unit, b: Brain, order: Command): Input {

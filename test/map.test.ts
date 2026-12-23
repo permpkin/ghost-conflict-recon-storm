@@ -53,7 +53,7 @@ describe("built-in maps", () => {
       w.setOrder(1, "hold", null);
       w.placeMark(1, { x: goal.x, y: terrainHeight(map, goal.x, goal.z), z: goal.z }, null);
       for (let i = 0; i < 90 * 30 && hits < 5 && w.phase === "playing"; i++) {
-        if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows()));
+        if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], undefined, w.awareness.rows()));
         w.step();
         const e = w.takeEvents();
         ai.hear(e);

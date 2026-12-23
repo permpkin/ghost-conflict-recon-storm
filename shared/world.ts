@@ -1,3 +1,4 @@
+import { Awareness } from "./awareness";
 import { Fleet } from "./fleet";
 import { type Grenade, GRENADE_BLAST, stepGrenade, throwGrenade } from "./grenade";
 import { applyImpact, isKnockedDown, type Push, RISE_TIME } from "./impact";
@@ -14,6 +15,7 @@ import {
 } from "./map";
 import { clamp, distance2d, pointAlong, turnToward, type Vec3 } from "./math";
 import {
+  type AiInput,
   type GameEvent,
   type GrenadeRow,
   type Mark,
@@ -83,6 +85,8 @@ const VEHICLE_BLAST: Blast = { radius: 8, power: 1000, damage: 160 };
 const DRUM_BLAST: Blast = { radius: 6, power: 1000, damage: 150 };
 /** How far a single placed enemy strolls from their spot. */
 const GUARD_RADIUS = 4;
+/** Every zone with company has one radio. Enemies placed one by one share them. */
+const GUARDS_PER_RADIO = 4;
 /** Reach of the threat ring for enemies out of sight. */
 const HEARING = 44;
 const MARK_TICKS = 20 * TICK_RATE;
@@ -107,6 +111,7 @@ export interface Soldier {
   role: Role;
   name: string;
   zone?: { x: number; z: number; radius: number };
+  radio?: boolean;
   body: Body;
   hp: number;
   life: LifeId;
@@ -154,6 +159,7 @@ export class World {
   readonly players = new Map<number, Player>();
   soldiers: Soldier[] = [];
   fleet!: Fleet;
+  awareness!: Awareness;
   tick = 0;
   round = 0;
   phase: Phase = "playing";
@@ -304,15 +310,16 @@ export class World {
     if (p.queue.length > 12) p.queue.shift();
   }
 
-  setAiInputs(playerId: number, inputs: { id: number; input: Input }[]): void {
+  setAiInputs(playerId: number, inputs: AiInput[]): void {
     this.hosts.forEach((host, team) => {
       if (host === playerId) this.hostHeardAt[team] = this.tick;
     });
-    for (const { id, input } of inputs) {
+    for (const { id, input, sees } of inputs) {
       const s = this.soldiers[id];
       if (!s || s.controller !== NOBODY || this.hosts[s.team] !== playerId) continue;
       s.aiInput = input;
       s.aiInputTick = this.tick;
+      if (sees !== null) this.awareness.saw(s, this.soldiers[sees]);
     }
   }
 
@@ -459,6 +466,7 @@ export class World {
       ram: (box, at, velocity, mass, by) => this.ram(box, at, velocity, mass, by),
       explode: (at, by) => this.explode(at, by, VEHICLE_BLAST),
     });
+    this.awareness = new Awareness(this.soldiers, this.map.size, this.random, (e) => this.events.push(e));
     this.marks = [];
     this.addSquad(0);
     if (this.mode === "versus") this.addSquad(1);
@@ -503,11 +511,14 @@ export class World {
         const at = this.openSpot(x, z, radius);
         const s = this.addSoldier(1, this.enemyRole(), "Hostile", at.x, at.z, this.random() * Math.PI * 2);
         s.zone = { x, z, radius };
+        s.radio = i === 0 && count > 1;
       }
     }
-    for (const { x, z, yaw } of this.map.guards) {
-      this.addSoldier(1, this.enemyRole(), "Hostile", x, z, yaw).zone = { x, z, radius: GUARD_RADIUS };
-    }
+    this.map.guards.forEach(({ x, z, yaw }, i) => {
+      const s = this.addSoldier(1, this.enemyRole(), "Hostile", x, z, yaw);
+      s.zone = { x, z, radius: GUARD_RADIUS };
+      s.radio = i % GUARDS_PER_RADIO === 0;
+    });
   }
 
   private enemyRole(): Role {
@@ -532,7 +543,7 @@ export class World {
   }
 
   roster(): RosterEntry[] {
-    return this.soldiers.map(({ id, team, role, name, zone }) => ({ id, team, role, name, zone }));
+    return this.soldiers.map(({ id, team, role, name, zone, radio }) => ({ id, team, role, name, zone, radio }));
   }
 
   // -- Simulation ------------------------------------------------------------
@@ -558,6 +569,7 @@ export class World {
     this.stepGrenades();
     this.burnFuses();
     this.dropFinishedMarks();
+    if (this.phase === "playing") this.awareness.step(this.tick);
     this.remember();
     if (this.mode === "versus") this.sightings.update(this.soldiers, this.tick);
     if (this.phase === "playing") this.checkRoundEnd();
@@ -680,6 +692,7 @@ export class World {
       to: [round(end.x, 2), round(end.y, 2), round(end.z, 2)],
       hit: hit.soldier ? "flesh" : hit.vehicle ? "metal" : (hit.world?.kind ?? "none"),
     });
+    this.awareness.heard(s.team, muzzle, end);
     const weapon = WEAPONS[s.role];
     if (hit.soldier) {
       const push = { at: end, dir, force: weapon.impact };
@@ -816,6 +829,7 @@ export class World {
     s.bleedOut = BLEED_OUT_TICKS;
     s.useProgress = 0;
     this.fleet.eject(s);
+    this.awareness.drop(s.id);
     Object.assign(s.body, { vx: 0, vz: 0, buttons: 0, lean: 0, twist: 0, tilt: 0, stagger: 0, knock: 0, windup: 0, coverX: 0, coverZ: 0 });
     this.events.push({ k: "down", id: s.id, by: by.id, dead, zone });
     this.count(s, "downs");

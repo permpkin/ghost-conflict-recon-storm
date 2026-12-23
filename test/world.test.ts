@@ -309,7 +309,7 @@ describe("squads", () => {
     const w = world();
     w.addPlayer(1, "A");
     w.addPlayer(2, "B");
-    w.setAiInputs(2, [{ id: 4, input: still(0, { mz: 1 }) }]);
+    w.setAiInputs(2, [{ id: 4, input: still(0, { mz: 1 }), sees: null }]);
     expect(w.soldiers[4].aiInput).toBeNull();
     for (let i = 1; i < 60; i++) {
       w.queueInput(2, still(i), w.tick);
@@ -411,14 +411,14 @@ describe("versus matches", () => {
     const w = world("versus");
     w.addPlayer(1, "A");
     const bot = w.soldiers.find((s) => s.team === 1)!;
-    const orders = [{ id: bot.id, input: still(0, { mz: 1 }) }];
+    const orders = [{ id: bot.id, input: still(0, { mz: 1 }), sees: null }];
     w.setAiInputs(1, orders);
     expect(bot.aiInput, "nobody plays there yet").not.toBeNull();
     w.addPlayer(2, "B");
     const other = w.soldiers.find((s) => s.team === 1 && s.controller === 0)!;
-    w.setAiInputs(1, [{ id: other.id, input: still(0, { mz: 1 }) }]);
+    w.setAiInputs(1, [{ id: other.id, input: still(0, { mz: 1 }), sees: null }]);
     expect(other.aiInput).toBeNull();
-    w.setAiInputs(2, [{ id: other.id, input: still(0, { mz: 1 }) }]);
+    w.setAiInputs(2, [{ id: other.id, input: still(0, { mz: 1 }), sees: null }]);
     expect(other.aiInput).not.toBeNull();
   });
 
@@ -497,7 +497,7 @@ describe("AI", () => {
     const ai = new AiDirector(map, seededRandom(9));
     const seen: GameEvent[] = [];
     for (let i = 0; i < seconds * 30 && w.phase === "playing"; i++) {
-      if (i % 3 === 0) w.setAiInputs(w.hosts[0], ai.think(0.1, w.roster(), w.rows(), w.orderRows(w.hosts[0]), w.fleet.rows()));
+      if (i % 3 === 0) w.setAiInputs(w.hosts[0], ai.think(0.1, w.roster(), w.rows(), w.orderRows(w.hosts[0]), w.fleet.rows(), [], undefined, w.awareness.rows()));
       w.step();
       const e = w.takeEvents();
       ai.hear(e);

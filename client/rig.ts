@@ -54,6 +54,7 @@ interface Kit {
   gear: number;
   hostile: boolean;
   role: Role;
+  radio: boolean;
 }
 
 class BodyBuilder {
@@ -131,6 +132,7 @@ function bodyGeometry(kit: Kit): THREE.BufferGeometry {
 
   if (kit.hostile) hostileKit(b, kit);
   else squadKit(b, kit);
+  if (kit.radio) radioPack(b);
 
   const slots = b.parts.map((list) => mergeGeometries(list));
   return mergeGeometries(slots, true);
@@ -146,6 +148,15 @@ function hostileKit(b: BodyBuilder, kit: Kit): void {
     b.dome("head", [0, 0.14, 0.01], [0.24, 0.28, 0.26], 0xa3987a, PLAIN, 0.5);
     b.tube("head", [0, 0.02, 0.01], [0.23, 0.12, 0.22], 0.8, 0xa3987a, PLAIN);
   }
+}
+
+/** Pack with a tall whip antenna and a flag, which shows over low cover and from a distance. */
+function radioPack(b: BodyBuilder): void {
+  b.box("chest", [0, 0.12, 0.23], [0.34, 0.42, 0.18], 0x4f5b3a, PLAIN);
+  b.box("chest", [0, 0.36, 0.23], [0.3, 0.06, 0.15], 0x23262a, PLAIN);
+  b.box("chest", [0.19, 0.16, 0.22], [0.05, 0.2, 0.07], 0x23262a, PLAIN);
+  b.tube("chest", [-0.13, 0.82, 0.27], [0.022, 0.95, 0.022], 1, 0x17191b, PLAIN);
+  b.box("chest", [-0.13, 1.2, 0.35], [0.012, 0.11, 0.16], 0xd8642a, PLAIN);
 }
 
 function squadKit(b: BodyBuilder, kit: Kit): void {
@@ -198,7 +209,7 @@ export interface Rig {
 }
 
 export function createRig(kit: Kit): Rig {
-  const key = `${kit.camo}:${kit.role}`;
+  const key = `${kit.camo}:${kit.role}:${kit.radio}`;
   let geometry = geometries.get(key);
   if (!geometry) geometries.set(key, (geometry = bodyGeometry(kit)));
   let camo = camoMaterials.get(kit.camo);

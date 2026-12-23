@@ -1,6 +1,7 @@
 import { AI_INTERVAL, AiDirector } from "../shared/ai";
 import { angleDelta, lerp } from "../shared/math";
 import {
+  type AlertRow,
   type GameEvent,
   type GrenadeRow,
   type Mode,
@@ -11,6 +12,7 @@ import {
   ORDERS,
   type Order,
   type OwnState,
+  packAi,
   packInput,
   type Phase,
   type PlayerInfo,
@@ -105,6 +107,10 @@ export class Connection {
     return this.latest?.heard ?? [];
   }
 
+  get alerts(): AlertRow[] {
+    return this.latest?.a ?? [];
+  }
+
   get phase(): Phase {
     return this.latest?.phase ?? "playing";
   }
@@ -179,9 +185,9 @@ export class Connection {
     if (!this.ai || !this.latest || this.hosting.length === 0 || this.phase !== "playing") return;
     // A hidden tab's timers slow down. Going quiet lets the server hand the AI to someone else.
     if (document.hidden && this.players.length > 1) return;
-    const { s, orders, v, g } = this.latest;
-    const inputs = this.ai.think(AI_INTERVAL, this.roster, s, orders, v, g, this.hosting);
-    this.send({ t: "ai", i: inputs.map(({ id, input }) => [id, packInput(input)]) });
+    const { s, orders, v, g, a } = this.latest;
+    const inputs = this.ai.think(AI_INTERVAL, this.roster, s, orders, v, g, this.hosting, a);
+    this.send({ t: "ai", i: inputs.map(packAi) });
   }
 
   /** Server tick currently on screen. Sent with shots so the server can rewind targets. */

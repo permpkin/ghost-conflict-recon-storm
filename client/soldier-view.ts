@@ -107,6 +107,7 @@ export class SoldierView {
       gear: info.team === 1 ? 0x3b3226 : 0x74684c,
       hostile,
       role: info.role,
+      radio: info.radio ?? false,
     });
     const weapon = createWeapon(info.role, hostile);
     this.ragdoll = new Ragdoll(map);

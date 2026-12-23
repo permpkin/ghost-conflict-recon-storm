@@ -106,6 +106,20 @@ vehicles. Work in progress is kept in the browser until you save.
 - **Orders:** `client/orders.ts` handles follow, hold and "Go here!" markers. AI obeys them, and people
   only see the marker.
 
+## Enemy awareness
+
+Enemies in co-op act on what they know, not on where players really are. `shared/awareness.ts` keeps that on the
+server, so it survives a change of host, and the numbers to tune are in `ALERT` at the top.
+
+- **Last known location:** an enemy who loses sight of a player goes to where they last saw them, searches
+  around it, then gives up and goes home. Gunfire gives away a rough place.
+- **Shouts:** an enemy who sees a player for a second shouts, and everyone within 22 m learns roughly where.
+- **Radios:** one enemy in each zone of two or more carries a radio, as does one in four placed singly. They have a pack
+  with an antenna and an orange flag. Once they see a player or hear a shout, a countdown of 8 seconds
+  shows over them. When it ends, enemies within 70 m come running. Killing the carrier stops the call.
+- The host's AI only reports who sees whom. `patrol()` in `shared/ai.ts` runs calm behaviour while `lead` is null.
+- Versus squads keep their simpler way of sharing sightings, which runs in the host's browser.
+
 ## Vehicles
 
 The jeep seats 4 and the truck seats 8. `shared/vehicle.ts` holds the driving physics, which the server

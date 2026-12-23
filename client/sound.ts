@@ -71,6 +71,38 @@ export class Sound {
     this.burst({ tone: 1400, length: 0.25, gain: 0.5 }, distance, pan);
   }
 
+  /** Placeholder for an enemy yelling to the others: two rough, falling syllables. */
+  shout(distance: number, pan: number): void {
+    [0, 0.2].forEach((wait, i) => this.voice(330 - i * 50, 0.17 + i * 0.1, wait, distance, pan));
+  }
+
+  private voice(pitch: number, length: number, wait: number, distance: number, pan: number): void {
+    const c = this.context;
+    if (!c || distance > 70) return;
+    const at = c.currentTime + wait + distance / 340;
+    const tone = c.createOscillator();
+    tone.type = "sawtooth";
+    tone.frequency.setValueAtTime(pitch, at);
+    tone.frequency.exponentialRampToValueAtTime(pitch * 0.62, at + length);
+    const mouth = c.createBiquadFilter();
+    mouth.type = "bandpass";
+    mouth.frequency.value = 850;
+    mouth.Q.value = 1.6;
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(0.4 / (1 + distance / 12), at);
+    gain.gain.exponentialRampToValueAtTime(0.0005, at + length);
+    const panner = c.createStereoPanner();
+    panner.pan.value = pan * 0.7;
+    tone.connect(mouth).connect(gain).connect(panner).connect(c.destination);
+    tone.start(at);
+    tone.stop(at + length);
+  }
+
+  /** Short crackle from a radio in use. */
+  static(distance: number, pan: number): void {
+    if (distance < 40) this.burst({ tone: 5200, length: 0.22, gain: 0.16 }, distance, pan);
+  }
+
   /** Something came apart. `heavy` things sound lower. */
   crumble(heavy: boolean, distance: number, pan: number): void {
     this.burst(heavy ? { tone: 520, length: 0.5, gain: 0.4 } : { tone: 1700, length: 0.2, gain: 0.3 }, distance, pan);

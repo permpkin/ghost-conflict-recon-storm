@@ -43,6 +43,7 @@ import { Menu } from "./menu";
 import { Connection, type JoinOptions } from "./net";
 import { SquadOrders } from "./orders";
 import { Predictor } from "./prediction";
+import { RadioCalls } from "./radio-calls";
 import { fetchMap, fillMapMenu, reportMap } from "./maps";
 import { buildScene, disposeScene, moveSun } from "./scene";
 import { SceneryView } from "./scenery-view";
@@ -109,6 +110,7 @@ interface Stage {
   predictor: Predictor;
   driver: DrivePredictor;
   orders: SquadOrders;
+  calls: RadioCalls;
 }
 
 function openStage(map: GameMap): Stage {
@@ -141,22 +143,27 @@ function openStage(map: GameMap): Stage {
       name: (id) => label(id),
       alert: () => sound.ping(),
     }),
+    calls: new RadioCalls(map, (at) => {
+      const { distance, pan } = heardAt(at);
+      sound.static(distance, pan);
+    }),
   };
 }
 
 const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, scenery, sceneryView, effects, glass, grenades, predictor, driver, orders } = openStage(
+let { map, scene, sun, scenery, sceneryView, effects, glass, grenades, predictor, driver, orders, calls } = openStage(
   buildMap(BUILT_IN[firstMap]()),
 );
 
 function changeMap(next: GameMap): void {
   clearViews();
   orders.reset();
+  calls.reset();
   sceneryView.debris.dispose();
   disposeScene(scene);
-  ({ map, scene, sun, scenery, sceneryView, effects, glass, grenades, predictor, driver, orders } = openStage(next));
+  ({ map, scene, sun, scenery, sceneryView, effects, glass, grenades, predictor, driver, orders, calls } = openStage(next));
 }
 
 // -- Network events ------------------------------------------------------------
@@ -231,6 +238,16 @@ function onEvents(events: GameEvent[]): void {
         break;
       case "throw":
         views[e.id]?.tossed();
+        break;
+      case "shout": {
+        const at = views[e.id]?.group.position;
+        if (!at) break;
+        const { distance, pan } = heardAt(at);
+        sound.shout(distance, pan);
+        break;
+      }
+      case "radio":
+        hud.addFeed(e.sent ? "An enemy radioed your squad's position" : "Enemy radio call cut off");
         break;
       case "blast": {
         const at = new THREE.Vector3(e.at.x, e.at.y, e.at.z);
@@ -466,6 +483,7 @@ function frame(now: number): void {
   updateEngine();
   updateHud(alive ? own : null, thrown);
   orders.update(camera, alive ? sightLine(own) : null, states);
+  calls.update(dt, camera, net?.phase === "playing" ? net.alerts : [], states);
   renderer.render(scene, camera);
 }
 

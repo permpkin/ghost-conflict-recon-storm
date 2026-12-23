@@ -1,0 +1,196 @@
+import { clamp, distance2d } from "./math";
+import { type AlertRow, type GameEvent, type RosterEntry, round, type Team } from "./protocol";
+import { type Body, Life, type LifeId, TICK_RATE } from "./soldier";
+
+/** Everything that decides how hard enemies are to shake off. Distances in metres, times in seconds. */
+export const ALERT = {
+  /** Time at the last known location before giving up. The walk there comes on top. */
+  search: 20,
+  /** Someone who spots a player needs this long before they shout, then repeats it while they still see them. */
+  shoutDelay: 1,
+  shoutEvery: 4,
+  shoutRange: 22,
+  /** How far off the place can be that others hear in a shout, and over the radio. */
+  shoutError: 4,
+  radioError: 8,
+  /** Countdown before a carrier's call goes out, and the pause before they can start another. */
+  callTime: 8,
+  callPause: 25,
+  radioRange: 70,
+  /** Gunfire is heard this far away, or this close to where the bullet lands. */
+  hearing: 48,
+  nearMiss: 7,
+  /** Error in the direction of gunfire, per metre of distance. */
+  hearingError: 0.15,
+} as const;
+
+/** Someone still counts as watching a player this long after the last report. */
+const FRESH_TICKS = 0.5 * TICK_RATE;
+/** Automatic fire doesn't need a new guess for every round. */
+const REHEAR_TICKS = TICK_RATE;
+/** Running pace used to allow time for the way there. */
+const PACE = 4;
+/** Keeps guesses off the map edge, which AI can't walk on. */
+const MARGIN = 6;
+
+interface Place {
+  x: number;
+  z: number;
+}
+
+interface Member extends RosterEntry {
+  life: LifeId;
+  body: Body;
+}
+
+interface Alert extends Place {
+  /** When the player was there. */
+  at: number;
+  /** When to give up. */
+  until: number;
+  /** Go there, however far. Otherwise it was only a noise. */
+  chase: boolean;
+  /** Last tick they saw a player themselves. */
+  seenAt: number;
+  shoutAt: number;
+}
+
+/**
+ * What each co-op enemy knows about where players are. It lives on the server, so it survives a change of AI
+ * host. The host only reports who sees whom. Everyone else learns an old or approximate place, never the real one.
+ */
+export class Awareness {
+  private readonly alerts = new Map<number, Alert>();
+  /** Ticks left until a carrier's call goes out. */
+  private readonly calls = new Map<number, number>();
+  private readonly quietUntil = new Map<number, number>();
+  private tick = 0;
+
+  constructor(
+    private readonly soldiers: readonly Member[],
+    private readonly mapSize: number,
+    private readonly random: () => number,
+    private readonly emit: (e: GameEvent) => void,
+  ) {}
+
+  /** The AI host says `s` can see `target` right now. */
+  saw(s: Member, target: Member | undefined): void {
+    if (!canKnow(s) || !target || target.team === s.team || target.life !== Life.Active) return;
+    const before = this.alerts.get(s.id);
+    const watching = before !== undefined && this.tick - before.seenAt <= FRESH_TICKS;
+    const alert = this.learn(s, target.body, this.tick, true);
+    alert.seenAt = this.tick;
+    if (!watching) alert.shoutAt = Math.max(alert.shoutAt, this.tick + ALERT.shoutDelay * TICK_RATE);
+    this.startCall(s);
+  }
+
+  /** Gunfire tells anyone in earshot, or near the impact, roughly where the shooter is. */
+  heard(team: Team, from: Place, impact: Place): void {
+    for (const s of this.soldiers) {
+      if (!canKnow(s) || s.team === team) continue;
+      const range = distance2d(s.body, from);
+      if (range > ALERT.hearing && distance2d(s.body, impact) > ALERT.nearMiss) continue;
+      const known = this.alerts.get(s.id);
+      if (known && this.tick - known.at < REHEAR_TICKS) continue;
+      this.learn(s, this.guess(from, (range * ALERT.hearingError) / 2), this.tick, false);
+    }
+  }
+
+  /** Call when a soldier can no longer act. Stops a call that hasn't gone out. */
+  drop(id: number): void {
+    this.alerts.delete(id);
+    if (this.calls.delete(id)) this.emit({ k: "radio", id, sent: false });
+  }
+
+  step(tick: number): void {
+    this.tick = tick;
+    for (const [id, alert] of this.alerts) {
+      const s = this.soldiers[id];
+      if (tick >= alert.until) {
+        this.drop(id);
+        continue;
+      }
+      // Nobody talks while flat on the ground.
+      if (s.body.knock > 0) continue;
+      if (tick - alert.seenAt <= FRESH_TICKS && tick >= alert.shoutAt) this.shout(s, alert);
+      const left = this.calls.get(id);
+      if (left === undefined) continue;
+      if (left > 1) this.calls.set(id, left - 1);
+      else this.call(s, alert);
+    }
+  }
+
+  rows(): AlertRow[] {
+    return [...this.alerts].map(([id, a]) => {
+      const call = this.calls.get(id);
+      return [
+        id,
+        round(a.x, 1),
+        round(a.z, 1),
+        round((this.tick - a.at) / TICK_RATE, 1),
+        a.chase ? 1 : 0,
+        call === undefined ? null : round(call / TICK_RATE, 1),
+      ];
+    });
+  }
+
+  private learn(s: Member, { x, z }: Place, at: number, chase: boolean): Alert {
+    const old = this.alerts.get(s.id);
+    const until = this.tick + (ALERT.search + distance2d(s.body, { x, z }) / PACE) * TICK_RATE;
+    const alert: Alert = {
+      seenAt: -Infinity,
+      shoutAt: 0,
+      ...old,
+      x,
+      z,
+      at,
+      until,
+      chase: chase || (old?.chase ?? false),
+    };
+    this.alerts.set(s.id, alert);
+    return alert;
+  }
+
+  private shout(s: Member, alert: Alert): void {
+    alert.shoutAt = this.tick + ALERT.shoutEvery * TICK_RATE;
+    this.emit({ k: "shout", id: s.id });
+    for (const o of this.tell(s, alert, ALERT.shoutRange, ALERT.shoutError)) this.startCall(o);
+  }
+
+  private startCall(s: Member): void {
+    if (!s.radio || this.calls.has(s.id) || this.tick < (this.quietUntil.get(s.id) ?? 0)) return;
+    this.calls.set(s.id, ALERT.callTime * TICK_RATE);
+  }
+
+  private call(s: Member, alert: Alert): void {
+    this.calls.delete(s.id);
+    this.quietUntil.set(s.id, this.tick + ALERT.callPause * TICK_RATE);
+    this.emit({ k: "radio", id: s.id, sent: true });
+    // People who learn it over the radio don't pass it on, or one call would wake the whole map.
+    this.tell(s, alert, ALERT.radioRange, ALERT.radioError);
+  }
+
+  /** Pass a place on to everyone in range who knows nothing newer. Returns who learned it. */
+  private tell(from: Member, alert: Alert, range: number, error: number): Member[] {
+    const told = this.soldiers.filter(
+      (o) =>
+        o !== from &&
+        o.team === from.team &&
+        canKnow(o) &&
+        distance2d(o.body, from.body) <= range &&
+        (this.alerts.get(o.id)?.at ?? -Infinity) < alert.at,
+    );
+    for (const o of told) this.learn(o, this.guess(alert, error), alert.at, true);
+    return told;
+  }
+
+  private guess(p: Place, error: number): Place {
+    const a = this.random() * Math.PI * 2;
+    const r = Math.sqrt(this.random()) * error;
+    const edge = this.mapSize / 2 - MARGIN;
+    return { x: clamp(p.x + Math.cos(a) * r, -edge, edge), z: clamp(p.z + Math.sin(a) * r, -edge, edge) };
+  }
+}
+
+/** Only placed enemies work this way. Squads share what they see in `ai.ts`. */
+const canKnow = (s: Member) => s.zone !== undefined && s.life === Life.Active;

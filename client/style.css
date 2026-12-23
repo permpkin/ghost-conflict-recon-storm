@@ -40,6 +40,12 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 .tag.mark { font-size: 17px; font-weight: 600; }
 .tag.mark small { display: block; font-size: 12px; font-weight: 400; color: #dcebf2; }
 .tag.alert { color: var(--warn); }
+/* The ring fills as the call gets closer to going out. */
+.call { position: absolute; left: 0; top: 0; display: grid; justify-items: center; font-size: 13px; font-weight: 600; color: #ffb09e; }
+.call b {
+  display: grid; place-items: center; width: 34px; height: 34px; margin-bottom: 2px; border-radius: 50%; font-size: 17px; color: #fff;
+  background: radial-gradient(circle, #2a0f0a 58%, transparent 60%), conic-gradient(var(--bad) var(--done), rgb(8 18 26 / 0.8) 0);
+}
 #prompt { position: absolute; top: 60%; width: 100%; text-align: center; font-size: 16px; color: var(--warn); }
 
 #squad { position: absolute; left: 16px; bottom: 16px; display: flex; gap: 6px; }
