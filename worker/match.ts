@@ -16,6 +16,9 @@ const MAX_MESSAGES_PER_SECOND = 90;
 /** A ticking match is billed while it runs, so drop players who walked away. */
 const IDLE_LIMIT_MS = 5 * 60_000;
 
+type Snapshot = Extract<ServerMessage, { t: "snap" }>;
+type Personal = Pick<Snapshot, "me" | "orders" | "marks">;
+
 interface Connection {
   id: number;
   windowStart: number;
@@ -106,7 +109,10 @@ export class Match extends DurableObject<Env> {
         this.world.switchSoldier(c.id, m.id);
         break;
       case "order":
-        this.world.setOrder(c.id, m.order);
+        this.world.setOrder(c.id, m.order, m.to);
+        break;
+      case "mark":
+        this.world.placeMark(c.id, m, m.to);
         break;
     }
   }
@@ -155,14 +161,18 @@ export class Match extends DurableObject<Env> {
       tick: world.tick,
       host: world.host,
       phase: world.phase,
-      orders: world.orders,
       s: world.rows(),
       e: world.takeEvents(),
-    } satisfies Omit<Extract<ServerMessage, { t: "snap" }>, "me">);
+    } satisfies Omit<Snapshot, keyof Personal>);
     const head = shared.slice(0, -1);
     // Most of the snapshot is identical for everyone, so encode that part once.
     for (const [ws, c] of this.connections) {
-      this.sendRaw(ws, `${head},"me":${JSON.stringify(world.ownState(c.id))}}`);
+      const personal: Personal = {
+        me: world.ownState(c.id),
+        orders: world.orderRows(c.id),
+        marks: world.marksFor(c.id),
+      };
+      this.sendRaw(ws, `${head},${JSON.stringify(personal).slice(1)}`);
     }
   }
 

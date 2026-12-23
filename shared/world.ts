@@ -1,10 +1,23 @@
-import { type Box, createDesertMap, type GameMap, hasLineOfSight, raycastWorld, terrainHeight, type WorldHit } from "./map";
-import { aimDirection, clamp, distance2d, pointAlong, turnToward, type Vec3 } from "./math";
+import { applyImpact, isKnockedDown, type Push, RISE_TIME } from "./impact";
+import {
+  type Box,
+  createDesertMap,
+  type GameMap,
+  hasLineOfSight,
+  raycastWorld,
+  standingHeight,
+  terrainHeight,
+  type WorldHit,
+} from "./map";
+import { clamp, distance2d, pointAlong, turnToward, type Vec3 } from "./math";
 import {
   type GameEvent,
+  type Mark,
   MAX_PLAYERS,
   type Mode,
   type Order,
+  type OrderRow,
+  ORDERS,
   type OwnState,
   type Phase,
   type PlayerInfo,
@@ -20,6 +33,7 @@ import {
   Button,
   createBody,
   DT,
+  gunDirection,
   has,
   type HitZone,
   type Input,
@@ -52,6 +66,9 @@ const USE_RANGE = 1.8;
 const REVIVE_SECONDS = { medic: 2.5, other: 6 };
 const HEAL_PER_SECOND = 22;
 const DRUM_BLAST: Blast = { radius: 6, power: 1000, damage: 150 };
+const MARK_TICKS = 20 * TICK_RATE;
+/** Keeps clear of the map edge, which AI can't walk on. */
+const MARK_MARGIN = 6;
 
 const SQUAD_NAMES = [
   ["Mercer", "Boone", "Reyes", "Hale"],
@@ -78,6 +95,8 @@ export interface Soldier {
   /** Player steering this soldier, or 0 for AI. */
   controller: number;
   useProgress: number;
+  /** Standing order, used while AI steers this soldier. */
+  order: { kind: Order; by: number; x: number; z: number };
   aiInput: Input | null;
   aiInputTick: number;
 }
@@ -103,12 +122,13 @@ export class World {
   tick = 0;
   round = 0;
   phase: Phase = "playing";
-  orders: [Order, Order] = ["follow", "follow"];
   host = NOBODY;
 
   private hostSince = 0;
   private hostHeardAt = 0;
   private roundEndTick = 0;
+  private marks: (Mark & { team: Team; until: number })[] = [];
+  private nextMark = 1;
   private events: GameEvent[] = [];
   private fuses: { tick: number; at: Vec3; by: Soldier }[] = [];
   private history: { tick: number; targets: Map<number, Target> }[] = [];
@@ -186,13 +206,46 @@ export class World {
     this.release(p);
     s.controller = p.id;
     s.aiInput = null;
+    s.order = followOrder(p.id);
     p.soldier = s.id;
     return true;
   }
 
-  setOrder(playerId: number, order: Order): void {
+  /** AI teammates an order from this player reaches. */
+  private recipients(p: Player, to: number | null): Soldier[] {
+    return this.soldiers.filter(
+      (s) => s.team === p.team && s.controller === NOBODY && (to === null || s.id === to),
+    );
+  }
+
+  setOrder(playerId: number, kind: "follow" | "hold", to: number | null): void {
     const p = this.players.get(playerId);
-    if (p) this.orders[p.team] = order;
+    if (!p) return;
+    for (const s of this.recipients(p, to)) s.order = { ...followOrder(p.id), kind };
+    this.dropFinishedMarks();
+  }
+
+  /** Send AI teammates to a spot. People only see the marker. */
+  placeMark(playerId: number, at: Vec3, to: number | null): void {
+    const p = this.players.get(playerId);
+    if (!p || (to !== null && this.soldiers[to]?.team !== p.team)) return;
+    const edge = this.map.size / 2 - MARK_MARGIN;
+    const x = round(clamp(at.x, -edge, edge), 2);
+    const z = round(clamp(at.z, -edge, edge), 2);
+    const y = round(standingHeight(this.map, x, z, at.y), 2);
+    for (const s of this.recipients(p, to)) s.order = { kind: "go", by: p.id, x, z };
+    this.marks = this.marks.filter((m) => m.by !== p.id);
+    this.marks.push({ id: this.nextMark++, by: p.id, to, x, y, z, team: p.team, until: this.tick + MARK_TICKS });
+  }
+
+  /** A marker for one AI teammate goes away once they no longer head there. */
+  private dropFinishedMarks(): void {
+    this.marks = this.marks.filter((m) => {
+      if (this.tick >= m.until || !this.players.has(m.by)) return false;
+      const s = m.to === null ? null : this.soldiers[m.to];
+      if (!s || s.controller !== NOBODY) return true;
+      return s.life !== Life.Dead && s.order.kind === "go" && distance2d(s.body, m) > 2;
+    });
   }
 
   private release(p: Player): void {
@@ -247,7 +300,7 @@ export class World {
     this.events = [];
     this.fuses = [];
     this.scenery.reset();
-    this.orders = ["follow", "follow"];
+    this.marks = [];
     this.addSquad(0);
     if (this.mode === "versus") this.addSquad(1);
     else this.addEnemies();
@@ -269,6 +322,7 @@ export class World {
       bleedOut: 0,
       controller: NOBODY,
       useProgress: 0,
+      order: followOrder(NOBODY),
       aiInput: null,
       aiInputTick: 0,
     };
@@ -333,6 +387,7 @@ export class World {
       }
     }
     this.burnFuses();
+    this.dropFinishedMarks();
     this.remember();
     if (this.phase === "playing") this.checkRoundEnd();
   }
@@ -370,7 +425,7 @@ export class World {
   }
 
   private applyInput(s: Soldier, input: Input, view: number): void {
-    const busy = has(input.buttons, Button.Use) && this.stepUse(s);
+    const busy = has(input.buttons, Button.Use) && !isKnockedDown(s.body) && this.stepUse(s);
     if (!busy) s.useProgress = 0;
     const applied = busy ? { ...input, mx: 0, mz: 0, buttons: input.buttons & ~Button.Fire } : input;
     if (stepBody(this.map, s.body, s.role, applied).fired) this.shoot(s, view);
@@ -398,6 +453,7 @@ export class World {
       patient.life = Life.Active;
       patient.hp = s.role === "medic" ? 70 : 35;
       patient.body.stance = Stance.Crouch;
+      patient.body.knock = RISE_TIME;
       this.events.push({ k: "revived", id: patient.id, by: s.id });
     }
     return true;
@@ -407,7 +463,7 @@ export class World {
     const b = s.body;
     const targets = this.rewind(view);
     const muzzle = muzzlePosition(b);
-    let dir = aimDirection(b.yaw, b.pitch);
+    let dir = gunDirection(b);
     if (s.controller !== NOBODY) {
       // Players aim along the camera line, so converge the bullet on what the reticle covers.
       const eye = sightOrigin(this.map, b);
@@ -427,8 +483,13 @@ export class World {
       to: [round(end.x, 2), round(end.y, 2), round(end.z, 2)],
       hit: hit.soldier ? "flesh" : (hit.world?.kind ?? "none"),
     });
-    if (hit.soldier) this.damage(hit.soldier, WEAPONS[s.role].damage * ZONE_DAMAGE[hit.zone], hit.zone, s);
-    else if (hit.world?.box) this.report(this.scenery.hit(hit.world.box, end, dir, WEAPONS[s.role].damage), s);
+    if (hit.soldier) {
+      const weapon = WEAPONS[s.role];
+      const push = { at: end, dir, force: weapon.impact };
+      this.damage(hit.soldier, weapon.damage * ZONE_DAMAGE[hit.zone], hit.zone, s, push);
+    } else if (hit.world?.box) {
+      this.report(this.scenery.hit(hit.world.box, end, dir, WEAPONS[s.role].damage), s);
+    }
   }
 
   // -- Scenery ---------------------------------------------------------------
@@ -438,7 +499,7 @@ export class World {
     const { broke, loss, breaks } = this.scenery.ram(box, at, velocity, mass);
     this.report(breaks, by);
     if (!broke && box.piece !== undefined) {
-      this.events.push({ k: "knock", piece: box.piece, at: roundVec(at), push: roundVec(velocity) });
+      this.events.push({ k: "bump", piece: box.piece, at: roundVec(at), push: roundVec(velocity) });
     }
     return { broke, loss };
   }
@@ -453,10 +514,15 @@ export class World {
       if (d >= blast.radius) continue;
       // Solid cover takes most of the blast, judged before that cover breaks.
       const open = hasLineOfSight(this.map, { ...at, y: at.y + 0.4 }, chest);
-      caught.push([s, blast.damage * (1 - d / blast.radius) * (open ? 1 : 0.2)]);
+      caught.push([s, (1 - d / blast.radius) * (open ? 1 : 0.2)]);
     }
     this.report(this.scenery.blast(at, blast.radius, blast.power), by);
-    for (const [s, amount] of caught) this.damage(s, amount, "body", by);
+    for (const [s, share] of caught) {
+      const { x, y, z } = s.body;
+      const dir = normalize({ x: x - at.x, y: 0.5, z: z - at.z });
+      const chest = { x: x - dir.x * 0.2, y: y + 1, z: z - dir.z * 0.2 };
+      this.damage(s, blast.damage * share, "body", by, { at: chest, dir, force: 6 * share });
+    }
   }
 
   private report(breaks: Break[], by: Soldier): void {
@@ -507,20 +573,29 @@ export class World {
     });
   }
 
-  private damage(s: Soldier, amount: number, zone: HitZone, by: Soldier): void {
+  private damage(s: Soldier, amount: number, zone: HitZone, by: Soldier, push: Push): void {
     if (this.phase !== "playing") return;
     const dmg = Math.round(amount);
+    const { at, dir, force } = push;
     s.hp = Math.max(0, s.hp - dmg);
-    this.events.push({ k: "hit", id: s.id, by: by.id, zone, dmg });
+    this.events.push({
+      k: "hit",
+      id: s.id,
+      by: by.id,
+      zone,
+      dmg,
+      at: [round(at.x, 2), round(at.y, 2), round(at.z, 2)],
+      dir: [round(dir.x, 2), round(dir.y, 2), round(dir.z, 2)],
+      force: round(force, 2),
+    });
+    applyImpact(s.body, zone, push, WEAPONS[s.role].maxSpread);
     if (s.hp > 0) return;
     // Squad members can be revived. Garrison enemies can't.
     const dead = s.zone !== undefined;
     s.life = dead ? Life.Dead : Life.Downed;
     s.bleedOut = BLEED_OUT_TICKS;
     s.useProgress = 0;
-    s.body.vx = 0;
-    s.body.vz = 0;
-    s.body.buttons = 0;
+    Object.assign(s.body, { vx: 0, vz: 0, buttons: 0, lean: 0, twist: 0, tilt: 0, stagger: 0, knock: 0, coverX: 0, coverZ: 0 });
     this.events.push({ k: "down", id: s.id, by: by.id, dead, zone });
   }
 
@@ -578,7 +653,35 @@ export class World {
       s.controller,
       s.body.reloading > 0 ? 1 : 0,
       round(s.useProgress, 2),
+      round(s.body.lean, 2),
+      round(s.body.twist, 3),
+      round(s.body.tilt, 3),
+      round(s.body.stagger, 2),
+      round(s.body.knock, 2),
+      round(s.body.fall, 2),
+      round(s.body.coverX, 2),
+      round(s.body.coverZ, 2),
     ]);
+  }
+
+  /** Orders a player should know about: their team's, or everyone's for the AI host. */
+  orderRows(playerId: number): OrderRow[] {
+    const team = this.players.get(playerId)?.team;
+    const out: OrderRow[] = [];
+    for (const s of this.soldiers) {
+      const { kind, by, x, z } = s.order;
+      if (kind === "follow" && by === NOBODY) continue;
+      if (s.team === team || playerId === this.host) out.push([s.id, ORDERS.indexOf(kind), by, x, z]);
+    }
+    return out;
+  }
+
+  /** Markers meant for this player, plus their own. */
+  marksFor(playerId: number): Mark[] {
+    const p = this.players.get(playerId);
+    return this.marks
+      .filter((m) => m.team === p?.team && (m.to === null || m.by === playerId || m.to === p.soldier))
+      .map(({ id, by, to, x, y, z }) => ({ id, by, to, x, y, z }));
   }
 
   ownState(playerId: number): OwnState | null {
@@ -588,6 +691,8 @@ export class World {
   }
 }
 
+const followOrder = (by: number) => ({ kind: "follow" as Order, by, x: 0, z: 0 });
+
 const targetOf = (s: Soldier): Target => ({
   x: s.body.x,
   y: s.body.y,
@@ -595,6 +700,9 @@ const targetOf = (s: Soldier): Target => ({
   yaw: s.body.yaw,
   stance: s.body.stance,
   life: s.life,
+  lean: s.body.lean,
+  knock: s.body.knock,
+  fall: s.body.fall,
 });
 
 const idleInput = (b: Body): Input => ({

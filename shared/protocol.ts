@@ -12,7 +12,8 @@ import {
 
 export type Mode = "coop" | "versus";
 export type Team = 0 | 1;
-export type Order = "follow" | "hold";
+export type Order = "follow" | "hold" | "go";
+export const ORDERS: readonly Order[] = ["follow", "hold", "go"];
 export type Phase = "playing" | "won0" | "won1";
 
 /** Snapshots go out every second tick (15 per second). */
@@ -35,22 +36,48 @@ export interface PlayerInfo {
   team: Team;
 }
 
-/** [id, x, y, z, yaw, pitch, stance, life, buttons, hp, controller, reloading, useProgress] */
+/**
+ * [id, x, y, z, yaw, pitch, stance, life, buttons, hp, controller, reloading, useProgress,
+ *  lean, twist, tilt, stagger, knock, fall, coverX, coverZ]
+ */
 export type SoldierRow = [
   number, number, number, number, number, number,
   StanceId, LifeId, number, number, number, 0 | 1, number,
+  number, number, number, number, number, number, number, number,
 ];
+
+/** [soldier, index into ORDERS, player who gave it, x, z]. Soldiers on plain follow are left out. */
+export type OrderRow = [number, number, number, number, number];
+
+/** A "Go here!" marker. `to` is one soldier, or null for the whole team. */
+export interface Mark {
+  id: number;
+  by: number;
+  to: number | null;
+  x: number;
+  y: number;
+  z: number;
+}
 
 export type GameEvent =
   | { k: "shot"; id: number; from: [number, number, number]; to: [number, number, number]; hit: string }
-  | { k: "hit"; id: number; by: number; zone: HitZone; dmg: number }
+  | {
+      k: "hit";
+      id: number;
+      by: number;
+      zone: HitZone;
+      dmg: number;
+      at: [number, number, number];
+      dir: [number, number, number];
+      force: number;
+    }
   | { k: "down"; id: number; by: number; dead: boolean; zone: HitZone }
   | { k: "revived"; id: number; by: number }
   | ({ k: "break" } & Break)
   /** An explosion. Its breaks follow as separate events. */
   | { k: "blast"; at: Vec3; radius: number; by: number }
   /** Something solid was hit too softly to break. */
-  | { k: "knock"; piece: number; at: Vec3; push: Vec3 };
+  | { k: "bump"; piece: number; at: Vec3; push: Vec3 };
 
 export interface OwnState extends Body {
   id: number;
@@ -69,17 +96,20 @@ export type ServerMessage =
       tick: number;
       host: number;
       phase: Phase;
-      orders: [Order, Order];
       s: SoldierRow[];
       e: GameEvent[];
       me: OwnState | null;
+      /** Orders for our own team. The host gets both teams, because it runs all the AI. */
+      orders: OrderRow[];
+      marks: Mark[];
     };
 
 export type ClientMessage =
   | { t: "in"; input: Input; view: number }
   | { t: "ai"; inputs: { id: number; input: Input }[] }
   | { t: "switch"; id: number }
-  | { t: "order"; order: Order };
+  | { t: "order"; order: "follow" | "hold"; to: number | null }
+  | { t: "mark"; x: number; y: number; z: number; to: number | null };
 
 // -- Validation. Everything from a socket is untrusted. ----------------------
 
@@ -87,6 +117,8 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const inRange = (v: unknown, lo: number, hi: number): v is number =>
   typeof v === "number" && v >= lo && v <= hi;
+const isPosition = (v: unknown): v is number => inRange(v, -1000, 1000);
+const isRecipient = (v: unknown): v is number | null => v === null || isId(v);
 const isId = (v: unknown): v is number => Number.isInteger(v) && inRange(v, 0, 1e9);
 
 /** Wire form: [seq, mx, mz, yaw, pitch, buttons, stance] */
@@ -146,7 +178,13 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case "switch":
       return isId(m.id) ? { t: "switch", id: m.id } : null;
     case "order":
-      return m.order === "follow" || m.order === "hold" ? { t: "order", order: m.order } : null;
+      return (m.order === "follow" || m.order === "hold") && isRecipient(m.to)
+        ? { t: "order", order: m.order, to: m.to }
+        : null;
+    case "mark":
+      return isPosition(m.x) && isPosition(m.y) && isPosition(m.z) && isRecipient(m.to)
+        ? { t: "mark", x: m.x, y: m.y, z: m.z, to: m.to }
+        : null;
     default:
       return null;
   }
