@@ -8,6 +8,7 @@ import {
   hasLineOfSight,
   MAX_WADE,
   panesBetween,
+  rayBox,
   raycastWorld,
   standingHeight,
   terrainHeight,
@@ -705,7 +706,9 @@ export class World {
       // Players aim along the camera line, so converge the bullet on what the reticle covers.
       const eye = sightOrigin(this.map, b, undefined, ride ? RIDER_CAMERA_RISE : undefined);
       const sight = this.trace(eye, dir, s, targets, vehicles);
-      const point = pointAlong(eye, dir, Math.max(sight.t, 1.5));
+      // Glass doesn't stop the sight line, but a window under the reticle is what they mean to hit.
+      const reach = sight.soldier ? sight.t : this.glassAhead(eye, dir, sight.t, vehicles);
+      const point = pointAlong(eye, dir, Math.max(reach, 1.5));
       dir = normalize({ x: point.x - muzzle.x, y: point.y - muzzle.y, z: point.z - muzzle.z });
     }
     dir = this.scatter(dir, b.spread);
@@ -718,9 +721,10 @@ export class World {
       id: s.id,
       from: [round(muzzle.x, 2), round(muzzle.y, 2), round(muzzle.z, 2)],
       to: [round(end.x, 2), round(end.y, 2), round(end.z, 2)],
-      hit: hit.soldier ? "flesh" : hit.vehicle ? "metal" : (hit.world?.kind ?? "none"),
+      hit: hit.soldier ? "flesh" : hit.vehicle ? (hit.vehicle.wheel === null ? "metal" : "tyre") : (hit.world?.kind ?? "none"),
     });
     this.awareness.heard(s.team, muzzle, end);
+    this.fleet.pierce(muzzle, dir, hit.t, vehicles);
     const weapon = WEAPONS[s.role];
     // Standing at a window, the muzzle already pokes through it.
     this.breakGlass(eyePosition(b), muzzle, s);
@@ -736,6 +740,18 @@ export class World {
   }
 
   // -- Scenery ---------------------------------------------------------------
+
+  /**
+   * Distance to the first window under the reticle, or `max`. Glass right in front of the shooter doesn't count:
+   * they are aiming out through it.
+   */
+  private glassAhead(eye: Vec3, dir: Vec3, max: number, vehicles: readonly Pose[]): number {
+    const near = [
+      this.fleet.glassAhead(eye, dir, max, vehicles),
+      ...panesBetween(this.map, eye, pointAlong(eye, dir, max)).map((pane) => rayBox(eye, dir, pane, max)),
+    ].filter((t) => t > 3);
+    return Math.min(max, ...near);
+  }
 
   /** Shatter every window between two points on a bullet's or grenade's path. */
   private breakGlass(from: Vec3, to: Vec3, by: Soldier): void {
@@ -831,7 +847,7 @@ export class World {
         zone = hit.zone;
       }
     }
-    return { t, world, soldier, zone, vehicle: soldier ? null : (metal?.vehicle ?? null) };
+    return { t, world, soldier, zone, vehicle: soldier ? null : metal };
   }
 
   private scatter(d: Vec3, spread: number): Vec3 {

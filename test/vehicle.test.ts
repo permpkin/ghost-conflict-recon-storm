@@ -10,6 +10,7 @@ import { headingOf } from "../shared/quat";
 import { Button, type Input, Life, sightOrigin } from "../shared/soldier";
 import {
   cloneVehicle, createVehicle, type Drive, isOverturned, outline, stepVehicle, toWorld, VEHICLE_KINDS, VEHICLES, type VehicleState,
+  wheelCount,
 } from "../shared/vehicle";
 import { Scenery } from "../shared/scenery";
 import { World } from "../shared/world";
@@ -197,6 +198,129 @@ describe("riding", () => {
     }
     const shooters = new Set(events.filter((e) => e.k === "shot").map((e) => e.id));
     expect([...shooters]).toEqual([mine(2).id]);
+  });
+});
+
+describe.each(VEHICLE_KINDS)("%s with flat tyres", (kind) => {
+  const run = (flats: number, ticks: number, drive = go(1)) => {
+    const s = createVehicle(flat, kind, 0, 80, 0);
+    s.flats = flats;
+    for (let i = 0; i < ticks; i++) stepVehicle(flat, s, kind, drive);
+    return s;
+  };
+  const all = (1 << wheelCount(VEHICLES[kind])) - 1;
+  const speed = (s: VehicleState) => Math.hypot(s.v.x, s.v.z);
+
+  it("sags on the corner that is flat", () => {
+    const s = run(1, 120, go(0));
+    const { x, z } = VEHICLES[kind].axles[0];
+    const corner = (side: number) => toWorld(s, { x: x * side, y: 0, z }).y;
+    expect(corner(-1)).toBeLessThan(corner(1) - 0.04);
+  });
+
+  it("pulls toward the flat side", () => {
+    expect(run(1, 120).x).toBeLessThan(-1);
+    expect(run(2, 120).x).toBeGreaterThan(1);
+    expect(Math.abs(run(0, 120).x)).toBeLessThan(0.1);
+  });
+
+  it("gets slower with every flat but still drives on none", () => {
+    const [fine, one, none] = [run(0, 180), run(1, 180), run(all, 180)].map(speed);
+    expect(one).toBeLessThan(fine);
+    expect(none).toBeLessThan(one);
+    expect(none).toBeGreaterThan(2);
+  });
+});
+
+describe("tyres and windows", () => {
+  /** Player 1 takes one shot at a point on a vehicle, from a point relative to it. */
+  function gunner(players = 1, mode: "coop" | "versus" = "coop") {
+    const game = setup(players, mode, { ...map, heights: flat.heights, boxes: [] });
+    const { w, send, mine } = game;
+    const fire = (v: number, from: { x: number; z: number }, target: { x: number; y: number; z: number }) => {
+      const { state } = w.fleet.vehicles[v];
+      const { body } = mine(1);
+      const at = toWorld(state, target);
+      Object.assign(body, { x: state.x + from.x, y: 0, z: state.z + from.z, ammo: 30, cooldown: 0 });
+      let a = aimAngles(body, at);
+      for (let k = 0; k < 6; k++) a = aimAngles(sightOrigin(w.map, { ...body, ...a }), at);
+      const events: GameEvent[] = [];
+      for (let i = 0; i < 40; i++) {
+        send(1, { ...a, buttons: Button.Aim });
+        w.step();
+      }
+      w.takeEvents();
+      while (!events.some((e) => e.k === "shot")) {
+        send(1, { ...a, buttons: Button.Aim | Button.Fire });
+        w.step();
+        events.push(...w.takeEvents());
+        if (events.length > 200 || w.tick > 3000) throw new Error("never fired");
+      }
+      send(1);
+      w.step();
+      return events;
+    };
+    return { ...game, fire };
+  }
+  const wheelAt = (kind: "jeep" | "truck", axle: number, side: number) => {
+    const spec = VEHICLES[kind];
+    return { x: spec.axles[axle].x * side, y: spec.wheelRadius - spec.ride, z: spec.axles[axle].z };
+  };
+
+  it("pops only the tyre that is hit, and tells latecomers", () => {
+    const { w, fire } = gunner();
+    const jeep = w.fleet.vehicles[0];
+    const hits = Array.from({ length: 3 }, () => fire(0, { x: 6, z: -1 }, wheelAt("jeep", 0, 1)));
+    expect(hits.flat().some((e) => e.k === "shot" && e.hit === "tyre")).toBe(true);
+    expect(jeep.state.flats).toBe(2);
+    expect(jeep.hp).toBe(VEHICLES.jeep.hp);
+    expect(w.fleet.rows()[0][13]).toBe(2);
+  });
+
+  it("lets a bullet through the glass to hit the driver", () => {
+    const { w, fire, stand, press, mine } = gunner(2, "versus");
+    stand(2, 0);
+    press(2, Button.Ride);
+    const jeep = w.fleet.vehicles[0];
+    const driver = mine(2);
+    expect(jeep.seats[0]).toBe(driver.id);
+    const before = driver.hp;
+    const { at } = VEHICLES.jeep.windows[0];
+    fire(0, { x: at.x, z: -5 }, at);
+    expect(jeep.broken).toBe(1);
+    expect(driver.hp).toBeLessThan(before);
+    expect(w.fleet.rows()[0][14]).toBe(1);
+  });
+
+  it("breaks the pane under the reticle, though the gun sits beside the eye", () => {
+    const { w, fire } = gunner();
+    const { at } = VEHICLES.jeep.windows[1];
+    fire(0, { x: 4.2, z: -4.6 }, at);
+    expect(w.fleet.vehicles[0].broken).toBe(2);
+  });
+
+  it("loses its glass and tyres to an explosion beside it", () => {
+    const { w, mine } = gunner();
+    const jeep = w.fleet.vehicles[0];
+    w.explode({ x: jeep.state.x + 1.4, y: 0.3, z: jeep.state.z }, mine(1));
+    expect(jeep.broken).toBe(3);
+    expect(jeep.state.flats).toBe(15);
+  });
+
+  it("predicts a flat on the driver's client exactly", () => {
+    const open = { ...map, boxes: [] };
+    const { w, send, stand, press } = setup(1, "coop", open);
+    stand(1, 0);
+    press(1, Button.Ride);
+    w.fleet.vehicles[0].state.flats = 5;
+    const local = cloneVehicle(w.carState(1)!);
+    expect(local.flats).toBe(5);
+    for (let i = 0; i < 60; i++) {
+      send(1, { mz: 1 });
+      w.step();
+      stepVehicle(open, local, "jeep", go(1));
+    }
+    expect(w.carState(1)!.x).toBeCloseTo(local.x, 6);
   });
 });
 

@@ -132,6 +132,10 @@ crashes, damage and explosions.
 - AI squad mates on follow get in with a player and get out with them. They never drive.
 - Nobody can board a vehicle that has an enemy in it.
 - A vehicle at zero condition burns for four seconds, then explodes.
+- Tyres pop one at a time. Each flat drops that corner, halves its grip, drags, lowers top speed and pulls the
+  steering to that side. `flats` is part of the vehicle state, so the driver's browser predicts it too.
+- A bullet breaks every window it crosses and carries on, so it can hit whoever is behind. Hard crashes and
+  explosions break windows too. Nothing is repaired until the next round.
 - Hulls call `world.ram()` on contact. The driver's browser predicts the same crash with `scenery.wouldBreak()`.
 
 ## Destruction

@@ -115,10 +115,10 @@ export class Hud {
   }
 
   /** The weapon panel shows the vehicle while driving. */
-  updateDriving(name: string, speed: number, hp: number): void {
+  updateDriving(name: string, speed: number, hp: number, flats: number): void {
     setText(this.weaponName, name);
     setText(this.ammo, `${Math.round(Math.abs(speed) * 3.6)} km/h`);
-    setText(this.stance, `Condition ${Math.round(hp * 100)}%`);
+    setText(this.stance, `Condition ${Math.round(hp * 100)}%${flats ? ` · ${flats} flat ${flats > 1 ? "tyres" : "tyre"}` : ""}`);
   }
 
   setStatus(objective: string, score: string, link: string): void {

@@ -10,6 +10,7 @@ import {
   collideVehicles,
   createVehicle,
   type Drive,
+  isFlat,
   isOverturned,
   outline,
   PARKED,
@@ -17,6 +18,8 @@ import {
   pushClear,
   type Ram,
   rayVehicle,
+  rayWheels,
+  rayWindows,
   seatPoint,
   stepVehicle,
   velocityAt,
@@ -24,6 +27,7 @@ import {
   type VehicleKind,
   type VehicleState,
   VEHICLES,
+  wheelCount,
 } from "./vehicle";
 import type { Soldier } from "./world";
 
@@ -35,6 +39,10 @@ const BURN_TICKS = 4 * TICK_RATE;
 const REST_TICKS = TICK_RATE;
 /** A driver whose connection stalls keeps control for this long before the vehicle coasts. */
 const COAST_AFTER_TICKS = 6;
+/** Two rifle rounds, or one from the sniper. */
+const TYRE_HP = 60;
+/** A crash this hard, in m/s, breaks every window. */
+const GLASS_KNOCK = 5;
 const RUN_OVER_COOLDOWN = TICK_RATE / 2;
 
 export const VehicleStatus = { Fine: 0, Burning: 1, Wreck: 2 } as const;
@@ -46,6 +54,10 @@ export interface Vehicle {
   state: VehicleState;
   hp: number;
   status: VehicleStatusId;
+  /** Damage each tyre can still take. Popped ones are in `state.flats`. */
+  tyres: number[];
+  /** Broken windows, one bit per pane. */
+  broken: number;
   /** Soldier in each seat, or null. The first seat drives. */
   seats: (number | null)[];
   /** Last team to use it. Its own side can't shoot it up by accident. */
@@ -63,6 +75,16 @@ export interface Ride {
   vehicle: Vehicle;
   seat: number;
 }
+
+/** What a bullet struck. `wheel` is null for bodywork. */
+export interface VehicleHit {
+  t: number;
+  vehicle: Vehicle;
+  wheel: number | null;
+}
+
+const allWindows = (v: Vehicle) => (1 << VEHICLES[v.kind].windows.length) - 1;
+const allWheels = (v: Vehicle) => (1 << v.tyres.length) - 1;
 
 interface Hooks {
   hurt(s: Soldier, amount: number, by: Soldier, push: Push): void;
@@ -87,6 +109,8 @@ export class Fleet {
       state: createVehicle(map, kind, x, z, yaw),
       hp: VEHICLES[kind].hp,
       status: VehicleStatus.Fine,
+      tyres: Array.from({ length: wheelCount(VEHICLES[kind]) }, () => TYRE_HP),
+      broken: 0,
       seats: VEHICLES[kind].seats.map(() => null),
       team,
       burning: 0,
@@ -261,6 +285,7 @@ export class Fleet {
       ? (box, at, velocity, mass) => this.hooks.ram(box, at, velocity, mass, driver)
       : undefined;
     const knock = stepVehicle(this.map, v.state, v.kind, usable ? drive : PARKED, ram);
+    if (knock > GLASS_KNOCK) this.breakWindows(v);
     if (knock > 7) this.damage(v, (knock - 7) * 45, null);
   }
 
@@ -288,6 +313,10 @@ export class Fleet {
         if (a.rest >= REST_TICKS && b.rest >= REST_TICKS) continue;
         const knock = collideVehicles(a.state, a.kind, b.state, b.kind);
         if (knock > 0.3) a.rest = b.rest = 0;
+        if (knock > GLASS_KNOCK) {
+          this.breakWindows(a);
+          this.breakWindows(b);
+        }
         if (knock > 5) {
           this.damage(a, (knock - 5) * 45, this.driverOf(b));
           this.damage(b, (knock - 5) * 45, this.driverOf(a));
@@ -338,18 +367,59 @@ export class Fleet {
   // -- Damage --------------------------------------------------------------------
 
   /** Nearest bodywork along a ray. Riders shoot past their own vehicle. */
-  raycast(o: Vec3, d: Vec3, max: number, shooter: Soldier, poses: readonly Pose[]): { t: number; vehicle: Vehicle } | null {
-    let best: { t: number; vehicle: Vehicle } | null = null;
+  raycast(o: Vec3, d: Vec3, max: number, shooter: Soldier, poses: readonly Pose[]): VehicleHit | null {
+    let best: VehicleHit | null = null;
     for (const vehicle of this.vehicles) {
       if (vehicle.seats.includes(shooter.id)) continue;
-      const t = rayVehicle(o, d, poses[vehicle.id] ?? vehicle.state, vehicle.kind, max);
-      if (t < (best?.t ?? max)) best = { t, vehicle };
+      const pose = poses[vehicle.id] ?? vehicle.state;
+      const t = rayVehicle(o, d, pose, vehicle.kind, max);
+      if (t < (best?.t ?? max)) best = { t, vehicle, wheel: null };
+      const tyre = rayWheels(o, d, pose, vehicle.kind, max);
+      if (tyre && tyre.t < (best?.t ?? max)) {
+        // A flat no longer shields the metal behind it.
+        best = { t: tyre.t, vehicle, wheel: isFlat(vehicle.state.flats, tyre.wheel) ? null : tyre.wheel };
+      }
     }
     return best;
   }
 
-  shot(v: Vehicle, damage: number, by: Soldier): void {
-    if (v.team !== by.team) this.damage(v, damage * 0.5, by);
+  shot({ vehicle: v, wheel }: VehicleHit, damage: number, by: Soldier): void {
+    const own = v.team === by.team;
+    if (wheel === null) {
+      if (!own) this.damage(v, damage * 0.5, by);
+    } else if (!own || by.controller !== NOBODY) {
+      // Players may shoot out any tyre on purpose. AI only means to hit the other side's.
+      v.tyres[wheel] -= damage;
+      if (v.tyres[wheel] <= 0) this.popTyres(v, 1 << wheel);
+    }
+  }
+
+  /** Break every window a bullet crossed on its way, including the shooter's own. */
+  pierce(o: Vec3, d: Vec3, reach: number, poses: readonly Pose[]): void {
+    for (const { vehicle, window } of this.panes(o, d, reach, poses)) vehicle.broken |= 1 << window;
+  }
+
+  /** Distance to the first whole window along a ray, or `max`. */
+  glassAhead(o: Vec3, d: Vec3, max: number, poses: readonly Pose[]): number {
+    return Math.min(max, ...this.panes(o, d, max, poses).map((p) => p.t));
+  }
+
+  private panes(o: Vec3, d: Vec3, max: number, poses: readonly Pose[]) {
+    return this.vehicles.flatMap((vehicle) =>
+      rayWindows(o, d, poses[vehicle.id] ?? vehicle.state, vehicle.kind, max)
+        .filter(({ window }) => ((vehicle.broken >> window) & 1) === 0)
+        .map((hit) => ({ ...hit, vehicle })),
+    );
+  }
+
+  private breakWindows(v: Vehicle): void {
+    v.broken = allWindows(v);
+  }
+
+  private popTyres(v: Vehicle, wheels: number): void {
+    v.state.flats |= wheels;
+    // Wake it, so it settles onto the rim.
+    v.rest = 0;
   }
 
   /** Shove and damage vehicles near an explosion. */
@@ -363,6 +433,8 @@ export class Fleet {
       const dir = { x: (v.state.x - at.x) / (d || 1), z: (v.state.z - at.z) / (d || 1) };
       v.rest = 0;
       applyImpulse(v.state, v.kind, { ...v.state, y: v.state.y - 0.3 }, { x: dir.x * push, y: push * 0.6, z: dir.z * push });
+      if (near > 0.25) this.breakWindows(v);
+      if (near > 0.55) this.popTyres(v, allWheels(v));
       this.damage(v, near * damage * 4, by);
     }
   }
@@ -380,7 +452,8 @@ export class Fleet {
   private explode(v: Vehicle): void {
     const by = v.attacker ?? v.driver ?? this.soldiers[0];
     v.status = VehicleStatus.Wreck;
-    v.rest = 0;
+    this.breakWindows(v);
+    this.popTyres(v, allWheels(v));
     const { state } = v;
     const at = { x: state.x, y: state.y, z: state.z };
     // Thrown from below and off centre, so the wreck jumps and rolls.
@@ -403,7 +476,7 @@ export class Fleet {
   }
 
   rows(): VehicleRow[] {
-    return this.vehicles.map(({ id, kind, state: s, hp, status, seats }) => [
+    return this.vehicles.map(({ id, kind, state: s, hp, status, seats, broken }) => [
       id,
       VEHICLE_KINDS.indexOf(kind),
       round(s.x, 3),
@@ -417,6 +490,8 @@ export class Fleet {
       round(hp / VEHICLES[kind].hp, 2),
       status,
       [...seats],
+      s.flats,
+      broken,
     ]);
   }
 

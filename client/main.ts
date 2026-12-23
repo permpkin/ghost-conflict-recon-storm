@@ -30,7 +30,7 @@ import {
   WEAPONS,
 } from "../shared/soldier";
 import { headingOf } from "../shared/quat";
-import { isOverturned, seatPoint, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
+import { countFlats, isOverturned, seatPoint, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
 import { cellBox, Scenery } from "../shared/scenery";
 import { Board } from "./board";
 import { Controls } from "./controls";
@@ -219,6 +219,7 @@ function onEvents(events: GameEvent[]): void {
           playShot(e.id, from);
         }
         effects.shot(from, to, e.hit);
+        for (const v of carViews) v.passed(from, to);
         sceneryView.shot(from, to, e.hit, WEAPONS[roster(e.id)?.role ?? "assault"].damage);
         break;
       }
@@ -287,6 +288,11 @@ function heardAt(at: THREE.Vector3): { distance: number; pan: number } {
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
   const distance = to.length();
   return { distance, pan: distance > 1 ? to.normalize().dot(right) : 0 };
+}
+
+function heardBreaking(what: "tyre" | "glass", at: THREE.Vector3): void {
+  const { distance, pan } = heardAt(at);
+  sound[what](distance, pan);
 }
 
 function playShot(id: number, at: THREE.Vector3): void {
@@ -442,7 +448,7 @@ function frame(now: number): void {
   }
   cars.forEach((c, i) => {
     if (!carViews[i]) scene.add((carViews[i] = new VehicleView(c.kind, map)).group);
-    carViews[i].update(dt, c, effects);
+    carViews[i].update(dt, c, { effects, glass, heard: heardBreaking });
     // Riders go exactly where the drawn vehicle is.
     c.seats.forEach((id, seat) => {
       if (id === null || !states[id]) return;
@@ -517,7 +523,7 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   const driving = ride?.seat === 0;
   const armed = driving ? null : own;
   hud.updateWeapon(own && mine !== null ? (roster(mine)?.role ?? null) : null, armed, cam.fov, armed ? reticleOffset(armed) : null);
-  if (driving) hud.updateDriving(VEHICLES[ride.kind].name, carViews[ride.id]?.speed ?? 0, net.latest.v[ride.id][10]);
+  if (driving) hud.updateDriving(VEHICLES[ride.kind].name, carViews[ride.id]?.speed ?? 0, net.latest.v[ride.id][10], countFlats(net.latest.v[ride.id][13]));
   const foes = states.filter((s, i) => roster(i)?.team !== team && !s.hidden);
   const heard = own ? net.heard.map(([turn, d]) => heardSpot(own, turn, d)) : [];
   hud.drawThreat(own && { ...own, yaw: controls.yaw }, [...foes, ...heard]);

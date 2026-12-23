@@ -126,7 +126,7 @@ export function standingHeight(map: GameMap, x: number, z: number, feetY: number
   return top;
 }
 
-function rayBox(o: Vec3, d: Vec3, b: Box, max: number): number {
+export function rayBox(o: Vec3, d: Vec3, b: Box, max: number): number {
   let near = 0;
   let far = max;
   for (const axis of ["x", "y", "z"] as const) {

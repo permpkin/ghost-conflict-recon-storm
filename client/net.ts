@@ -285,6 +285,8 @@ function blendCar(a: VehicleRow, b: VehicleRow, t: number): CarState {
     hp: b[10],
     status: b[11],
     seats: b[12],
+    flats: b[13],
+    broken: b[14],
   };
 }
 

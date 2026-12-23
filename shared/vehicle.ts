@@ -19,6 +19,15 @@ export interface Seat {
   yaw: number;
 }
 
+/** A pane of glass, upright in the XY plane until turned by `yaw` and then leaned back by `tilt`. */
+export interface Window {
+  at: Vec3;
+  width: number;
+  height: number;
+  yaw: number;
+  tilt: number;
+}
+
 export interface VehicleSpec {
   name: string;
   mass: number;
@@ -26,6 +35,7 @@ export interface VehicleSpec {
   /** Height of the centre of mass above flat ground at rest. */
   ride: number;
   wheelRadius: number;
+  wheelWidth: number;
   /** Suspension frequency in Hz. Lower is softer. */
   spring: number;
   grip: number;
@@ -42,6 +52,8 @@ export interface VehicleSpec {
   top: Vec3[];
   /** Parts that stop bullets. */
   armour: Hull[];
+  /** Glass, which never stops a bullet but breaks when one crosses it. */
+  windows: Window[];
   /** The first seat drives. */
   seats: Seat[];
 }
@@ -62,6 +74,7 @@ export const VEHICLES: Record<VehicleKind, VehicleSpec> = {
     hp: 700,
     ride: 0.62,
     wheelRadius: 0.36,
+    wheelWidth: 0.22,
     spring: 1.7,
     grip: 1.05,
     force: 7600,
@@ -77,6 +90,7 @@ export const VEHICLES: Record<VehicleKind, VehicleSpec> = {
     hull: hull(vec(0, 0.04, 0), vec(0.82, 0.4, 1.75)),
     top: corners4(0.6, 1.05, -0.45, 0.62),
     armour: [hull(vec(0, 0.1, -1.15), vec(0.7, 0.3, 0.6)), hull(vec(0, -0.04, 0.55), vec(0.78, 0.3, 1.18))],
+    windows: [-0.34, 0.34].map((x) => ({ at: vec(x, 0.7, -0.455), width: 0.62, height: 0.56, yaw: 0, tilt: 0.12 })),
     seats: [
       { at: vec(-0.38, -0.2, 0.2), yaw: 0 },
       { at: vec(0.38, -0.2, 0.2), yaw: 0 },
@@ -90,6 +104,7 @@ export const VEHICLES: Record<VehicleKind, VehicleSpec> = {
     hp: 1300,
     ride: 1.0,
     wheelRadius: 0.48,
+    wheelWidth: 0.34,
     spring: 1.6,
     grip: 0.95,
     force: 21_000,
@@ -109,6 +124,10 @@ export const VEHICLES: Record<VehicleKind, VehicleSpec> = {
       hull(vec(0, 0.2, -2.05), vec(0.72, 0.5, 0.78)),
       hull(vec(0, 0.02, -0.7), vec(1.02, 0.42, 0.62)),
       hull(vec(0, 0.2, 1.6), vec(1.1, 0.45, 1.6)),
+    ],
+    windows: [
+      ...[-0.47, 0.47].map((x) => ({ at: vec(x, 0.99, -1.24), width: 0.88, height: 0.62, yaw: 0, tilt: 0.1 })),
+      ...[-1, 1].map((x) => ({ at: vec(x, 0.64, -0.78), width: 0.86, height: 0.48, yaw: Math.PI / 2, tilt: 0 })),
     ],
     seats: [
       { at: vec(-0.5, 0, -0.35), yaw: 0 },
@@ -135,6 +154,8 @@ export interface VehicleState extends Pose {
   w: Vec3;
   /** Front wheel angle. Positive steers right. */
   steer: number;
+  /** Popped tyres, one bit per wheel: axle by axle from the front, left then right. */
+  flats: number;
 }
 
 export interface Drive {
@@ -151,7 +172,7 @@ export const PARKED: Drive = { throttle: 0, steer: 0, handbrake: true };
 
 export function createVehicle(map: GameMap, kind: VehicleKind, x: number, z: number, yaw: number): VehicleState {
   const y = terrainHeight(map, x, z) + VEHICLES[kind].ride;
-  return { x, y, z, q: yawQuat(yaw), v: vec(0, 0, 0), w: vec(0, 0, 0), steer: 0 };
+  return { x, y, z, q: yawQuat(yaw), v: vec(0, 0, 0), w: vec(0, 0, 0), steer: 0, flats: 0 };
 }
 
 export const cloneVehicle = (s: VehicleState): VehicleState => ({
@@ -267,15 +288,38 @@ export function stepVehicle(map: GameMap, s: VehicleState, kind: VehicleKind, dr
 }
 
 /** How far each wheel's spring is pressed from full droop, 0 when airborne. */
-export function wheelPress(map: GameMap, p: Pose, spec: VehicleSpec, x: number, z: number): number {
+export function wheelPress(map: GameMap, p: Pose, spec: VehicleSpec, x: number, z: number, flat = false): number {
   const up = rotate(p.q, vec(0, 1, 0));
   if (up.y < 0.25) return 0;
-  const tip = toWorld(p, vec(x, -spec.ride - sag(spec), z));
+  const tip = toWorld(p, vec(x, -spec.ride - sag(spec) + (flat ? flatDrop(spec) : 0), z));
   return Math.max(0, (terrainHeight(map, tip.x, tip.z) - tip.y) / up.y);
 }
 
 /** Spring compression under the vehicle's own weight. */
 export const sag = (spec: VehicleSpec) => GRAVITY / (2 * Math.PI * spec.spring) ** 2;
+
+/** How much closer to the ground a wheel sits without its tyre pressure. */
+export const flatDrop = (spec: VehicleSpec) => spec.wheelRadius * 0.28;
+
+export const isFlat = (flats: number, wheel: number) => ((flats >> wheel) & 1) === 1;
+export const wheelCount = (spec: VehicleSpec) => spec.axles.length * 2;
+
+export function countFlats(flats: number): number {
+  let n = 0;
+  for (let bits = flats; bits !== 0; bits >>= 1) n += bits & 1;
+  return n;
+}
+
+/** Steering error from flat tyres, toward the side that has more of them. */
+function flatPull(spec: VehicleSpec, flats: number): number {
+  let pull = 0;
+  spec.axles.forEach((axle, i) => {
+    const weight = axle.steers ? 0.055 : 0.02;
+    if (isFlat(flats, i * 2)) pull -= weight;
+    if (isFlat(flats, i * 2 + 1)) pull += weight;
+  });
+  return pull;
+}
 
 function stepWheels(map: GameMap, s: VehicleState, spec: VehicleSpec, drive: Drive): void {
   const wheels = spec.axles.length * 2;
@@ -293,7 +337,8 @@ function stepWheels(map: GameMap, s: VehicleState, spec: VehicleSpec, drive: Dri
   if (throttle * forwardSpeed < 0 && Math.abs(forwardSpeed) > 0.6) {
     brake = spec.brake * Math.abs(throttle);
   } else if (throttle !== 0) {
-    const limit = throttle > 0 ? spec.topSpeed : spec.reverseSpeed;
+    const lame = 1 - (0.5 * countFlats(s.flats)) / wheels;
+    const limit = (throttle > 0 ? spec.topSpeed : spec.reverseSpeed) * lame;
     const pull = Math.min(spec.force, spec.power / Math.max(1, Math.abs(forwardSpeed)));
     engine = throttle * pull * clamp((limit - Math.abs(forwardSpeed)) / 2, 0, 1);
   } else {
@@ -304,29 +349,33 @@ function stepWheels(map: GameMap, s: VehicleState, spec: VehicleSpec, drive: Dri
   const up = rotate(s.q, vec(0, 1, 0));
   // Work out every wheel before moving anything, so wheel order can't nudge a parked vehicle.
   const pushes: [Vec3, Vec3][] = [];
-  for (const axle of spec.axles) {
-    for (const x of [-axle.x, axle.x]) {
-      const press = wheelPress(map, s, spec, x, axle.z);
+  const wander = s.flats === 0 ? 0 : flatPull(spec, s.flats) * Math.min(1, Math.abs(forwardSpeed) / 3);
+  for (const [i, axle] of spec.axles.entries()) {
+    for (const end of [0, 1]) {
+      const x = end === 0 ? -axle.x : axle.x;
+      const flat = isFlat(s.flats, i * 2 + end);
+      const press = wheelPress(map, s, spec, x, axle.z, flat);
       if (press === 0) continue;
-      const r = rotate(s.q, vec(x, -spec.ride - sag(spec) + press, axle.z));
+      const r = rotate(s.q, vec(x, -spec.ride - sag(spec) + (flat ? flatDrop(spec) : 0) + press, axle.z));
       const n = groundNormal(map, s.x + r.x, s.z + r.z);
       const v = velocityAt(s, r);
       const stop = Math.max(0, press - BUMP_STOP) * 5;
       const load = share * (omega * omega * (press + stop) - 2 * DAMPING * omega * dot(v, n));
       if (load <= 0) continue;
 
-      const a = axle.steers ? s.steer : 0;
+      const a = axle.steers ? s.steer + wander : 0;
       let ahead = rotate(s.q, vec(Math.sin(a), 0, -Math.cos(a)));
       ahead = unit(plus(ahead, n, -dot(ahead, n)));
       const side = cross(ahead, n);
       const rolling = dot(v, ahead);
       const locked = drive.handbrake && axle.handbrake;
       const stopping = (share * rolling) / H;
-      const limit = locked ? Infinity : brake / wheels;
+      // A flat tyre drags along the ground.
+      const limit = locked ? Infinity : brake / wheels + (flat ? load * 0.22 : 0);
       let along = (locked ? 0 : engine / wheels) - clamp(stopping, -limit, limit);
       let across = (-dot(v, side) * share * 0.8) / H;
       // Each tyre has one budget of grip, shared between driving, braking and cornering.
-      const grip = spec.grip * load * (locked ? 0.6 : 1);
+      const grip = spec.grip * load * (locked ? 0.6 : 1) * (flat ? 0.5 : 1);
       const used = Math.hypot(along, across);
       if (used > grip) {
         along *= grip / used;
@@ -460,13 +509,17 @@ export function collideVehicles(a: VehicleState, ak: VehicleKind, b: VehicleStat
 
 // -- Queries ---------------------------------------------------------------------
 
+/** Quick test against the vehicle's bounding circle. */
+const reaches = (o: Vec3, d: Vec3, p: Pose, spec: VehicleSpec, max: number): boolean => {
+  const along = clamp((p.x - o.x) * d.x + (p.y - o.y) * d.y + (p.z - o.z) * d.z, 0, max);
+  const miss = Math.hypot(o.x + d.x * along - p.x, o.y + d.y * along - p.y, o.z + d.z * along - p.z);
+  return miss <= spec.hull.half.z + 1;
+};
+
 /** Distance along a ray to the vehicle's bodywork, or Infinity. */
 export function rayVehicle(o: Vec3, d: Vec3, p: Pose, kind: VehicleKind, max: number): number {
   const spec = VEHICLES[kind];
-  // Skip vehicles whose bounding circle the ray never reaches.
-  const along = clamp((p.x - o.x) * d.x + (p.y - o.y) * d.y + (p.z - o.z) * d.z, 0, max);
-  const miss = Math.hypot(o.x + d.x * along - p.x, o.y + d.y * along - p.y, o.z + d.z * along - p.z);
-  if (miss > spec.hull.half.z + 1) return Infinity;
+  if (!reaches(o, d, p, spec, max)) return Infinity;
   const lo = toLocal(p, o);
   const ld = unrotate(p.q, d);
   let best = Infinity;
@@ -488,6 +541,70 @@ export function rayVehicle(o: Vec3, d: Vec3, p: Pose, kind: VehicleKind, max: nu
   }
   return best;
 }
+
+/** First wheel along a ray, or null. */
+export function rayWheels(o: Vec3, d: Vec3, p: Pose, kind: VehicleKind, max: number): { t: number; wheel: number } | null {
+  const spec = VEHICLES[kind];
+  if (!reaches(o, d, p, spec, max)) return null;
+  const lo = toLocal(p, o);
+  const ld = unrotate(p.q, d);
+  const { wheelRadius: r, wheelWidth } = spec;
+  let best: { t: number; wheel: number } | null = null;
+  spec.axles.forEach((axle, i) => {
+    for (const side of [0, 1]) {
+      // A cylinder lying along x: inside both the round part and the two flat faces.
+      const x = lo.x - (side === 0 ? -axle.x : axle.x);
+      const y = lo.y - (r - spec.ride);
+      const z = lo.z - axle.z;
+      let enter = 0;
+      let leave = best?.t ?? max;
+      if (Math.abs(ld.x) < 1e-9) {
+        if (Math.abs(x) > wheelWidth / 2) continue;
+      } else {
+        const a = (-wheelWidth / 2 - x) / ld.x;
+        const b = (wheelWidth / 2 - x) / ld.x;
+        enter = Math.max(enter, Math.min(a, b));
+        leave = Math.min(leave, Math.max(a, b));
+      }
+      const a = ld.y * ld.y + ld.z * ld.z;
+      const b = y * ld.y + z * ld.z;
+      const c = y * y + z * z - r * r;
+      if (a < 1e-9) {
+        if (c > 0) continue;
+      } else {
+        const h = b * b - a * c;
+        if (h < 0) continue;
+        enter = Math.max(enter, (-b - Math.sqrt(h)) / a);
+        leave = Math.min(leave, (-b + Math.sqrt(h)) / a);
+      }
+      if (enter <= leave) best = { t: enter, wheel: i * 2 + side };
+    }
+  });
+  return best;
+}
+
+/** Every pane a ray crosses within `max`. */
+export function rayWindows(o: Vec3, d: Vec3, p: Pose, kind: VehicleKind, max: number): { t: number; window: number }[] {
+  const spec = VEHICLES[kind];
+  if (!reaches(o, d, p, spec, max)) return [];
+  const lo = toLocal(p, o);
+  const ld = unrotate(p.q, d);
+  const crossed: { t: number; window: number }[] = [];
+  spec.windows.forEach(({ at, width, height, yaw, tilt }, i) => {
+    const flat = (v: Vec3) => unrotate(tiltQuat(tilt), unrotate(yawQuat(yaw), v));
+    const from = flat(plus(lo, at, -1));
+    const dir = flat(ld);
+    if (Math.abs(dir.z) < 1e-9) return;
+    const t = -from.z / dir.z;
+    if (t < 0 || t > max) return;
+    if (Math.abs(from.x + dir.x * t) <= width / 2 && Math.abs(from.y + dir.y * t) <= height / 2) {
+      crossed.push({ t, window: i });
+    }
+  });
+  return crossed;
+}
+
+const tiltQuat = (a: number): Quat => ({ x: Math.sin(a / 2), y: 0, z: 0, w: Math.cos(a / 2) });
 
 export const seatPoint = (p: Pose, kind: VehicleKind, seat: number): Vec3 =>
   toWorld(p, VEHICLES[kind].seats[seat].at);

@@ -114,6 +114,12 @@ export class Sound {
     this.burst({ tone: 9000, length: 0.55, gain: 0.16 }, distance, pan);
   }
 
+  /** A tyre popping, then the air rushing out. */
+  tyre(distance: number, pan: number): void {
+    this.burst({ tone: 900, length: 0.14, gain: 0.6 }, distance, pan);
+    this.burst({ tone: 6500, length: 0.9, gain: 0.14 }, distance, pan);
+  }
+
   private burst(v: Voice, distance: number, pan: number): void {
     const c = this.context;
     if (!c || !this.noise || distance > 160) return;

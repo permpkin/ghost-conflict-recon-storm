@@ -118,10 +118,10 @@ export type SoldierRow = [
 /** Rough direction in eighths of a turn and distance in metres of an enemy nearby but out of sight. */
 export type HeardRow = [number, number];
 
-/** [id, kind, x, y, z, qx, qy, qz, qw, steer, hp 0-1, status, soldier in each seat] */
+/** [id, kind, x, y, z, qx, qy, qz, qw, steer, hp 0-1, status, soldier in each seat, popped tyre bits, broken window bits] */
 export type VehicleRow = [
   number, number, number, number, number, number, number, number, number, number, number,
-  VehicleStatusId, (number | null)[],
+  VehicleStatusId, (number | null)[], number, number,
 ];
 
 /** [soldier, index into ORDERS, player who gave it, x, z]. Soldiers on plain follow are left out. */
