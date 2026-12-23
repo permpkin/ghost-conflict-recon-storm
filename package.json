@@ -17,6 +17,7 @@
     "test:online": "ONLINE_URL=ws://localhost:8787 vitest run test/online.test.ts"
   },
   "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
     "three": "^0.188.0"
   },
   "devDependencies": {

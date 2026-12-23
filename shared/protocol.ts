@@ -1,3 +1,5 @@
+import type { Vec3 } from "./math";
+import type { Break, SceneryRow } from "./scenery";
 import {
   ALL_BUTTONS,
   type Body,
@@ -43,7 +45,12 @@ export type GameEvent =
   | { k: "shot"; id: number; from: [number, number, number]; to: [number, number, number]; hit: string }
   | { k: "hit"; id: number; by: number; zone: HitZone; dmg: number }
   | { k: "down"; id: number; by: number; dead: boolean; zone: HitZone }
-  | { k: "revived"; id: number; by: number };
+  | { k: "revived"; id: number; by: number }
+  | ({ k: "break" } & Break)
+  /** An explosion. Its breaks follow as separate events. */
+  | { k: "blast"; at: Vec3; radius: number; by: number }
+  /** Something solid was hit too softly to break. */
+  | { k: "knock"; piece: number; at: Vec3; push: Vec3 };
 
 export interface OwnState extends Body {
   id: number;
@@ -54,6 +61,8 @@ export interface OwnState extends Body {
 export type ServerMessage =
   | { t: "welcome"; you: number; room: string; mode: Mode; tick: number }
   | { t: "roster"; round: number; soldiers: RosterEntry[] }
+  /** All damage so far. Follows every roster. */
+  | { t: "scenery"; rows: SceneryRow[] }
   | { t: "players"; players: PlayerInfo[] }
   | {
       t: "snap";

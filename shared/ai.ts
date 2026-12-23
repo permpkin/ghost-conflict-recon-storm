@@ -2,6 +2,7 @@ import { type GameMap, hasLineOfSight } from "./map";
 import { aimAngles, angleDelta, distance2d, type Vec3 } from "./math";
 import { NavGrid, type Point } from "./nav";
 import type { GameEvent, Order, RosterEntry, SoldierRow } from "./protocol";
+import type { Area } from "./scenery";
 import { Button, eyeHeight, type Input, Life, Stance, type StanceId } from "./soldier";
 
 /** The AI thinks ten times a second. The server repeats the last input in between. */
@@ -82,6 +83,17 @@ export class AiDirector {
   reset(): void {
     this.brains.clear();
     this.units = [];
+  }
+
+  /** Something broke: paths may have opened, and cover there may be gone. */
+  mapChanged(area: Area): void {
+    this.nav.refresh(area);
+    for (const b of this.brains.values()) {
+      const c = b.cover;
+      if (!c || c.x < area.minX - 2 || c.x > area.maxX + 2 || c.z < area.minZ - 2 || c.z > area.maxZ + 2) continue;
+      b.cover = null;
+      b.coverCheckAt = 0;
+    }
   }
 
   /** Gunfire tells anyone in earshot, or near the impact, roughly where the shooter is. */

@@ -67,6 +67,7 @@ export class Match extends DurableObject<Env> {
       tick: this.world.tick,
     });
     this.send(server, { t: "roster", round: this.world.round, soldiers: this.world.roster() });
+    this.send(server, { t: "scenery", rows: this.world.scenery.state() });
     this.broadcast({ t: "players", players: this.world.playerList() });
     this.start();
     return new Response(null, { status: 101, webSocket: client });
@@ -139,6 +140,7 @@ export class Match extends DurableObject<Env> {
       if (world.round !== this.sentRound) {
         this.sentRound = world.round;
         this.broadcast({ t: "roster", round: world.round, soldiers: world.roster() });
+        this.broadcast({ t: "scenery", rows: world.scenery.state() });
       }
       if (world.tick % SNAPSHOT_EVERY === 0) this.sendSnapshot(world);
     }

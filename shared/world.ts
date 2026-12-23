@@ -1,4 +1,4 @@
-import { createDesertMap, type GameMap, raycastWorld, terrainHeight, type WorldHit } from "./map";
+import { type Box, createDesertMap, type GameMap, hasLineOfSight, raycastWorld, terrainHeight, type WorldHit } from "./map";
 import { aimDirection, clamp, distance2d, pointAlong, turnToward, type Vec3 } from "./math";
 import {
   type GameEvent,
@@ -13,6 +13,7 @@ import {
   type SoldierRow,
   type Team,
 } from "./protocol";
+import { type Break, Scenery } from "./scenery";
 import {
   applyKick,
   type Body,
@@ -50,11 +51,19 @@ const AI_TURN_RATE = 7;
 const USE_RANGE = 1.8;
 const REVIVE_SECONDS = { medic: 2.5, other: 6 };
 const HEAL_PER_SECOND = 22;
+const DRUM_BLAST: Blast = { radius: 6, power: 1000, damage: 150 };
 
 const SQUAD_NAMES = [
   ["Mercer", "Boone", "Reyes", "Hale"],
   ["Volkov", "Dragan", "Sokol", "Petrov"],
 ] as const;
+
+export interface Blast {
+  radius: number;
+  /** Damage to scenery and to soldiers at the centre. */
+  power: number;
+  damage: number;
+}
 
 export interface Soldier {
   id: number;
@@ -88,6 +97,7 @@ interface Player extends PlayerInfo {
  */
 export class World {
   readonly map: GameMap;
+  readonly scenery: Scenery;
   readonly players = new Map<number, Player>();
   soldiers: Soldier[] = [];
   tick = 0;
@@ -100,6 +110,7 @@ export class World {
   private hostHeardAt = 0;
   private roundEndTick = 0;
   private events: GameEvent[] = [];
+  private fuses: { tick: number; at: Vec3; by: Soldier }[] = [];
   private history: { tick: number; targets: Map<number, Target> }[] = [];
 
   constructor(
@@ -107,7 +118,9 @@ export class World {
     private readonly random: () => number = Math.random,
     map: GameMap = createDesertMap(),
   ) {
-    this.map = map;
+    // Damage belongs to this match, so never share the list of solids.
+    this.map = { ...map };
+    this.scenery = new Scenery(this.map);
     this.startRound();
   }
 
@@ -230,6 +243,10 @@ export class World {
     this.phase = "playing";
     this.soldiers = [];
     this.history = [];
+    // Leftover breaks belong to the scenery of the old round.
+    this.events = [];
+    this.fuses = [];
+    this.scenery.reset();
     this.orders = ["follow", "follow"];
     this.addSquad(0);
     if (this.mode === "versus") this.addSquad(1);
@@ -315,6 +332,7 @@ export class World {
         this.events.push({ k: "down", id: s.id, by: s.id, dead: true, zone: "body" });
       }
     }
+    this.burnFuses();
     this.remember();
     if (this.phase === "playing") this.checkRoundEnd();
   }
@@ -410,6 +428,51 @@ export class World {
       hit: hit.soldier ? "flesh" : (hit.world?.kind ?? "none"),
     });
     if (hit.soldier) this.damage(hit.soldier, WEAPONS[s.role].damage * ZONE_DAMAGE[hit.zone], hit.zone, s);
+    else if (hit.world?.box) this.report(this.scenery.hit(hit.world.box, end, dir, WEAPONS[s.role].damage), s);
+  }
+
+  // -- Scenery ---------------------------------------------------------------
+
+  /** Drive something heavy into a solid. Take `loss` m/s off its speed and carry on when it broke. */
+  ram(box: Box, at: Vec3, velocity: Vec3, mass: number, by: Soldier): { broke: boolean; loss: number } {
+    const { broke, loss, breaks } = this.scenery.ram(box, at, velocity, mass);
+    this.report(breaks, by);
+    if (!broke && box.piece !== undefined) {
+      this.events.push({ k: "knock", piece: box.piece, at: roundVec(at), push: roundVec(velocity) });
+    }
+    return { broke, loss };
+  }
+
+  explode(at: Vec3, by: Soldier, blast: Blast = DRUM_BLAST): void {
+    this.events.push({ k: "blast", at: roundVec(at), radius: blast.radius, by: by.id });
+    const caught: [Soldier, number][] = [];
+    for (const s of this.soldiers) {
+      if (s.life !== Life.Active) continue;
+      const chest = { x: s.body.x, y: s.body.y + 0.6, z: s.body.z };
+      const d = Math.hypot(chest.x - at.x, chest.y - at.y, chest.z - at.z);
+      if (d >= blast.radius) continue;
+      // Solid cover takes most of the blast, judged before that cover breaks.
+      const open = hasLineOfSight(this.map, { ...at, y: at.y + 0.4 }, chest);
+      caught.push([s, blast.damage * (1 - d / blast.radius) * (open ? 1 : 0.2)]);
+    }
+    this.report(this.scenery.blast(at, blast.radius, blast.power), by);
+    for (const [s, amount] of caught) this.damage(s, amount, "body", by);
+  }
+
+  private report(breaks: Break[], by: Soldier): void {
+    for (const b of breaks) {
+      this.events.push({ k: "break", ...b, push: roundVec(b.push), origin: b.origin && roundVec(b.origin) });
+      const { x, y, z, kind } = this.scenery.pieces[b.piece].whole;
+      if (kind !== "barrel") continue;
+      // Drums set off by another explosion follow a moment later.
+      this.fuses.push({ tick: this.tick + (b.origin ? 4 : 0), at: { x, y, z }, by });
+    }
+  }
+
+  private burnFuses(): void {
+    const due = this.fuses.filter((f) => f.tick <= this.tick);
+    this.fuses = this.fuses.filter((f) => f.tick > this.tick);
+    for (const f of due) this.explode(f.at, f.by);
   }
 
   private trace(o: Vec3, d: Vec3, shooter: Soldier, targets: Map<number, Target>) {
@@ -543,6 +606,8 @@ const idleInput = (b: Body): Input => ({
   buttons: b.buttons & Button.LeftShoulder,
   stance: b.stance,
 });
+
+const roundVec = (v: Vec3): Vec3 => ({ x: round(v.x, 2), y: round(v.y, 2), z: round(v.z, 2) });
 
 function normalize(v: Vec3): Vec3 {
   const len = Math.hypot(v.x, v.y, v.z) || 1;
