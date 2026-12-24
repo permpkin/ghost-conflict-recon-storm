@@ -1,6 +1,7 @@
 import { DIVE_TIME, type DiveKind } from "../shared/dive";
 import { AI_INTERVAL, AiDirector } from "../shared/ai";
 import { angleDelta, lerp } from "../shared/math";
+import { keepsWheel } from "../shared/orders";
 import {
   type AlertRow,
   type GameEvent,
@@ -11,6 +12,7 @@ import {
   type MatchSummary,
   type OrderRow,
   ORDERS,
+  type Station,
   type Order,
   type OwnState,
   packAi,
@@ -126,6 +128,12 @@ export class Connection {
   orderOf(soldier: number): Order {
     const row = this.orderRow(soldier);
     return row ? ORDERS[row[1]] : "follow";
+  }
+
+  /** Whether an AI driver was told to drive. */
+  keepsWheel(soldier: number): boolean {
+    const row = this.orderRow(soldier);
+    return row !== undefined && keepsWheel({ kind: ORDERS[row[1]], seat: row[7] });
   }
 
   get marks(): Mark[] {
@@ -255,8 +263,8 @@ export class Connection {
     this.send({ t: "order", order, to });
   }
 
-  placeMark(at: { x: number; y: number; z: number }, to: number | null, yaw: number | null): void {
-    this.send({ t: "mark", x: round(at.x, 2), y: round(at.y, 2), z: round(at.z, 2), to, yaw: yaw && round(yaw, 2) });
+  placeMark(at: { x: number; y: number; z: number }, to: number | null, yaw: number | null, station: Station | null): void {
+    this.send({ t: "mark", x: round(at.x, 2), y: round(at.y, 2), z: round(at.z, 2), to, yaw: yaw && round(yaw, 2), station });
   }
 
   chooseTeam(team: Team): void {

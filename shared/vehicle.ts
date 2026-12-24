@@ -14,6 +14,7 @@ export interface Hull {
 }
 
 export interface Seat {
+  name: string;
   /** Floor under the rider. Vehicle space has its origin at the centre of mass and faces -Z. */
   at: Vec3;
   /** Direction the seat faces, relative to the vehicle. */
@@ -93,10 +94,10 @@ export const VEHICLES: Record<VehicleKind, VehicleSpec> = {
     armour: [hull(vec(0, 0.1, -1.15), vec(0.7, 0.3, 0.6)), hull(vec(0, -0.04, 0.55), vec(0.78, 0.3, 1.18))],
     windows: [-0.34, 0.34].map((x) => ({ at: vec(x, 0.7, -0.455), width: 0.62, height: 0.56, yaw: 0, tilt: 0.12 })),
     seats: [
-      { at: vec(-0.38, -0.2, 0.2), yaw: 0 },
-      { at: vec(0.38, -0.2, 0.2), yaw: 0 },
-      { at: vec(-0.38, -0.14, 1.2), yaw: 0 },
-      { at: vec(0.38, -0.14, 1.2), yaw: 0 },
+      { name: "driver", at: vec(-0.38, -0.2, 0.2), yaw: 0 },
+      { name: "front", at: vec(0.38, -0.2, 0.2), yaw: 0 },
+      { name: "back left", at: vec(-0.38, -0.14, 1.2), yaw: 0 },
+      { name: "back right", at: vec(0.38, -0.14, 1.2), yaw: 0 },
     ],
   },
   truck: {
@@ -131,11 +132,11 @@ export const VEHICLES: Record<VehicleKind, VehicleSpec> = {
       ...[-1, 1].map((x) => ({ at: vec(x, 0.64, -0.78), width: 0.86, height: 0.48, yaw: Math.PI / 2, tilt: 0 })),
     ],
     seats: [
-      { at: vec(-0.5, 0, -0.35), yaw: 0 },
-      { at: vec(0.5, 0, -0.35), yaw: 0 },
-      ...[2.55, 1.6, 0.65].flatMap((z): Seat[] => [
-        { at: vec(-0.76, 0.12, z), yaw: -Math.PI / 2 },
-        { at: vec(0.76, 0.12, z), yaw: Math.PI / 2 },
+      { name: "driver", at: vec(-0.5, 0, -0.35), yaw: 0 },
+      { name: "front", at: vec(0.5, 0, -0.35), yaw: 0 },
+      ...(["back", "middle", "forward"] as const).flatMap((row, i): Seat[] => [
+        { name: `${row} left`, at: vec(-0.76, 0.12, 2.55 - i * 0.95), yaw: -Math.PI / 2 },
+        { name: `${row} right`, at: vec(0.76, 0.12, 2.55 - i * 0.95), yaw: Math.PI / 2 },
       ]),
     ],
   },

@@ -1,0 +1,20 @@
+import type { Order } from "./protocol";
+
+/** A standing order for an AI soldier. */
+export interface Command {
+  kind: Order;
+  by: number;
+  x: number;
+  z: number;
+  /** Which way to watch once there. */
+  yaw: number | null;
+  /** The gun or vehicle it is about, and the seat. Any seat will do when that is null. */
+  on: number | null;
+  seat: number | null;
+}
+
+export const followOrder = (by: number): Command => ({ kind: "follow", by, x: 0, z: 0, yaw: null, on: null, seat: null });
+
+/** Whether an AI driver was told to drive, and so stays at the wheel when a player gets in. */
+export const keepsWheel = ({ kind, seat }: { kind: Order; seat: number | null }): boolean =>
+  kind === "go" || kind === "hold" || (kind === "ride" && seat === 0);

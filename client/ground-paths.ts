@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { closeForDrivers, closeForWalkers, DRIVE_ROOM, type Traffic } from "../shared/driver";
+import { closeForDrivers, closeForWalkers, roadsOf, type Traffic } from "../shared/driver";
 import { type GameMap, standingHeight } from "../shared/map";
 import { distance2d, type Vec3 } from "../shared/math";
 import { NavGrid, type Point } from "../shared/nav";
@@ -109,7 +109,7 @@ export class GroundPaths {
       closeForWalkers(this.walkers, this.cars, this.guns);
       return this.walkers.findPath(from, to) ?? [];
     }
-    this.drivers ??= new NavGrid(this.map, DRIVE_ROOM);
+    this.drivers ??= roadsOf(this.map);
     closeForDrivers(this.drivers, this.cars.filter((c) => c.id !== drive));
     return this.drivers.findPath(from, to) ?? [];
   }

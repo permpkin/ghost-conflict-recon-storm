@@ -1,12 +1,17 @@
-import type { Route } from "./map";
+import type { GameMap, Route } from "./map";
 import { angleDelta, clamp, distance2d, headingTo } from "./math";
-import type { NavGrid, Point } from "./nav";
+import { NavGrid, type Point } from "./nav";
 import { headingOf } from "./quat";
 import { joinRoute, type Leg, nextLeg } from "./route";
 import { type Drive, outline, PARKED, type Pose, type VehicleKind, VEHICLES } from "./vehicle";
 
 /** Clearance a driver keeps from solids: half a truck and some slack. */
 export const DRIVE_ROOM = 1.6;
+/** Trucks lose speed on anything steeper. */
+const MAX_GRADE = 0.28;
+
+/** Ways that are open to vehicles. */
+export const roadsOf = (map: GameMap) => new NavGrid(map, DRIVE_ROOM, MAX_GRADE);
 
 /** `lock` is the distance needed to turn around in, and `arrive` how close counts as passing a point. */
 const STYLE = {
@@ -59,6 +64,7 @@ export class Driver {
   constructor(
     private readonly kind: VehicleKind,
     private readonly nav: NavGrid,
+    private readonly arrive: number = STYLE[kind].arrive,
   ) {}
 
   /** Stop following the route for now. It is joined again at the nearest point. */
@@ -91,7 +97,7 @@ export class Driver {
       this.leg = joinRoute(route, pose, this.leg);
       this.joined = true;
     }
-    if (distance2d(pose, route.points[this.leg.to]) < style.arrive) this.advance(route);
+    if (distance2d(pose, route.points[this.leg.to]) < this.arrive) this.advance(route);
     if (this.finished) return PARKED;
     if (now >= this.replanAt) this.plan(pose, route, others, now);
     while (this.path.length > 1 && this.passed(pose, this.path[0], this.path[1])) this.path.shift();

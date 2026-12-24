@@ -643,7 +643,7 @@ function frame(now: number): void {
     cover.look(dt, null, null, { cars: [], guns: [], covers: [] });
   }
   paths.begin(dt, predictor.obstacles.map((o, id) => ({ ...o, id })), predictor.guns);
-  orders.update(camera, alive ? sightLine(own) : null, states);
+  orders.update(camera, alive ? sightLine(own) : null, states, cars);
   if (own && cover.run) paths.draw("me", own, cover.run.spot, { color: COVER_COLOR, route: cover.run.path });
   paths.end();
   signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states);
@@ -840,7 +840,8 @@ function vehiclePrompt(own: Body): string {
   if (isOverturned(poseOf(row))) return riders.length ? "" : `G to turn the ${name} back over`;
   if (row[12].every((id) => id !== null && s[id][10] !== 0)) return `The ${name} is full`;
   const atWheel = row[12][0];
-  return atWheel !== null && s[atWheel][10] !== 0 ? `G to ride in the ${name}` : `G to drive the ${name}`;
+  const taken = atWheel !== null && (s[atWheel][10] !== 0 || net!.keepsWheel(atWheel));
+  return taken ? `G to ride in the ${name}` : `G to drive the ${name}`;
 }
 
 // -- Menu --------------------------------------------------------------------------
