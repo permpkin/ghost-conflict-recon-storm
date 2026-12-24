@@ -154,6 +154,30 @@ export class Sound {
     source.stop(at + length);
   }
 
+  /** A sharp sting: an enemy in view has spotted someone. */
+  alarm(pan: number): void {
+    const c = this.context;
+    if (!c) return;
+    const at = c.currentTime;
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(0.0005, at);
+    gain.gain.exponentialRampToValueAtTime(0.16, at + 0.015);
+    gain.gain.setValueAtTime(0.16, at + 0.14);
+    gain.gain.exponentialRampToValueAtTime(0.0005, at + 0.7);
+    const panner = c.createStereoPanner();
+    panner.pan.value = pan * 0.5;
+    gain.connect(panner).connect(c.destination);
+    for (const pitch of [740, 1046, 1568]) {
+      const tone = c.createOscillator();
+      tone.type = "triangle";
+      tone.frequency.setValueAtTime(pitch * 0.94, at);
+      tone.frequency.exponentialRampToValueAtTime(pitch, at + 0.05);
+      tone.connect(gain);
+      tone.start(at);
+      tone.stop(at + 0.72);
+    }
+  }
+
   /** Two rising tones when a teammate marks a spot. */
   ping(): void {
     const c = this.context;

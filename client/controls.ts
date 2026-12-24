@@ -11,6 +11,9 @@ export interface Actions {
   scroll(direction: 1 | -1): void;
 }
 
+/** Share of normal speed while creeping, by stance. Keeps everyone under `STEALTH.creep`, even on a diagonal. */
+const CREEP = [0.29, 0.52, 1] as const;
+
 /** Keyboard and mouse state. The mouse is captured while playing. */
 export class Controls {
   yaw = 0;
@@ -51,6 +54,8 @@ export class Controls {
     });
     addEventListener("keydown", (e) => this.press(e));
     addEventListener("keyup", (e) => {
+      // Letting go of Alt would otherwise open the browser's menu on Windows.
+      if (this.enabled && e.code === "AltLeft") e.preventDefault();
       if (e.code === "KeyF" && this.keys.has("KeyF")) this.actions.orderKey("up");
       this.keys.delete(e.code);
     });
@@ -87,8 +92,8 @@ export class Controls {
   }
 
   private press(e: KeyboardEvent): void {
-    if (!this.enabled || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.code === "Tab" || e.code === "Space") e.preventDefault();
+    if (!this.enabled || e.ctrlKey || e.metaKey) return;
+    if (["Tab", "Space", "AltLeft"].includes(e.code) || e.altKey) e.preventDefault();
     this.keys.add(e.code);
     if (e.repeat) return;
     const toggle = (s: StanceId) => (this.stance = this.stance === s ? Stance.Stand : s);
@@ -134,10 +139,12 @@ export class Controls {
   }
 
   read() {
+    const creep = this.keys.has("AltLeft");
+    const pace = creep ? CREEP[this.stance] : 1;
     const held = (code: string, flag: number) => (this.keys.has(code) ? flag : 0);
     return {
-      mx: this.axis("KeyD", "KeyA"),
-      mz: this.axis("KeyW", "KeyS"),
+      mx: this.axis("KeyD", "KeyA") * pace,
+      mz: this.axis("KeyW", "KeyS") * pace,
       yaw: this.yaw,
       pitch: this.pitch,
       stance: this.stance,
@@ -146,7 +153,7 @@ export class Controls {
         (this.aiming ? Button.Aim : 0) |
         (this.left ? Button.LeftShoulder : 0) |
         (this.sidearm ? Button.Sidearm : 0) |
-        held("ShiftLeft", Button.Sprint) |
+        (creep ? 0 : held("ShiftLeft", Button.Sprint)) |
         held("KeyR", Button.Reload) |
         held("KeyT", Button.Throw) |
         held("KeyG", Button.Use | Button.Ride) |

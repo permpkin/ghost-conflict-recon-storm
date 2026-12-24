@@ -17,10 +17,15 @@
       <div id="banner" role="status"></div>
       <div id="prompt"></div>
       <div id="tags"></div>
-      <div id="calls"></div>
+      <div id="signs"></div>
       <div id="orders"></div>
       <div id="squad"></div>
       <canvas id="threat" width="132" height="132"></canvas>
+      <div id="stealth" hidden>
+        <b id="cover"></b>
+        <p><span>Visible</span><i><i id="seen"></i></i></p>
+        <p><span>Noise</span><i><i id="noise"></i></i></p>
+      </div>
       <div id="weapon">
         <div id="weapon-name"></div>
         <div id="ammo"></div>
@@ -87,6 +92,7 @@
       <dl>
         <dt>WASD</dt><dd>move</dd>
         <dt>Shift</dt><dd>sprint</dd>
+        <dt>Hold Alt</dt><dd>creep: slow, quiet and hard to spot</dd>
         <dt>Mouse</dt><dd>aim, fire</dd>
         <dt>Right mouse</dt><dd>steady aim</dd>
         <dt>Q / E</dt><dd>lean left / right</dd>

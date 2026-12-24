@@ -122,13 +122,33 @@ Enemies in co-op act on what they know, not on where players really are. `shared
 server, so it survives a change of host, and the numbers to tune are in `ALERT` at the top.
 
 - **Last known location:** an enemy who loses sight of a player goes to where they last saw them, searches
-  around it, then gives up and goes home. Gunfire gives away a rough place.
+  around it, then gives up and goes home.
 - **Shouts:** an enemy who sees a player for a second shouts, and everyone within 22 m learns roughly where.
 - **Radios:** one enemy in each zone of two or more carries a radio, as does one in four placed singly. They have a pack
-  with an antenna and an orange flag. Once they see a player or hear a shout, a countdown of 8 seconds
+  with an antenna and an orange flag. Once they see a player, hear a shout or come under fire, a countdown of 8 seconds
   shows over them. When it ends, enemies within 70 m come running. Killing the carrier stops the call.
+- **Noises:** running, hard landings, engines, breaking things, gunfire and explosions each carry a set distance. Whoever
+  hears one goes to check roughly where it came from, if that is close enough to their post. A shot that lands within
+  7 m counts as an attack instead: they hunt the shooter and may radio it in.
+- **Signs:** `client/enemy-signs.ts` shows "!", "Hunting", "Heard something" and "Back to patrol" over enemies the player can see.
+- `world.awareness.inform()` sends an enemy to a place without anyone having seen or heard anything.
 - The host's AI only reports who sees whom. `patrol()` in `shared/ai.ts` runs calm behaviour while `lead` is null.
 - Versus squads keep their simpler way of sharing sightings, which runs in the host's browser.
+
+## Hiding
+
+`shared/stealth.ts` decides how easy people are to see and hear, with the numbers to tune in `STEALTH`. The AI, the
+server and the player's light and noise meter all use it.
+
+- **Light** comes from the time of day, shadows of solids and tree crowns, and roofs. Stance and speed count too.
+  Enemies need longer to notice someone who is dim, low, slow or far away. Holding Alt creeps.
+- **Foliage:** bushes and tall grass hide anyone in them who is crouched or lying, still or creeping, and hasn't just
+  fired. Nobody further than 3 m away can see them. Low grass only hides people lying down. It stops no bullets.
+- **Versus:** the server leaves hidden players out of what it sends to the other side, so no setting or modified
+  client can show them.
+- **Squad mates** keep low and hold fire while the player they follow is crouched or lying, until shooting starts. They
+  also leave the first shot of a round to the player unless an enemy comes within 25 m. While quiet, they never give a
+  hiding player away.
 
 ## Vehicles
 

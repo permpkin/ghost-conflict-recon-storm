@@ -1,4 +1,4 @@
-import { footprint, isBuilding, isTree, type MapItem } from "../../shared/items";
+import { footprint, isBuilding, isFoliage, isTree, type MapItem } from "../../shared/items";
 import type { Route } from "../../shared/map";
 import { WHITE } from "../../shared/map-file";
 import { clamp, headingTo } from "../../shared/math";
@@ -13,6 +13,7 @@ const ROUTE = "#7fe0b0";
 
 const FILL: Partial<Record<MapItem["kind"], string>> = {
   pine: "#3f7a45", oak: "#5d8f3c", palm: "#8f9a45", cypress: "#5f7d57", dead: "#8a7763",
+  bush: "rgb(74 122 52 / 0.7)", grass: "rgb(150 156 72 / 0.55)",
   rock: "#9b8a74", road: "rgb(38 40 44 / 0.8)", crate: "#c69a52", supply: "#e8c530", barrel: "#c23f2a",
   house: "#c9a36b", hut: "#8b9aa3", cabin: "#a0754a", block: "#a9a9a4",
   wall: "#e0c48f", brickwall: "#c27a55", fence: "#b58d5c", sandbags: "#d9bd7f",
@@ -205,6 +206,12 @@ function drawItem(g: CanvasRenderingContext2D, o: MapItem, px: number): void {
     return;
   }
   const size = footprint(o);
+  if (isFoliage(o.kind)) {
+    g.beginPath();
+    g.ellipse(o.x, o.z, size.w / 2, size.d / 2, 0, 0, Math.PI * 2);
+    g.fill();
+    return;
+  }
   // Thin walls would vanish when zoomed out.
   const [w, d] = [Math.max(size.w, 2 * px), Math.max(size.d, 2 * px)];
   g.fillRect(o.x - w / 2, o.z - d / 2, w, d);

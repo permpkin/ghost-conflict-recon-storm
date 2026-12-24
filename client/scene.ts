@@ -1,12 +1,12 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { type Biome, type GameMap, terrainHeight, waterDepth } from "../shared/map";
+import { type Biome, type Foliage, type GameMap, terrainHeight, waterDepth } from "../shared/map";
 import { MAX_DIG } from "../shared/ground";
 import { clamp, lerp, seededRandom } from "../shared/math";
 import type { Area } from "../shared/scenery";
 import { type Atmosphere, atmosphere } from "./atmosphere";
 import { cardGeometry } from "./scenery-view";
-import { grassTexture, groundTexture, leafTexture, rippleTexture, roadTexture } from "./textures";
+import { grassTexture, groundTexture, leafTexture, rippleTexture, roadTexture, tallGrassTexture } from "./textures";
 
 /** Ground, sky, plants and light for one map. SceneryView draws everything solid. */
 export function buildScene(map: GameMap): {
@@ -41,6 +41,7 @@ export function buildScene(map: GameMap): {
 
   const grass = plants(map);
   if (grass) coverings.push(grass);
+  coverings.push(...foliage(map));
   scene.add(...coverings.map((c) => c.mesh));
   const reshape = (area: Area) => {
     ground.refresh(area);
@@ -183,6 +184,9 @@ function covering(mesh: THREE.Mesh, map: GameMap, spot: (vertex: number) => [num
 
 function settle({ mesh, anchors }: Covering, map: GameMap, area: Area): void {
   const { position: p, color } = mesh.geometry.attributes;
+  if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+  const { min, max } = mesh.geometry.boundingBox!;
+  if (max.x < area.minX || min.x > area.maxX || max.z < area.minZ || min.z > area.maxZ) return;
   for (let i = 0; i < p.count; i++) {
     const [x, z, above, before] = anchors.subarray(i * 4, i * 4 + 4);
     if (x < area.minX || x > area.maxX || z < area.minZ || z > area.maxZ) continue;
@@ -278,6 +282,63 @@ function plants(map: GameMap): Covering | null {
   );
   // Four corners to a card. The second half of the mesh repeats every card for its back.
   return covering(mesh, map, (i) => roots[Math.floor(i / 4) % roots.length]);
+}
+
+/** Foliage is drawn in squares this wide, so what is off screen costs nothing. */
+const PLOT = 45;
+/** Cards per square metre. */
+const DENSITY = { grass: 1.5, bush: 2.6 } as const;
+
+/** The bushes and tall grass that people hide in. */
+function foliage(map: GameMap): Covering[] {
+  const random = seededRandom(31);
+  const plots = new Map<string, { kind: Foliage["kind"]; cards: THREE.BufferGeometry[]; roots: [number, number][] }>();
+  for (const f of map.foliage) {
+    const key = [f.kind, Math.floor(f.x / PLOT), Math.floor(f.z / PLOT)].join();
+    const plot = plots.get(key) ?? { kind: f.kind, cards: [], roots: [] };
+    plots.set(key, plot);
+    const nearby = map.boxes.filter((b) => Math.abs(b.x - f.x) < b.hx + f.rx && Math.abs(b.z - f.z) < b.hz + f.rz);
+    const count = Math.ceil(Math.PI * f.rx * f.rz * DENSITY[f.kind]) + 3;
+    for (let i = 0; i < count; i++) {
+      const [turn, out] = [random() * Math.PI * 2, Math.sqrt(random())];
+      const [x, z] = [f.x + Math.cos(turn) * out * f.rx, f.z + Math.sin(turn) * out * f.rz];
+      const [size, up, spin] = [random(), random(), random() * Math.PI];
+      if (nearby.some((b) => Math.abs(x - b.x) < b.hx + 0.1 && Math.abs(z - b.z) < b.hz + 0.1)) continue;
+      const ground = terrainHeight(map, x, z);
+      if (f.kind === "grass") {
+        const h = f.h * (0.7 + size * 0.5) * (1.05 - out * out * 0.3);
+        plot.cards.push(new THREE.PlaneGeometry(1.5, h).rotateY(spin).translate(x, ground + h * 0.48, z));
+      } else {
+        // Lower towards the edge, so a clump looks rounded.
+        const top = f.h * (1.05 - out * out * 0.4);
+        const s = Math.min(top, 0.9 + size * 0.6);
+        const card = new THREE.PlaneGeometry(s * 1.15, s).rotateX((up - 0.5) * 0.7).rotateY(spin);
+        plot.cards.push(card.translate(x, ground + s * 0.42 + up * (top - s * 0.9), z));
+      }
+      plot.roots.push([x, z]);
+    }
+  }
+  const material = {
+    grass: seeThrough(new THREE.MeshLambertMaterial({ map: tallGrassTexture(map.biome), alphaTest: 0.4, vertexColors: true })),
+    bush: seeThrough(new THREE.MeshLambertMaterial({ map: leafTexture("oak"), color: BUSH[map.biome], alphaTest: 0.4, vertexColors: true })),
+  };
+  return [...plots.values()].filter((p) => p.cards.length > 0).map(({ kind, cards, roots }) =>
+    covering(new THREE.Mesh(cardGeometry(cards), material[kind]), map, (i) => roots[Math.floor(i / 4) % roots.length]));
+}
+
+const BUSH: Record<Biome, number> = { desert: 0xd8c08c, forest: 0xc4d0a4, swamp: 0xb8bf94, city: 0xc6c8a6 };
+
+/** Thins leaves out close to the camera, so someone hiding can still see what's around them. */
+function seeThrough(material: THREE.MeshLambertMaterial): THREE.MeshLambertMaterial {
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <alphatest_fragment>",
+      `#include <alphatest_fragment>
+      float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      if (smoothstep(1.2, 5.0, length(vViewPosition)) < grain) discard;`,
+    );
+  };
+  return material;
 }
 
 /** Free the graphics memory of a scene that is no longer shown. */

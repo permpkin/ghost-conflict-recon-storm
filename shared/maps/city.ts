@@ -114,5 +114,8 @@ export function city(): MapFile {
     item("supply", 48, 28, { kit: "turret", turn: 1 }),
     item("supply", 38, -48, { kit: "mortar", turn: 1 }),
   );
+  // Weeds and hedges between the ruins. Last, so everything above stays where it was.
+  scatter(file, { seed: 48, count: 45, kinds: ["grass"], gap: 8, keepOut: [] });
+  scatter(file, { seed: 49, count: 40, kinds: ["bush"], gap: 8, keepOut: [] });
   return file;
 }

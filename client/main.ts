@@ -46,7 +46,9 @@ import { Menu } from "./menu";
 import { Connection, type JoinOptions } from "./net";
 import { SquadOrders } from "./orders";
 import { Predictor } from "./prediction";
-import { RadioCalls } from "./radio-calls";
+import { ALERT } from "../shared/awareness";
+import { footNoise, isHidden, lightAt, STEALTH, visibility } from "../shared/stealth";
+import { EnemySigns } from "./enemy-signs";
 import { fetchMap, fillMapMenu, reportMap } from "./maps";
 import { buildScene, disposeScene, moveSun } from "./scene";
 import { SceneryView } from "./scenery-view";
@@ -115,7 +117,7 @@ interface Stage {
   predictor: Predictor;
   driver: DrivePredictor;
   orders: SquadOrders;
-  calls: RadioCalls;
+  signs: EnemySigns;
 }
 
 function openStage(map: GameMap): Stage {
@@ -153,9 +155,12 @@ function openStage(map: GameMap): Stage {
       name: (id) => label(id),
       alert: () => sound.ping(),
     }),
-    calls: new RadioCalls(map, (at) => {
-      const { distance, pan } = heardAt(at);
-      sound.static(distance, pan);
+    signs: new EnemySigns(map, {
+      chatter: (at) => {
+        const { distance, pan } = heardAt(at);
+        sound.static(distance, pan);
+      },
+      alarm: (at) => sound.alarm(heardAt(at).pan),
     }),
   };
 }
@@ -163,17 +168,17 @@ function openStage(map: GameMap): Stage {
 const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, scenery, sceneryView, effects, glass, grenades, arsenal, predictor, driver, orders, calls } = openStage(
+let { map, scene, sun, scenery, sceneryView, effects, glass, grenades, arsenal, predictor, driver, orders, signs } = openStage(
   buildMap(BUILT_IN[firstMap]()),
 );
 
 function changeMap(next: GameMap): void {
   clearViews();
   orders.reset();
-  calls.reset();
+  signs.reset();
   sceneryView.debris.dispose();
   disposeScene(scene);
-  ({ map, scene, sun, scenery, sceneryView, effects, glass, grenades, arsenal, predictor, driver, orders, calls } = openStage(next));
+  ({ map, scene, sun, scenery, sceneryView, effects, glass, grenades, arsenal, predictor, driver, orders, signs } = openStage(next));
 }
 
 // -- Network events ------------------------------------------------------------
@@ -257,6 +262,7 @@ function onEvents(events: GameEvent[]): void {
         break;
       }
       case "launch": {
+        if (e.id === predictor.soldier) meter.sinceShot = 0;
         const from = new THREE.Vector3(e.from.x, e.from.y, e.from.z);
         if (e.id !== predictor.soldier) playShot(e.id, from, true);
         arsenal.fired(e.id, net!.latest!.k);
@@ -370,6 +376,7 @@ function tick(): void {
   if (carOk(driver.driving)) driver.apply(input);
   net.sendInput(input);
   if (fired && s !== null) {
+    meter.sinceShot = 0;
     views[s]?.fired();
     playShot(s, camera.position, predictor.post !== null);
   }
@@ -573,8 +580,9 @@ function frame(now: number): void {
   glass.update(dt);
   updateEngine();
   updateHud(alive ? own : null, thrown);
+  updateMeter(dt, alive ? own : null, car ? { driving: ride.seat === 0, speed: carViews[ride.id]?.speed ?? 0 } : null);
   orders.update(camera, alive ? sightLine(own) : null, states);
-  calls.update(dt, camera, net?.phase === "playing" ? net.alerts : [], states);
+  signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states);
   renderer.render(scene, camera);
 }
 
@@ -628,6 +636,29 @@ function mountedPanel() {
   if (!post) return null;
   const { label, fires } = KITS[post.gun.kind];
   return { name: `Mounted ${label}`, rounds: post.rounds, hp: post.row[8], reticle: fires.gun !== undefined };
+}
+
+const meter = { sinceShot: Infinity, next: 0, noise: 0 };
+
+/** Shows the player how easy they are to see and hear, by the same rules the enemies go by. */
+function updateMeter(dt: number, own: Body | null, ride: { driving: boolean; speed: number } | null): void {
+  meter.sinceShot += dt;
+  meter.next -= dt;
+  if (meter.next > 0) return;
+  meter.next = 0.1;
+  if (!own) return hud.updateMeter(null);
+  const speed = Math.hypot(own.vx, own.vz);
+  const flashed = meter.sinceShot < STEALTH.flash;
+  const light = lightAt(map, { x: own.x, y: own.y + eyeHeight(own.stance) * 0.7, z: own.z });
+  const engine = ride?.driving ? STEALTH.engine + Math.abs(ride.speed) * STEALTH.engineSpeed : 0;
+  const reach = meter.sinceShot < 0.4 ? ALERT.hearing : ride ? engine : footNoise(map, own);
+  // Falls off slowly enough to read.
+  meter.noise = Math.max(reach / ALERT.hearing, meter.noise - 0.08);
+  hud.updateMeter({
+    seen: visibility(light, own.stance, ride ? 0 : speed, flashed) / STEALTH.sprint,
+    noise: net?.mode === "coop" ? Math.min(1, meter.noise) : null,
+    hidden: !ride && isHidden(map, own, own.stance, speed, flashed),
+  });
 }
 
 /** Where to light the threat ring for an enemy we only know roughly. */

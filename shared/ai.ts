@@ -177,6 +177,8 @@ const FOCUS = 0.6;
 const RECOGNISE = 1.5;
 /** Seconds after the last shots before a squad goes back to holding its fire for a crouching leader. */
 const CALM_DOWN = 8;
+/** Enemies this close are fair game even before anyone has fired. */
+const FIRST_SHOT_RANGE = 25;
 const HEARING = 48;
 const PISTOL_RANGE = 14;
 /** Cover further than this is worth sprinting for. The roll starts this far short of it. */
@@ -465,16 +467,17 @@ export class AiDirector {
     }
     const lift = order.kind === "follow" ? this.findLift(u) : null;
     if (lift) return this.climbIn(u, b, lift);
-    const quiet = this.isQuiet(u, order);
+    const low = this.isQuiet(u, order);
     const post = order.kind === "go" && order.yaw !== null ? this.postOf(u, order) : null;
     if (post && distance2d(u, post) < 3) {
-      const gun = quiet ? null : this.findPost(u, b, null, order);
+      const gun = low ? null : this.findPost(u, b, null, order);
       return gun ? this.goToPost(u, b, gun) : this.watch(u, b, skill, order, post);
     }
     const enemy = this.spot(u, b, skill);
     if (b.dash) return this.dashOn(u, b, b.dash);
     const mark = enemy ?? b.lead;
-    const gun = quiet ? null : this.findPost(u, b, enemy, order);
+    const quiet = low || (enemy !== null && this.waitsForLeader(u, enemy, order));
+    const gun = low ? null : this.findPost(u, b, enemy, order);
     if (gun) return this.goToPost(u, b, gun);
     if (mark && !quiet && b.nextThrowAt < this.now && this.windUp(u, b, mark)) {
       return input(STILL, b.throwing!.yaw, b.throwing!.pitch, Stance.Stand, 0);
@@ -844,6 +847,12 @@ export class AiDirector {
     if (u.zone || this.now - this.foughtAt[u.team] < CALM_DOWN) return false;
     const leader = this.leaderOf(u, order.by);
     return leader !== undefined && leader.stance !== Stance.Stand && !this.cars.some((c) => c.seats.includes(leader.id));
+  }
+
+  /** Squad mates don't start the first fight of a round over a player's head, unless a placed enemy comes close. */
+  private waitsForLeader(u: Unit, enemy: Unit, order: Command): boolean {
+    if (!enemy.zone || this.foughtAt[u.team] > -Infinity || distance2d(u, enemy) < FIRST_SHOT_RANGE) return false;
+    return this.leaderOf(u, order.by) !== undefined;
   }
 
   // -- Grenades --------------------------------------------------------------

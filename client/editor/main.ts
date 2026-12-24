@@ -1,5 +1,5 @@
 import {
-  isTree, ITEM_KINDS, type ItemKind, ITEMS, type ItemSpec, type MapItem, usualItem,
+  isFoliage, ITEM_KINDS, type ItemKind, ITEMS, type ItemSpec, type MapItem, usualItem,
 } from "../../shared/items";
 import { KIT_KINDS, KITS } from "../../shared/kits";
 import { type Biome, BIOMES, type EnemyZone, type Route, type Spawn, type VehicleSpawn } from "../../shared/map";
@@ -155,7 +155,7 @@ function hint(): string {
   }
 }
 
-const paints = (kind: ItemKind) => isTree(kind) || kind === "rock";
+const paints = (kind: ItemKind) => ITEMS[kind].group === "Trees and rocks" || isFoliage(kind);
 const vary = (v: number, [lo, , hi]: ItemSpec["h"]) => round(Math.min(hi, Math.max(lo, v * (0.8 + Math.random() * 0.4))));
 
 /** Returns false when a limit is reached. */
@@ -373,7 +373,7 @@ function buildTools(): void {
     ITEM_KINDS.filter((k) => ITEMS[k].group === name).map((kind): [string, Tool] => [ITEMS[kind].label, { type: "item", kind }]);
   group("Edit", [["Select and move", { type: "select" }]]);
   group("Terrain", Object.entries(BRUSH_LABELS).map(([b, label]) => [label, { type: "brush", brush: b as Brush }]));
-  for (const name of ["Trees and rocks", "Buildings", "Walls", "Props"] as const) group(name, items(name));
+  for (const name of ["Trees and rocks", "Foliage", "Buildings", "Walls", "Props"] as const) group(name, items(name));
   group("Enemies", [["Enemy zone", { type: "zone" }], ["Enemy spawn point", { type: "guard" }]]);
   group("Routes", [["Draw a route", { type: "route" }]]);
   group("Vehicles", [["Jeep", { type: "vehicle", kind: "jeep" }], ["Truck", { type: "vehicle", kind: "truck" }]]);

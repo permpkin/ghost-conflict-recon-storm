@@ -1,7 +1,7 @@
 import type { MapItem } from "../items";
 import type { MapFile } from "../map-file";
 import { seededRandom } from "../math";
-import { type Circle, item, laid, rimAt, sketch, valueNoise, withPads } from "./sketch";
+import { type Circle, item, laid, rimAt, scatter, sketch, valueNoise, withPads } from "./sketch";
 
 /** A walled compound in a dry valley, with outposts on both sides. */
 export function desert(): MapFile {
@@ -159,5 +159,9 @@ export function desert(): MapFile {
     item("supply", -46.5, -1.5, { kit: "turret", turn: 0 }),
     item("supply", 46, -28.5, { kit: "mortar", turn: 0 }),
   );
+  // Dry grass and scrub, thicker along the way in.
+  const keepOut = pads.slice(0, 3).map((p) => ({ ...p, r: p.r * 0.8 }));
+  scatter(file, { seed: 42, count: 55, kinds: ["grass"], gap: 9, keepOut });
+  scatter(file, { seed: 43, count: 60, kinds: ["bush"], gap: 7, keepOut });
   return file;
 }

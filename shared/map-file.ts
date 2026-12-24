@@ -35,7 +35,7 @@ export const WHITE = 65535;
 export const LIMITS = {
   bytes: 160 * 1024,
   name: 32,
-  items: 600,
+  items: 900,
   zones: 16,
   vehicles: 8,
   crates: 8,

@@ -36,6 +36,10 @@ export class Hud {
   private readonly stowed = find("stowed");
   private readonly grenades = find("grenades");
   private readonly ring = find<HTMLCanvasElement>("threat").getContext("2d")!;
+  private readonly meter = find("stealth");
+  private readonly seen = find("seen");
+  private readonly noise = find("noise");
+  private readonly cover = find("cover");
   private cards = new Map<number, Card>();
   private hitFade: Animation | null = null;
 
@@ -169,6 +173,17 @@ export class Hud {
     this.feed.append(li);
     while (this.feed.children.length > 5) this.feed.firstElementChild!.remove();
     setTimeout(() => li.remove(), 6000);
+  }
+
+  /** How easy the player is to see and hear, from 0 to 1. Without `noise`, nobody is listening. */
+  updateMeter(m: { seen: number; noise: number | null; hidden: boolean } | null): void {
+    this.meter.hidden = !m;
+    if (!m) return;
+    this.meter.classList.toggle("safe", m.hidden);
+    this.seen.style.transform = `scaleX(${(m.hidden ? 0 : m.seen).toFixed(2)})`;
+    this.noise.style.transform = `scaleX(${(m.noise ?? 0).toFixed(2)})`;
+    this.noise.parentElement!.parentElement!.hidden = m.noise === null;
+    setText(this.cover, m.hidden ? "Hidden" : "");
   }
 
   /** Round indicator: segments light toward nearby enemies, the centre when one is very close. */

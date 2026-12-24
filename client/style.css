@@ -42,8 +42,20 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 .tag.mark > * { display: block; }
 .tag.mark small { font-size: 12px; font-weight: 400; color: #dcebf2; }
 .tag.alert { color: var(--warn); }
+/* What an enemy is up to, with their radio call below it. */
+.sign { position: absolute; left: 0; top: 0; display: grid; justify-items: center; gap: 4px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.mood { display: grid; justify-items: center; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
+.mood b { font-size: 30px; line-height: 1; }
+.mood b:empty { display: none; }
+.mood.alarm { color: #ff4a35; }
+.mood.alarm b { font-size: 58px; font-weight: 800; transform-origin: bottom; animation: pop 0.28s ease-out; }
+.mood.hunting { color: var(--warn); }
+.mood.curious { color: #dcebf2; }
+.mood.calm { color: #a9c4b0; animation: fade 2.5s ease-in forwards; }
+@keyframes pop { 0% { transform: scale(0.2); } 60% { transform: scale(1.35); } 100% { transform: scale(1); } }
+@keyframes fade { 60% { opacity: 1; } 100% { opacity: 0; } }
 /* The ring fills as the call gets closer to going out. */
-.call { position: absolute; left: 0; top: 0; display: grid; justify-items: center; font-size: 13px; font-weight: 600; color: #ffb09e; }
+.call { display: grid; justify-items: center; color: #ffb09e; }
 .call b {
   display: grid; place-items: center; width: 34px; height: 34px; margin-bottom: 2px; border-radius: 50%; font-size: 17px; color: #fff;
   background: radial-gradient(circle, #2a0f0a 58%, transparent 60%), conic-gradient(var(--bad) var(--done), rgb(8 18 26 / 0.8) 0);
@@ -62,6 +74,13 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 .card.hurt .hp i { background: var(--warn); }
 .card.down .role { color: var(--bad); }
 #threat { position: absolute; left: 50%; bottom: 14px; width: 88px; height: 88px; margin-left: -44px; }
+#stealth { position: absolute; left: calc(50% + 54px); bottom: 26px; width: 120px; font-size: 12px; color: var(--glow); }
+#stealth p { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; }
+#stealth span { width: 42px; }
+#stealth p > i { flex: 1; height: 5px; background: rgb(8 18 26 / 0.72); }
+#stealth i i { display: block; height: 100%; background: var(--warn); transform-origin: left; transition: transform 0.12s linear; }
+#stealth #noise { background: #cfe3ee; }
+#cover { display: block; min-height: 1.2em; font-size: 14px; color: #9ad08a; }
 #weapon { position: absolute; right: 16px; bottom: 16px; width: 170px; padding: 8px 12px; background: var(--panel); border: 1px solid rgb(111 151 173 / 0.45); text-align: right; }
 #weapon-name, #stowed, #stance, #grenades { font-size: 13px; color: var(--glow); }
 #ammo { font-size: 26px; font-variant-numeric: tabular-nums; }

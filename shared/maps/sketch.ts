@@ -1,4 +1,4 @@
-import { footprint, isBuilding, type ItemKind, ITEMS, type MapItem, type Turn, usualItem } from "../items";
+import { footprint, isBuilding, isFoliage, type ItemKind, ITEMS, type MapItem, type Turn, usualItem } from "../items";
 import type { Biome, Guard, Route } from "../map";
 import { type MapFile, type MapSize, packHeights, samplesFor, WHITE } from "../map-file";
 import { clamp, distance2d, lerp, seededRandom } from "../math";
@@ -92,13 +92,13 @@ interface Scatter {
   allowed?: (x: number, z: number) => boolean;
 }
 
-/** Spread trees or rocks at random, clear of starts, vehicles, buildings and roads. */
+/** Spread trees, rocks or foliage at random, clear of starts, vehicles, buildings and roads. */
 export function scatter(file: MapFile, { seed, count, kinds, gap, keepOut, allowed = () => true }: Scatter): void {
   const random = seededRandom(seed);
   const near = (list: readonly { x: number; z: number }[], x: number, z: number, d: number) =>
     list.some((o) => Math.hypot(o.x - x, o.z - z) < d);
   const added: MapItem[] = [];
-  const solid = file.items.map((i) => ({ x: i.x, z: i.z, ...footprint(i), room: isBuilding(i.kind) ? 1.6 : 1 }));
+  const solid = file.items.map((i) => ({ x: i.x, z: i.z, ...footprint(i), room: isBuilding(i.kind) ? 1.6 : 1, natural: ITEMS[i.kind].group === "Trees and rocks" }));
   for (let tries = 0; added.length < count && tries < count * 40; tries++) {
     const x = round((random() - 0.5) * (file.size - 12), 2);
     const z = round((random() - 0.5) * (file.size - 12), 2);
@@ -106,11 +106,15 @@ export function scatter(file: MapFile, { seed, count, kinds, gap, keepOut, allow
     const [a, b, c] = [random(), random(), random()];
     if (keepOut.some((p) => Math.hypot(x - p.x, z - p.z) < p.r)) continue;
     if (near(added, x, z, gap) || near(file.vehicles, x, z, 7) || near(file.spawns, x, z, 7)) continue;
-    if (solid.some((s) => Math.abs(x - s.x) < s.w / 2 + s.room && Math.abs(z - s.z) < s.d / 2 + s.room)) continue;
-    if (!allowed(x, z)) continue;
     const spec = ITEMS[kind];
     const size = ([lo, , hi]: readonly [number, number, number], t: number) => round(lerp(lo, hi, 0.15 + t * 0.7), 2);
-    added.push(item(kind, x, z, { w: size(spec.w, a), d: size(spec.d, b), h: size(spec.h, c * 0.85) }));
+    const next = item(kind, x, z, { w: size(spec.w, a), d: size(spec.d, b), h: size(spec.h, c * 0.85) });
+    // Foliage grows around trees and rocks, but its edge stays out of everything people built.
+    const reach = (natural: boolean, side: number) => (isFoliage(kind) && !natural ? side / 2 - 0.6 : 0);
+    if (solid.some((s) =>
+      Math.abs(x - s.x) < s.w / 2 + s.room + reach(s.natural, next.w) && Math.abs(z - s.z) < s.d / 2 + s.room + reach(s.natural, next.d))) continue;
+    if (!allowed(x, z)) continue;
+    added.push(next);
   }
   file.items.push(...added);
 }

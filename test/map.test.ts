@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ITEM_KINDS, isBuilding, ITEMS, type MapItem, usualItem } from "../shared/items";
 import { terrainHeight, waterDepth } from "../shared/map";
 import { buildMap, mapProblems } from "../shared/map-build";
-import { type MapFile, parseMapFile, WHITE } from "../shared/map-file";
+import { LIMITS, type MapFile, parseMapFile, WHITE } from "../shared/map-file";
 import { dab, resample } from "../client/editor/brush";
 import { BUILT_IN, BUILT_IN_IDS } from "../shared/maps";
 import { sketch } from "../shared/maps/sketch";
@@ -84,7 +84,7 @@ describe("map files", () => {
       ["item size", { ...good, items: [{ ...item, w: 400 }] }],
       ["item place", { ...good, items: [{ ...item, x: 61 }] }],
       ["half a storey", { ...good, items: [{ ...usualItem("block", 0, 0), h: 2.5 }] }],
-      ["too many items", { ...good, items: Array(601).fill(item) }],
+      ["too many items", { ...good, items: Array(LIMITS.items + 1).fill(item) }],
       ["zone count", { ...good, zones: [{ x: 0, z: 0, radius: 5, count: 1.5 }] }],
       ["vehicle", { ...good, vehicles: [{ kind: "tank", x: 0, z: 0, yaw: 0, team: 0 }] }],
     ];
@@ -111,8 +111,8 @@ describe("map files", () => {
   });
 
   it("refuses walls piled up to stall the server, quickly", () => {
-    const items: MapItem[] = Array.from({ length: 600 }, () => ({ ...usualItem("block", 0, 0), w: 22, d: 18, h: 4 }));
-    const walls: MapItem[] = Array.from({ length: 600 }, () => ({ ...usualItem("wall", 0, 0), w: 40, h: 4 }));
+    const items: MapItem[] = Array.from({ length: LIMITS.items }, () => ({ ...usualItem("block", 0, 0), w: 22, d: 18, h: 4 }));
+    const walls: MapItem[] = Array.from({ length: LIMITS.items }, () => ({ ...usualItem("wall", 0, 0), w: 40, h: 4 }));
     for (const pile of [items, walls]) {
       const start = performance.now();
       expect(mapProblems(plain({ items: pile }))[0]).toMatch(/too many/);

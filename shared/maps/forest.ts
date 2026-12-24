@@ -93,6 +93,10 @@ export function forest(): MapFile {
     item("supply", -49, -17.5, { kit: "mortar", turn: 1 }),
     item("supply", 47, 15.5, { kit: "turret", turn: 1 }),
   );
+  // Last, so everything above stays where it was. It grows right up to the camps, for people sneaking in.
+  const inside = [camp, hill, cabins].map((c) => ({ ...c, r: c.r * 0.6 }));
+  scatter(file, { seed: 44, count: 105, kinds: ["grass"], gap: 9, keepOut: inside, allowed: offTrack });
+  scatter(file, { seed: 45, count: 95, kinds: ["bush"], gap: 7, keepOut: inside, allowed: offTrack });
   return file;
 }
 

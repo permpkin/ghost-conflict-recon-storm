@@ -96,5 +96,10 @@ export function swamp(): MapFile {
     item("supply", -50, 5, { kit: "mortar", turn: 1 }),
     item("supply", 47, -3, { kit: "turret", turn: 0 }),
   );
+  // Last, so everything above stays where it was. Reeds stand in the shallows, but not in deep water.
+  const inside = islands.map((c) => ({ ...c, r: c.r * 0.55 }));
+  const shallow = (x: number, z: number) => offPath(x, z) && raised(x, z) > water - 0.7;
+  scatter(file, { seed: 46, count: 100, kinds: ["grass"], gap: 8, keepOut: inside, allowed: shallow });
+  scatter(file, { seed: 47, count: 55, kinds: ["bush"], gap: 8, keepOut: inside, allowed: shallow });
   return file;
 }

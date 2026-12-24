@@ -512,7 +512,10 @@ export class World {
       emit: (e) => this.events.push(e),
       shoot: (s, view, gun, muzzle) => this.shoot(s, view, { gun, muzzle }),
       explode: (at, by, blast) => this.explode(at, by, blast),
-      launched: (s, from) => this.awareness.heard(s.team, from, ALERT.hearing),
+      launched: (s, from) => {
+        s.firedAt = this.tick;
+        this.awareness.heard(s.team, from, ALERT.hearing);
+      },
       random: this.random,
     });
     this.awareness = new Awareness(this.soldiers, this.map, this.random, (e) => this.events.push(e));

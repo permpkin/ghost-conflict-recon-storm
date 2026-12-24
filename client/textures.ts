@@ -351,6 +351,23 @@ export const grassTexture = (biome: Biome) =>
     }),
   );
 
+/** Transparent card full of long blades, as wide at the bottom as at the top. */
+export const tallGrassTexture = (biome: Biome) =>
+  cutout(
+    texture(128, 38, (g, s, r) => {
+      for (let i = 0; i < 110; i++) {
+        g.strokeStyle = GRASS[biome][i % 3];
+        g.lineWidth = 2 + r() * 1.6;
+        g.beginPath();
+        const x = 10 + r() * (s - 20);
+        const lean = (r() - 0.5) * 34;
+        g.moveTo(x, s);
+        g.quadraticCurveTo(x, s * 0.45, Math.min(s - 3, Math.max(3, x + lean)), 4 + r() * r() * 90);
+        g.stroke();
+      }
+    }),
+  );
+
 const LEAVES: Record<TreeKind, (g: CanvasRenderingContext2D, s: number, r: () => number) => void> = {
   /** One frond, stem along the middle. */
   palm(g, s) {

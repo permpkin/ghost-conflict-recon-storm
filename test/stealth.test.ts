@@ -158,6 +158,17 @@ describe("squads", () => {
     expect(foe.life).toBe(Life.Dead);
   });
 
+  it("leave the first shot to a player who is on their feet, unless an enemy comes close", () => {
+    const fight = (distance: number) => {
+      const { w, foe, run } = watch(flat(), distance, Stance.Stand, { yaw: Math.PI, mates: true });
+      w.soldiers.slice(1, 4).forEach((s, i) => Object.assign(s.body, { x: i * 1.5 - 1.5, z: -distance - 2, yaw: Math.PI }));
+      run(2.5);
+      return w.soldiers.slice(1, 4).some((s) => s.firedAt > 0) || foe.life !== Life.Active;
+    };
+    expect(fight(45)).toBe(false);
+    expect(fight(18)).toBe(true);
+  });
+
   it("keep hidden players out of the other side's snapshots in versus", () => {
     const map = flat({ foliage: [{ ...tuft, z: -12 }] });
     const w = new World("versus", seededRandom(3), map);
