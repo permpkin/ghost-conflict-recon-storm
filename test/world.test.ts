@@ -18,6 +18,7 @@ import {
   sightOrigin,
   Stance,
   stepBody,
+  PISTOL,
   WEAPONS,
 } from "../shared/soldier";
 import { World } from "../shared/world";
@@ -304,6 +305,35 @@ describe("squads", () => {
     expect(marks()).toEqual([]);
   });
 
+  it("swaps between the main weapon and the pistol, each with its own ammunition", () => {
+    const w = world();
+    w.addPlayer(1, "A");
+    const { body } = w.soldiers[0];
+    let seq = 0;
+    const hold = (buttons: number, ticks: number) => {
+      for (let i = 0; i < ticks; i++) {
+        w.queueInput(1, still(++seq, { buttons, pitch: 1 }), w.tick);
+        w.step();
+      }
+    };
+    hold(Button.Fire, 10);
+    const left = body.ammo;
+    expect(left).toBeLessThan(WEAPONS.assault.magazine);
+    w.takeEvents();
+    // Not ready the moment it is drawn.
+    hold(Button.Fire | Button.Sidearm, 8);
+    expect(body).toMatchObject({ slot: 1, ammo: PISTOL.magazine, stowedAmmo: left });
+    expect(w.takeEvents().some((e) => e.k === "shot")).toBe(false);
+    hold(Button.Fire | Button.Sidearm, 30);
+    expect(body.ammo).toBeLessThan(PISTOL.magazine);
+    // Swapping gives up on a reload.
+    hold(Button.Reload | Button.Sidearm, 5);
+    expect(body.reloading).toBeGreaterThan(0);
+    const pistol = body.ammo;
+    hold(0, 60);
+    expect(body).toMatchObject({ slot: 0, ammo: left, stowedAmmo: pistol, reloading: 0 });
+  });
+
   it("downs squad members, moves the player on, and lets the medic revive", () => {
     const w = world();
     w.addPlayer(1, "A");
@@ -505,7 +535,7 @@ describe("messages", () => {
       "nope", "[]", "null", '{"t":"in"}',
       '{"t":"in","v":1,"i":[1,5,0,0,0,0,0]}',
       '{"t":"in","v":1,"i":[1,null,0,0,0,0,0]}',
-      '{"t":"in","v":1,"i":[1,0,0,0,0,1024,0]}',
+      '{"t":"in","v":1,"i":[1,0,0,0,0,2048,0]}',
       '{"t":"in","v":1,"i":[1,0,0,0,0,0,7]}',
       '{"t":"ai","i":[[1]]}', '{"t":"switch","id":-1}', '{"t":"order","order":"x","to":null}',
       '{"t":"order","order":"hold"}', '{"t":"team","team":2}', '{"t":"remove"}', '{"t":"report","id":"1"}', '{"t":"mark","x":1,"y":0,"z":null,"to":null}', '{"t":"mark","x":1,"y":0,"z":2,"to":"all"}',
@@ -558,6 +588,26 @@ describe("AI", () => {
     for (const s of w.soldiers.slice(1, 4)) {
       expect(Math.hypot(s.body.x - 20, s.body.z - 58)).toBeLessThan(3.5);
     }
+  });
+
+  it("draws the pistol when the main weapon runs dry close to an enemy", () => {
+    const open = { ...map, heights: new Float32Array(map.heights.length), boxes: [] };
+    const w = new World("versus", seededRandom(3), open);
+    w.addPlayer(1, "A");
+    const [me, bot] = [w.soldiers[0], w.soldiers[4]];
+    for (const s of w.soldiers) if (s !== me && s !== bot) s.life = Life.Dead;
+    Object.assign(me.body, { x: 0, y: 0, z: 8 });
+    Object.assign(bot.body, { x: 0, y: 0, z: 0, yaw: Math.PI, ammo: 2 });
+    const ai = new AiDirector(w.map, seededRandom(4));
+    let pistolShots = 0;
+    for (let i = 0; i < 30 * 6; i++) {
+      me.hp = 100;
+      if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), []));
+      w.step();
+      if (bot.body.slot === 1) pistolShots += w.takeEvents().filter((e) => e.k === "shot").length;
+      else w.takeEvents();
+    }
+    expect(pistolShots).toBeGreaterThan(2);
   });
 
   it("leans out from behind something tall to shoot, and ducks back", () => {

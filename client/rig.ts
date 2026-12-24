@@ -260,8 +260,18 @@ const steel = new THREE.MeshLambertMaterial({ color: 0x25272a });
 const furniture = new THREE.MeshLambertMaterial({ color: 0x4d4634 });
 const wood = new THREE.MeshLambertMaterial({ color: 0x6b3d1e });
 
+export interface GunModel {
+  model: THREE.Group;
+  /** Distances along the barrel from the grip: its end, the support hand and the magazine. */
+  muzzle: number;
+  fore: number;
+  feed: number;
+  /** How far in front of the face it is held while aiming. */
+  reach: number;
+}
+
 /** Weapon model with its origin at the trigger grip and barrel along -Z. */
-export function createWeapon(role: Role, hostile: boolean): { model: THREE.Group; muzzle: number; fore: number } {
+export function createWeapon(kind: Role | "pistol", hostile: boolean): GunModel {
   const model = new THREE.Group();
   const grip = hostile ? wood : furniture;
   const add = (m: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) => {
@@ -271,23 +281,29 @@ export function createWeapon(role: Role, hostile: boolean): { model: THREE.Group
     mesh.castShadow = true;
     model.add(mesh);
   };
-  const barrel = role === "sniper" ? 0.86 : role === "gunner" ? 0.74 : role === "medic" ? 0.5 : 0.62;
+  if (kind === "pistol") {
+    add(steel, 0, 0.062, -0.07, 0.034, 0.04, 0.21);
+    add(steel, 0, 0.032, -0.05, 0.028, 0.025, 0.14);
+    add(grip, 0, -0.02, 0.01, 0.034, 0.11, 0.05, 0.22);
+    return { model, muzzle: -0.18, fore: 0, feed: 0.03, reach: -0.45 };
+  }
+  const barrel = kind === "sniper" ? 0.86 : kind === "gunner" ? 0.74 : kind === "medic" ? 0.5 : 0.62;
   add(steel, 0, 0.055, -0.1, 0.05, 0.08, 0.34);
   add(steel, 0, 0.065, -barrel / 2 - 0.1, 0.022, 0.022, barrel);
   add(grip, 0, 0.055, -0.36, 0.052, 0.06, 0.24);
   add(grip, 0, -0.02, 0.01, 0.036, 0.11, 0.045, 0.3);
   add(grip, 0, 0.03, 0.2, 0.042, 0.075, 0.26, -0.08);
   add(steel, 0, 0.12, -0.02, 0.02, 0.03, 0.12);
-  if (role === "sniper") {
+  if (kind === "sniper") {
     add(steel, 0, 0.14, -0.06, 0.045, 0.045, 0.28);
     add(steel, 0, -0.01, -0.12, 0.035, 0.07, 0.08);
-  } else if (role === "gunner") {
+  } else if (kind === "gunner") {
     add(furniture, 0, -0.05, -0.15, 0.13, 0.14, 0.14);
     add(steel, 0.03, 0.0, -0.66, 0.014, 0.17, 0.014, 0.25);
     add(steel, -0.03, 0.0, -0.66, 0.014, 0.17, 0.014, 0.25);
   } else {
     add(steel, 0, -0.06, -0.15, 0.03, 0.17, 0.065, hostile ? 0.4 : 0.15);
-    if (role === "assault" && !hostile) add(steel, 0, 0.005, -0.38, 0.042, 0.042, 0.26);
+    if (kind === "assault" && !hostile) add(steel, 0, 0.005, -0.38, 0.042, 0.042, 0.26);
   }
-  return { model, muzzle: -barrel - 0.1, fore: -0.3 };
+  return { model, muzzle: -barrel - 0.1, fore: -0.3, feed: -0.15, reach: -0.27 };
 }

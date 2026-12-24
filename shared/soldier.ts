@@ -23,8 +23,10 @@ export const Button = {
   Handbrake: 256,
   /** Hold to wind up a grenade, release to throw. */
   Throw: 512,
+  /** On for as long as the pistol should be in hand instead of the main weapon. */
+  Sidearm: 1024,
 } as const;
-export const ALL_BUTTONS = 1023;
+export const ALL_BUTTONS = 2047;
 export const GRENADES = 3;
 
 export const Stance = { Stand: 0, Crouch: 1, Prone: 2 } as const;
@@ -57,6 +59,8 @@ export interface Weapon {
   aimFov: number;
   /** How hard a hit shoves the target. An assault rifle is 1. */
   impact: number;
+  /** Seconds to get it into the hands. */
+  draw: number;
 }
 
 export const WEAPONS: Record<Role, Weapon> = {
@@ -73,6 +77,7 @@ export const WEAPONS: Record<Role, Weapon> = {
     settle: 0.075,
     aimFov: 40,
     impact: 1,
+    draw: 0.55,
   },
   gunner: {
     name: "Machine gun",
@@ -87,6 +92,7 @@ export const WEAPONS: Record<Role, Weapon> = {
     settle: 0.055,
     aimFov: 44,
     impact: 1.1,
+    draw: 0.8,
   },
   sniper: {
     name: "Sniper rifle",
@@ -101,6 +107,8 @@ export const WEAPONS: Record<Role, Weapon> = {
     settle: 0.06,
     aimFov: 14,
     impact: 2.8,
+    // With the pistol's draw this is as slow as working the bolt, so swapping never fires faster.
+    draw: 1,
   },
   medic: {
     name: "Carbine",
@@ -115,8 +123,31 @@ export const WEAPONS: Record<Role, Weapon> = {
     settle: 0.08,
     aimFov: 44,
     impact: 0.85,
+    draw: 0.5,
   },
 };
+
+/** Everyone carries one of these besides their main weapon. */
+export const PISTOL: Weapon = {
+  name: "Pistol",
+  damage: 26,
+  interval: 0.19,
+  magazine: 12,
+  reserve: 48,
+  reload: 1.4,
+  minSpread: 0.006,
+  maxSpread: 0.06,
+  kick: 0.012,
+  settle: 0.1,
+  aimFov: 48,
+  impact: 0.7,
+  draw: 0.35,
+};
+
+/** 0 is the main weapon, 1 the pistol. */
+export type Slot = 0 | 1;
+export const slotOf = (buttons: number): Slot => (has(buttons, Button.Sidearm) ? 1 : 0);
+export const gunIn = (role: Role, slot: Slot): Weapon => (slot === 1 ? PISTOL : WEAPONS[role]);
 
 /** One tick of intent. Players and the AI host both steer soldiers with this. */
 export interface Input {
@@ -142,8 +173,15 @@ export interface Body {
   pitch: number;
   stance: StanceId;
   buttons: number;
+  /** The gun in hand. `ammo` and `reserve` are for this one. */
+  slot: Slot;
   ammo: number;
   reserve: number;
+  /** The same for the gun put away. */
+  stowedAmmo: number;
+  stowedReserve: number;
+  /** Seconds until the gun in hand is ready after a swap. */
+  swap: number;
   cooldown: number;
   reloading: number;
   spread: number;
@@ -183,8 +221,12 @@ export function createBody(role: Role, x: number, y: number, z: number, yaw: num
     pitch: 0,
     stance: Stance.Stand,
     buttons: 0,
+    slot: 0,
     ammo: w.magazine,
     reserve: w.reserve,
+    stowedAmmo: PISTOL.magazine,
+    stowedReserve: PISTOL.reserve,
+    swap: 0,
     cooldown: 0,
     reloading: 0,
     spread: w.minSpread,
@@ -273,6 +315,24 @@ function stepThrow(b: Body, input: Input): number | null {
   return held;
 }
 
+/** Put one gun away and take out the other. */
+function stepSlot(b: Body, role: Role, input: Input): void {
+  b.swap = Math.max(0, b.swap - DT);
+  const wanted = slotOf(input.buttons);
+  if (wanted !== b.slot && !isKnockedDown(b) && b.windup === 0) {
+    b.slot = wanted;
+    [b.ammo, b.stowedAmmo] = [b.stowedAmmo, b.ammo];
+    [b.reserve, b.stowedReserve] = [b.stowedReserve, b.reserve];
+    const gun = gunIn(role, b.slot);
+    b.swap = gun.draw;
+    b.reloading = 0;
+    b.cooldown = 0;
+    b.spread = gun.maxSpread / 2;
+  }
+  // Others see the gun that is really in hand.
+  b.buttons = (b.buttons & ~Button.Sidearm) | (b.slot === 1 ? Button.Sidearm : 0);
+}
+
 const NO_CONTROL = ~(Button.Fire | Button.Aim | Button.Sprint | Button.Reload | Button.Use | Button.Lean | Button.Throw);
 
 /** Advance one soldier by one tick. Runs identically on the server and in client prediction. */
@@ -291,6 +351,7 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input): { fired
   // Lying down in water would drown them.
   b.stance = input.stance === Stance.Prone && depth > 0.3 ? Stance.Crouch : input.stance;
   b.buttons = input.buttons;
+  stepSlot(b, role, input);
 
   const len = Math.max(1, Math.hypot(input.mx, input.mz));
   const mx = input.mx / len;
@@ -317,23 +378,23 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input): { fired
   stepCover(map, b, b.stance === Stance.Crouch && !isKnockedDown(b), moveX, moveZ);
   moveAndCollide(map, b);
   stepLean(map, b, input);
-  return { fired: stepWeapon(b, WEAPONS[role], input, turned), thrown };
+  return { fired: stepWeapon(b, gunIn(role, b.slot), input, turned), thrown };
 }
 
 /** Advance someone in a vehicle seat. They aim and shoot, but the vehicle moves them. */
 export function stepRider(b: Body, role: Role, input: Input, speed: number, driving: boolean): boolean {
   stepImpact(b);
   b.windup = 0;
-  b.windup = 0;
   const turned = Math.abs(b.yaw - input.yaw) + Math.abs(b.pitch - input.pitch);
   b.yaw = input.yaw;
   b.pitch = input.pitch;
   b.stance = Stance.Crouch;
   b.buttons = driving ? input.buttons & ~(Button.Fire | Button.Aim) : input.buttons;
+  stepSlot(b, role, input);
   // A moving vehicle shakes the aim, less than running does.
   b.vx = speed * 0.25;
   b.vz = 0;
-  const fired = stepWeapon(b, WEAPONS[role], { ...input, buttons: b.buttons }, turned);
+  const fired = stepWeapon(b, gunIn(role, b.slot), { ...input, buttons: b.buttons }, turned);
   b.vx = 0;
   return fired;
 }
@@ -392,6 +453,7 @@ function stepWeapon(b: Body, w: Weapon, input: Input, turned: number): boolean {
   if (b.spread < wanted) b.spread = wanted;
   else b.spread = Math.max(wanted, b.spread - (w.settle * DT) / SPREAD_SCALE[b.stance]);
 
+  if (b.swap > 0) return false;
   if (b.reloading > 0) {
     b.reloading = Math.max(0, b.reloading - DT);
     if (b.reloading === 0) {
@@ -414,7 +476,7 @@ function stepWeapon(b: Body, w: Weapon, input: Input, turned: number): boolean {
 
 /** After the shot leaves with the current spread, widen the cone for the next one. */
 export function applyKick(b: Body, role: Role): void {
-  const w = WEAPONS[role];
+  const w = gunIn(role, b.slot);
   b.spread = Math.min(w.maxSpread, b.spread + w.kick * SPREAD_SCALE[b.stance]);
 }
 

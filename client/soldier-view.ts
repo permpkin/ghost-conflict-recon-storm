@@ -3,10 +3,10 @@ import { type GameMap, standingHeight } from "../shared/map";
 import { RISE_TIME } from "../shared/impact";
 import { aimDirection, angleDelta, damp } from "../shared/math";
 import type { RosterEntry } from "../shared/protocol";
-import { Button, has, Life, type LifeId, sideOf, Stance, type StanceId } from "../shared/soldier";
+import { Button, gunIn, has, Life, type LifeId, type Slot, sideOf, slotOf, Stance, type StanceId } from "../shared/soldier";
 import { pointBone, solveLimb } from "./limb";
 import { type Mood, Ragdoll, type Wound } from "./ragdoll";
-import { ARM, boneOffset, createPose, createRig, createWeapon, LEG, type Pose, type Rig } from "./rig";
+import { ARM, boneOffset, createPose, createRig, createWeapon, type GunModel, LEG, type Pose, type Rig } from "./rig";
 import { STEERING_WHEEL } from "./vehicle-view";
 
 export interface SoldierState {
@@ -71,9 +71,14 @@ export class SoldierView {
   readonly group = new THREE.Group();
   private readonly rig: Rig;
   private readonly pose: Pose = createPose();
-  private readonly weapon: THREE.Group;
-  private readonly muzzleZ: number;
-  private readonly foreZ: number;
+  /** Main weapon and pistol. */
+  private readonly guns: readonly [GunModel, GunModel];
+  /** The gun shown in the hands, the one it should be, and how far the swap has got, up to 1. */
+  private held: Slot = 0;
+  private wanted: Slot = 0;
+  private swap = 1;
+  /** How far out the main weapon hangs on the back, clear of any pack. */
+  private readonly backZ: number;
   private readonly shape: Shape = { ...SHAPES.stand };
   private readonly velocity = new THREE.Vector3();
   private readonly last = new THREE.Vector3();
@@ -109,12 +114,10 @@ export class SoldierView {
       role: info.role,
       radio: info.radio ?? false,
     });
-    const weapon = createWeapon(info.role, hostile);
+    this.guns = [createWeapon(info.role, hostile), createWeapon("pistol", hostile)];
+    this.backZ = hostile ? (info.radio ? 0.36 : 0.19) : { assault: 0.29, gunner: 0.38, sniper: 0.27, medic: 0.36 }[info.role];
     this.ragdoll = new Ragdoll(map);
-    this.weapon = weapon.model;
-    this.muzzleZ = weapon.muzzle;
-    this.foreZ = weapon.fore;
-    this.group.add(this.rig.mesh, this.weapon);
+    this.group.add(this.rig.mesh, ...this.guns.map((g) => g.model));
     const foot = (): Foot => ({
       planted: new THREE.Vector3(),
       from: new THREE.Vector3(),
@@ -122,6 +125,14 @@ export class SoldierView {
       now: new THREE.Vector3(),
     });
     this.feet = { R: foot(), L: foot() };
+  }
+
+  private get gun(): GunModel {
+    return this.guns[this.held];
+  }
+
+  private get weapon(): THREE.Group {
+    return this.gun.model;
   }
 
   fired(): void {
@@ -138,7 +149,7 @@ export class SoldierView {
   }
 
   muzzleWorld(out = new THREE.Vector3()): THREE.Vector3 {
-    out.set(0, 0.065, this.muzzleZ).applyQuaternion(this.weapon.quaternion).add(this.weapon.position);
+    out.set(0, 0.065, this.gun.muzzle).applyQuaternion(this.weapon.quaternion).add(this.weapon.position);
     return this.group.localToWorld(out);
   }
 
@@ -153,6 +164,7 @@ export class SoldierView {
     this.ride = state.ride;
     const s = state.ride ? this.sit(dt, state, state.ride) : state;
     if (!state.ride) this.track(dt, s);
+    this.stepSwap(dt, slotOf(s.buttons));
     this.weapon.visible = !state.ride?.driving;
     const speed = Math.hypot(this.velocity.x, this.velocity.z);
     const up = s.life === Life.Active && s.knock === 0;
@@ -175,7 +187,8 @@ export class SoldierView {
     this.poseLegs(s);
     this.poseWeapon(s);
     this.poseArms();
-    if (!s.ride) this.ragdoll.update(dt, moodOf(s), 1 - s.knock / RISE_TIME, this.pose, this.weapon, this.muzzleZ, this.group);
+    if (!s.ride) this.ragdoll.update(dt, moodOf(s), 1 - s.knock / RISE_TIME, this.pose, this.weapon, this.gun.muzzle, this.group);
+    this.stowGun();
     this.rig.apply(this.pose);
   }
 
@@ -399,7 +412,7 @@ export class SoldierView {
     const aimQ = new THREE.Quaternion().setFromEuler(
       new THREE.Euler(s.pitch + s.tilt + kick * 0.03, s.twist, -s.lean * 0.3, "YXZ"),
     );
-    const aimP = new THREE.Vector3(side * 0.075, 0.03, -0.27 + kick * 0.05)
+    const aimP = new THREE.Vector3(side * (this.held === 1 ? 0.03 : 0.075), 0.03, this.gun.reach + kick * 0.05)
       .applyQuaternion(aimQ)
       .add(head.p);
 
@@ -412,6 +425,14 @@ export class SoldierView {
 
     w.quaternion.copy(readyQ).slerp(runQ, this.sprinting).slerp(aimQ, this.raised);
     w.position.copy(readyP).lerp(runP, this.sprinting).lerp(aimP, this.raised);
+    const lowered = Math.sin(this.swap * Math.PI);
+    if (lowered > 0.01) {
+      // Down to the hip, where one gun is exchanged for the other.
+      const hipQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.2, side * 0.2, 0, "YXZ"));
+      const hipP = new THREE.Vector3(side * 0.22, 0.02, -0.12).applyQuaternion(this.pose.hips.q).add(this.pose.hips.p);
+      w.quaternion.slerp(hipQ, lowered);
+      w.position.lerp(hipP, lowered);
+    }
     if (this.reload > 0.01) {
       // Tip the weapon up and inward to reach the magazine.
       w.quaternion.multiply(
@@ -421,18 +442,43 @@ export class SoldierView {
     }
   }
 
+  private stepSwap(dt: number, slot: Slot): void {
+    if (!this.started) [this.held, this.wanted, this.swap] = [slot, slot, 1];
+    if (slot !== this.wanted) {
+      // Turning back halfway continues from the same height.
+      this.swap = this.swap < 1 ? 1 - this.swap : 0;
+      this.wanted = slot;
+    }
+    this.swap = Math.min(1, this.swap + dt / gunIn(this.info.role, slot).draw);
+    if (this.swap >= 0.5) this.held = this.wanted;
+  }
+
+  /** The main weapon hangs across the back and the pistol sits on the hip. */
+  private stowGun(): void {
+    const { hips, chest } = this.pose;
+    const { model } = this.guns[this.held === 0 ? 1 : 0];
+    model.visible = true;
+    if (this.held === 0) {
+      model.position.set(0.225, 0.07, 0).applyQuaternion(hips.q).add(hips.p);
+      model.quaternion.copy(hips.q).multiply(new THREE.Quaternion().setFromAxisAngle(X, -1.45));
+    } else {
+      model.position.set(0.1, -0.02, this.backZ).applyQuaternion(chest.q).add(chest.p);
+      model.quaternion.copy(chest.q).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(1.5, 0, 0.38, "ZXY")));
+    }
+  }
+
   private poseArms(): void {
     const { chest } = this.pose;
     const w = this.weapon;
     const onWeapon = (x: number, y: number, z: number) =>
       new THREE.Vector3(x, y, z).applyQuaternion(w.quaternion).add(w.position);
     const trigger = onWeapon(0, 0, 0.015);
-    const support = onWeapon(0, 0.01, this.foreZ);
+    const support = onWeapon(this.held === 1 ? -this.side * 0.035 : 0, 0.01, this.gun.fore);
     if (this.reload > 0.01) {
       // The support hand travels between the belt and the magazine.
       const cycle = 0.5 - 0.5 * Math.cos(this.breath * 5.2);
       const pouch = new THREE.Vector3(-this.side * 0.12, -0.1, -0.2).applyQuaternion(chest.q).add(chest.p);
-      support.lerp(onWeapon(0, -0.1, -0.15).lerp(pouch, cycle), this.reload);
+      support.lerp(onWeapon(0, -0.1, this.gun.feed).lerp(pouch, cycle), this.reload);
     }
 
     const swing = Math.max(0, 1 - this.tossedFor / 0.4);

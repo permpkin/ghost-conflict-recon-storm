@@ -104,6 +104,8 @@ vehicles, and draw routes for them. Work in progress is kept in the browser unti
   so what you see is what can be hit. Cover reads `map.boxes` on every tick.
 - **Hits:** `shared/impact.ts` turns each hit into a push. Off-centre hits twist the torso, and shots
   follow the twisted gun. Enough push in a short time knocks a soldier down.
+- **Guns:** everyone carries a pistol besides their main weapon. `gunIn()` gives the one in hand, and
+  `Button.Sidearm` stays on while that is the pistol. AI draws it when caught close up with an empty weapon.
 - **Ragdoll:** `client/ragdoll.ts` shows the stumble, fall and get-up. It is visual only; the server
   decides who is down and for how long.
 - **Grenades:** `shared/grenade.ts` holds the fuse, blast, throw strength and bounces. The server flies each

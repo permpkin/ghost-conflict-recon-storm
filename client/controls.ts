@@ -14,6 +14,8 @@ export class Controls {
   yaw = 0;
   pitch = 0;
   stance: StanceId = Stance.Stand;
+  /** Pistol in hand. */
+  sidearm = false;
   zoom = 1;
   enabled = false;
   private readonly keys = new Set<string>();
@@ -104,6 +106,9 @@ export class Controls {
       case "KeyF":
         this.actions.orderKey("down");
         break;
+      case "KeyX":
+        this.sidearm = !this.sidearm;
+        break;
       case "Tab":
         this.actions.nextSoldier();
         break;
@@ -138,6 +143,7 @@ export class Controls {
         (this.firing ? Button.Fire : 0) |
         (this.aiming ? Button.Aim : 0) |
         (this.left ? Button.LeftShoulder : 0) |
+        (this.sidearm ? Button.Sidearm : 0) |
         held("ShiftLeft", Button.Sprint) |
         held("KeyR", Button.Reload) |
         held("KeyT", Button.Throw) |

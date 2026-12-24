@@ -21,13 +21,14 @@ import {
   DT,
   eyeHeight,
   gunDirection,
+  gunIn,
   has,
   Life,
   sideOf,
   RIDER_CAMERA_RISE,
   sightOrigin,
+  slotOf,
   Stance,
-  WEAPONS,
 } from "../shared/soldier";
 import { headingOf } from "../shared/quat";
 import { countFlats, isOverturned, seatPoint, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
@@ -199,6 +200,7 @@ function onOwn(state: OwnState | null): void {
   controls.yaw = state.yaw;
   controls.pitch = state.pitch;
   controls.stance = state.stance;
+  controls.sidearm = state.slot === 1;
 }
 
 const label = (id: number): string => {
@@ -220,7 +222,7 @@ function onEvents(events: GameEvent[]): void {
         }
         effects.shot(from, to, e.hit);
         for (const v of carViews) v.passed(from, to);
-        sceneryView.shot(from, to, e.hit, WEAPONS[roster(e.id)?.role ?? "assault"].damage);
+        sceneryView.shot(from, to, e.hit, gunOf(e.id).damage);
         break;
       }
       case "hit": {
@@ -295,9 +297,11 @@ function heardBreaking(what: "tyre" | "glass", at: THREE.Vector3): void {
   sound[what](distance, pan);
 }
 
+const gunOf = (id: number) => gunIn(roster(id)?.role ?? "assault", slotOf(states[id]?.buttons ?? 0));
+
 function playShot(id: number, at: THREE.Vector3): void {
   const { distance, pan } = heardAt(at);
-  sound.shot(roster(id)?.role ?? "assault", distance, pan);
+  sound.shot(slotOf(states[id]?.buttons ?? 0) === 1 ? "pistol" : (roster(id)?.role ?? "assault"), distance, pan);
 }
 
 // -- Frame loop ------------------------------------------------------------------
@@ -471,7 +475,7 @@ function frame(now: number): void {
   if (alive && car && ride.seat === 0) {
     placeChaseCamera(car, dt);
   } else if (alive) {
-    placeCamera(own, WEAPONS[roster(mine)?.role ?? "assault"].aimFov, dt);
+    placeCamera(own, gunIn(roster(mine)?.role ?? "assault", own.slot).aimFov, dt);
   } else {
     const focus = states.find((s, i) => roster(i)?.team === myTeam() && s.life !== Life.Dead);
     orbitCamera(focus?.x ?? 0, focus?.y ?? 6, focus?.z ?? 8, now);

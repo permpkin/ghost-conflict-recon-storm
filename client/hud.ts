@@ -1,5 +1,5 @@
 import type { Order, PlayerInfo, RosterEntry, SoldierRow, Team } from "../shared/protocol";
-import { type Body, Life, type LifeId, MAX_HP, type Role, WEAPONS } from "../shared/soldier";
+import { type Body, Life, type LifeId, gunIn, MAX_HP, type Role } from "../shared/soldier";
 import { find } from "./dom";
 import { mateColor } from "./orders";
 
@@ -33,6 +33,7 @@ export class Hud {
   private readonly weaponName = find("weapon-name");
   private readonly ammo = find("ammo");
   private readonly stance = find("stance");
+  private readonly stowed = find("stowed");
   private readonly grenades = find("grenades");
   private readonly ring = find<HTMLCanvasElement>("threat").getContext("2d")!;
   private cards = new Map<number, Card>();
@@ -100,11 +101,13 @@ export class Hud {
     if (!role || !body) {
       setText(this.ammo, "");
       setText(this.weaponName, "");
+      setText(this.stowed, "");
       setText(this.stance, "");
       setText(this.grenades, "");
       return;
     }
-    setText(this.weaponName, WEAPONS[role].name);
+    setText(this.weaponName, gunIn(role, body.slot).name);
+    setText(this.stowed, `X: ${gunIn(role, body.slot === 0 ? 1 : 0).name}`);
     setText(this.ammo, body.reloading > 0 ? "Reloading" : `${body.ammo} / ${body.reserve}`);
     setText(this.stance, STANCE[body.stance]);
     setText(this.grenades, `Grenades: ${body.grenades}`);

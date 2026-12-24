@@ -57,6 +57,7 @@ import {
   Life,
   type LifeId,
   MAX_HP,
+  gunIn,
   muzzlePosition,
   raySoldier,
   type Role,
@@ -69,7 +70,6 @@ import {
   type Target,
   TICK_RATE,
   WEAPON_RANGE,
-  WEAPONS,
   ZONE_DAMAGE,
 } from "./soldier";
 import { type Pose, seatPoint, type VehicleState } from "./vehicle";
@@ -649,7 +649,8 @@ export class World {
       this.tick,
     );
     // AI soldiers always keep one spare magazine, so a long fight can't stall with everyone empty.
-    b.reserve = Math.max(b.reserve, WEAPONS[s.role].magazine);
+    b.reserve = Math.max(b.reserve, gunIn(s.role, b.slot).magazine);
+    b.stowedReserve = Math.max(b.stowedReserve, gunIn(s.role, b.slot === 0 ? 1 : 0).magazine);
   }
 
   private applyInput(s: Soldier, input: Input, view: number): void {
@@ -742,7 +743,7 @@ export class World {
     });
     this.awareness.heard(s.team, muzzle, end);
     this.fleet.pierce(muzzle, dir, hit.t, vehicles);
-    const weapon = WEAPONS[s.role];
+    const weapon = gunIn(s.role, b.slot);
     // Standing at a window, the muzzle already pokes through it.
     this.breakGlass(eyePosition(b), muzzle, s);
     this.breakGlass(muzzle, end, s);
@@ -897,7 +898,7 @@ export class World {
       dir: [round(dir.x, 2), round(dir.y, 2), round(dir.z, 2)],
       force: round(force, 2),
     });
-    applyImpact(s.body, zone, push, WEAPONS[s.role].maxSpread);
+    applyImpact(s.body, zone, push, gunIn(s.role, s.body.slot).maxSpread);
     if (s.hp > 0) return;
     // Squad members can be revived. Garrison enemies can't.
     const dead = s.zone !== undefined;
@@ -906,7 +907,7 @@ export class World {
     s.useProgress = 0;
     this.fleet.eject(s);
     this.awareness.drop(s.id);
-    Object.assign(s.body, { vx: 0, vz: 0, buttons: 0, lean: 0, twist: 0, tilt: 0, stagger: 0, knock: 0, windup: 0, coverX: 0, coverZ: 0 });
+    Object.assign(s.body, { vx: 0, vz: 0, buttons: s.body.buttons & Button.Sidearm, lean: 0, twist: 0, tilt: 0, stagger: 0, knock: 0, windup: 0, coverX: 0, coverZ: 0 });
     this.events.push({ k: "down", id: s.id, by: by.id, dead, zone });
     this.count(s, "downs");
     if (by.team !== s.team) this.count(by, "kills");
@@ -1099,7 +1100,7 @@ const idleInput = (b: Body): Input => ({
   mz: 0,
   yaw: b.yaw,
   pitch: b.pitch,
-  buttons: b.buttons & Button.LeftShoulder,
+  buttons: b.buttons & (Button.LeftShoulder | Button.Sidearm),
   stance: b.stance,
 });
 

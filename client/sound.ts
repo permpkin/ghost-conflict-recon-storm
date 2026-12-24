@@ -6,7 +6,8 @@ interface Voice {
   gain: number;
 }
 
-const VOICE: Record<Role, Voice> = {
+const VOICE: Record<Role | "pistol", Voice> = {
+  pistol: { tone: 2100, length: 0.11, gain: 0.24 },
   assault: { tone: 1500, length: 0.16, gain: 0.32 },
   medic: { tone: 1900, length: 0.13, gain: 0.28 },
   gunner: { tone: 1050, length: 0.18, gain: 0.36 },
@@ -62,8 +63,8 @@ export class Sound {
   }
 
   /** `pan` runs from -1 (left) to 1 (right). */
-  shot(role: Role, distance: number, pan: number): void {
-    this.burst(VOICE[role], distance, pan);
+  shot(gun: Role | "pistol", distance: number, pan: number): void {
+    this.burst(VOICE[gun], distance, pan);
   }
 
   explosion(distance: number, pan: number): void {

@@ -20,7 +20,7 @@ import {
 import { headingOf } from "./quat";
 import { joinRoute, type Leg, nextLeg } from "./route";
 import type { Area } from "./scenery";
-import { bodyPoints, Button, eyePosition, type Input, Life, Stance, type StanceId } from "./soldier";
+import { bodyPoints, Button, eyePosition, type Input, Life, slotOf, Stance, type StanceId } from "./soldier";
 import { isOverturned, outline, type Pose, rayVehicle, VEHICLE_KINDS, type VehicleKind, VEHICLES } from "./vehicle";
 
 /** The AI thinks ten times a second. The server repeats the last input in between. */
@@ -40,6 +40,8 @@ interface Unit extends RosterEntry {
   /** Player steering this soldier, or 0. */
   human: number;
   reloading: boolean;
+  /** Holding the pistol. */
+  sidearm: boolean;
   lean: number;
   knock: number;
   fall: number;
@@ -103,6 +105,9 @@ interface Brain {
   wentBy: Leg | null;
   /** Last place on the route. Alerted soldiers don't stray far from it. */
   post: Point | null;
+  /** Pistol in hand, and the earliest time to draw it again. */
+  sidearm: boolean;
+  nextDrawAt: number;
   wobble: number;
   /** Last press of the get in or out key, which needs a release in between. */
   rideAt: number;
@@ -125,6 +130,7 @@ const SQUAD: Skill = { sight: 75, reaction: 0.45, error: 0.014 };
 const GARRISON: Skill = { sight: 62, reaction: 1.2, error: 0.037 };
 const FIELD_OF_VIEW = 1.15;
 const HEARING = 48;
+const PISTOL_RANGE = 14;
 const LEAD_MEMORY = 14;
 /** How long to stay in cover, looking out now and then, after losing sight of the enemy. */
 const COVER_PATIENCE = 6;
@@ -223,6 +229,7 @@ export class AiDirector {
       hp: r[9],
       human: r[10],
       reloading: r[11] === 1,
+      sidearm: slotOf(r[8]) === 1,
       lean: r[13],
       knock: r[17],
       fall: r[18],
@@ -241,6 +248,8 @@ export class AiDirector {
       const b = this.brainOf(u);
       if (u.zone) this.recall(b, known.get(u.id));
       const input = this.control(u, given.get(u.id) ?? NO_ORDER);
+      this.pickGun(u, b);
+      if (b.sidearm) input.buttons |= Button.Sidearm;
       out.push({ id: u.id, input, sees: b.seenAt === this.now ? b.target : null });
     }
     return out;
@@ -295,6 +304,8 @@ export class AiDirector {
         leg: null,
         wentBy: null,
         post: null,
+        sidearm: false,
+        nextDrawAt: 0,
         wobble: this.random() * 100,
         rideAt: -Infinity,
         waitUntil: 0,
@@ -584,6 +595,23 @@ export class AiDirector {
     return false;
   }
 
+  /**
+   * Draw the pistol when an enemy is close and the main weapon is empty, or is a sniper rifle. Not from cover,
+   * where there is time to reload. Put it away when it runs dry or the enemy is gone.
+   */
+  private pickGun(u: Unit, b: Brain): void {
+    const foe = b.target === null ? undefined : this.units[b.target];
+    const d = foe ? distance2d(u, foe) : Infinity;
+    if (b.sidearm) {
+      const dry = u.sidearm && u.reloading;
+      if (!dry && (d < PISTOL_RANGE * 1.5 || this.now - b.seenAt < 1.5)) return;
+      b.sidearm = false;
+      b.nextDrawAt = this.now + (dry ? 9 : 2);
+    } else if (this.now > b.nextDrawAt && d < PISTOL_RANGE && !b.settled && (u.reloading || u.role === "sniper")) {
+      b.sidearm = true;
+    }
+  }
+
   // -- Behaviours ------------------------------------------------------------
 
   private fight(u: Unit, b: Brain, enemy: Unit, skill: Skill, order: Command): Input {
@@ -597,7 +625,7 @@ export class AiDirector {
     aim.pitch += Math.sin(this.now * 3.1 + b.wobble * 2) * wobble * 0.7;
 
     if (this.now > b.burstUntil && this.now > b.nextBurstAt) {
-      const long = u.role === "gunner" ? 1.3 : u.role === "sniper" ? 0.15 : 0.45;
+      const long = u.sidearm ? 0.6 : u.role === "gunner" ? 1.3 : u.role === "sniper" ? 0.15 : 0.45;
       b.burstUntil = this.now + long * (0.7 + this.random() * 0.6);
       b.nextBurstAt = b.burstUntil + 0.35 + this.random() * 0.6 + d * 0.008;
       if (b.cover && this.random() < 0.45) b.duckUntil = b.nextBurstAt;
