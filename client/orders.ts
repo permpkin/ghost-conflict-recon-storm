@@ -5,6 +5,7 @@ import { distance2d, pointAlong, type Vec3 } from "../shared/math";
 import { type Mark, ORDERS, type Station } from "../shared/protocol";
 import { eyeHeight, Life } from "../shared/soldier";
 import type { GroundPaths } from "./ground-paths";
+import { type LabelBox, stackLabel } from "./label-stack";
 import type { Connection } from "./net";
 import type { SoldierState } from "./soldier-view";
 import { instruction, isManned, lobs, type Offer, offerInSight, placeOf, type Surroundings } from "./stations";
@@ -366,7 +367,7 @@ class TagLayer {
 
   show(tags: Tag[], camera?: THREE.PerspectiveCamera): void {
     const live = new Set<string>();
-    const taken: { x: number; y: number; w: number; h: number }[] = [];
+    const taken: LabelBox[] = [];
     for (const tag of tags) {
       const p = new THREE.Vector3(tag.at.x, tag.at.y, tag.at.z).project(camera!);
       if (p.z > 1) continue;
@@ -383,13 +384,7 @@ class TagLayer {
       let y = Math.min(innerHeight - 20, Math.max(56, ((1 - p.y) / 2) * innerHeight));
       if (tag.kind) {
         const box = { x, y, w: node.width, h: node.height };
-        const clash = () => taken.find((o) => Math.abs(o.x - x) < (o.w + box.w) / 2 && box.y > o.y - o.h && o.y > box.y - box.h);
-        // Stack upwards, or downwards from the pin when that would leave the screen.
-        for (let hit = clash(); hit; hit = clash()) box.y = hit.y - hit.h;
-        if (box.y - box.h < 0) {
-          box.y = y;
-          for (let hit = clash(); hit; hit = clash()) box.y = hit.y + box.h;
-        }
+        box.y = stackLabel(box, taken);
         taken.push(box);
         y = box.y;
       }
