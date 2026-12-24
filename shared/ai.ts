@@ -4,7 +4,7 @@ import { Dive, type DiveKind } from "./dive";
 import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
 import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } from "./grenade";
 import { type Emplacement, KIT_KINDS, KITS, lobAim, REACH } from "./kits";
-import { type GameMap, hasLineOfSight, type Route } from "./map";
+import { type GameMap, hasLineOfSight, type Route, standingHeight } from "./map";
 import { aimAngles, angleDelta, clamp, distance2d, headingTo, lerp, type Vec3 } from "./math";
 import { NavGrid, type Point } from "./nav";
 import { type Command, followOrder } from "./orders";
@@ -543,7 +543,7 @@ export class AiDirector {
     b.settled = false;
     b.pushUntil = 0;
     // Take the last steps carefully, already looking the right way. After that only move when pushed off the spot.
-    const nook = this.restNook(u, b, order, post, order.yaw);
+    const nook = this.restNook(u, b, order, order, order.yaw);
     const spot = nook ?? post;
     const closing = distance2d(u, spot) > (nook ? NOOK_REACH : b.goal ? 0.3 : 0.9);
     if (!closing) {
@@ -1132,7 +1132,7 @@ export class AiDirector {
   /** Where a soldier sent to a marker ends up: in cover when there is some beside it. */
   private stationOf(u: Unit, b: Brain, order: Command): Point {
     const post = this.postOf(u, order);
-    return this.restNook(u, b, order, post, order.yaw) ?? post;
+    return this.restNook(u, b, order, order, order.yaw) ?? post;
   }
 
   /** Cover beside a place to wait, on the side away from `yaw`. */
@@ -1141,7 +1141,7 @@ export class AiDirector {
     const key = `${order.kind} ${order.kind === "hold" ? "" : `${at.x.toFixed(0)} ${at.z.toFixed(0)} ${yaw?.toFixed(1)}`}`;
     if (b.rest?.key === key && this.now < b.rest.until) return b.rest.nook;
     const kept = b.rest?.key === key ? b.rest.nook : null;
-    b.rest = { key, until: this.now + 3, nook: this.nookNear(u, kept ?? at, yaw) };
+    b.rest = { key, until: this.now + 3, nook: kept && this.stillStands(u, kept) ? kept : this.nookNear(u, at, yaw) };
     return b.rest.nook;
   }
 
@@ -1152,7 +1152,7 @@ export class AiDirector {
     const first = coverSpot(this.map, at, from, NOOK_SEARCH, cars);
     if (!first) return null;
     // Leave places that are taken, and settle beside them.
-    for (const step of [0, 1.1, -1.1]) {
+    for (const step of [0, 1.1, -1.1, 2.2, -2.2, 3.3, -3.3]) {
       const aim = { x: first.x - first.nz * step, z: first.z + first.nx * step };
       const spot = step === 0 ? first : coverSpot(this.map, aim, from, 0.5, cars);
       if (!spot || this.isTaken(u, spot) || !this.nav.nearestOpen(spot, 1)) continue;
@@ -1160,6 +1160,13 @@ export class AiDirector {
       return { x: spot.x, z: spot.z, peek: spot.top < OVER_TOP ? "over" : 1, tall: spot.top >= STAND_TOP };
     }
     return null;
+  }
+
+  /** Whether the cover at a place somebody picked earlier hasn't broken or driven off. */
+  private stillStands(u: Unit, { x, z, tall, peek }: Nook): boolean {
+    const at = { x, y: standingHeight(this.map, x, z, u.y), z };
+    const face = findFace(solidsNear(this.map, at, 1.5, this.parkedCovers()), at, 0.3);
+    return face !== null && face.top >= STAND_TOP === tall && face.top < OVER_TOP === (peek === "over");
   }
 
   private isTaken(u: Unit, p: Point): boolean {
@@ -1334,7 +1341,7 @@ export class AiDirector {
       return this.advance(u, b, patient, {});
     }
     if (stay) {
-      const nook = this.restNook(u, b, order, order.kind === "go" ? this.postOf(u, order) : u, order.yaw);
+      const nook = this.restNook(u, b, order, order.kind === "go" ? order : u, order.yaw);
       const post = nook ?? (order.kind === "go" ? this.postOf(u, order) : null);
       const gap = post ? distance2d(u, post) : 0;
       if (nook && gap < 1.5 && gap > NOOK_REACH) {

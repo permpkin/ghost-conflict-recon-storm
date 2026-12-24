@@ -255,13 +255,13 @@ describe("teammates and cover", () => {
 
   it("lock on beside the marker, each in a place of their own", () => {
     const mates = send(null);
-    expect(mates.filter((s) => s.body.cover !== Cover.None).length).toBeGreaterThanOrEqual(2);
+    expect(mates.map((s) => s.body.cover)).toEqual([Cover.Low, Cover.Low, Cover.Low]);
     for (const a of mates) for (const b of mates) if (a !== b) expect(Math.hypot(a.body.x - b.body.x, a.body.z - b.body.z)).toBeGreaterThan(0.6);
   });
 
   it("look out the way they were told to watch", () => {
     const watching = send(0).filter((s) => s.body.cover !== Cover.None);
-    expect(watching.length).toBeGreaterThanOrEqual(2);
+    expect(watching.length).toBe(3);
     for (const s of watching) {
       expect(s.body.peek).not.toBe(0);
       expect(Math.abs(Math.sin(s.body.yaw))).toBeLessThan(0.1);

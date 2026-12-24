@@ -145,7 +145,10 @@ export class CoverMove {
       const [sin, cos] = [Math.sin(raw.yaw), Math.cos(raw.yaw)];
       const len = Math.max(1, Math.hypot(raw.mx, raw.mz));
       const into = ((raw.mx * cos - raw.mz * sin) * body.coverX + (-raw.mx * sin - raw.mz * cos) * body.coverZ) / len;
-      this.pulling = into < -0.85 ? this.pulling + DT : 0;
+      // Straight back from what they are looking at counts too, for a tree seen at an angle.
+      const facing = -sin * body.coverX - cos * body.coverZ;
+      const back = into < -0.85 || (raw.mz < 0 && raw.mx === 0 && facing > 0.5);
+      this.pulling = back ? this.pulling + DT : 0;
       if (raw.stance === Stance.Prone || isSprinting({ ...raw, stance: Stance.Stand }) || this.pulling > PULL_AWAY) this.wanted = false;
     }
     if (this.locked && !this.run && (!held || !this.wanted)) {

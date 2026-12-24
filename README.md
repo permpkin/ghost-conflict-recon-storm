@@ -118,7 +118,10 @@ vehicles, and draw routes for them. Work in progress is kept in the browser unti
 ## Characters
 
 - **Lean and cover:** `shared/soldier.ts` and `shared/cover.ts` move the real eye, muzzle and hitboxes,
-  so what you see is what can be hit. Cover reads `map.boxes` on every tick.
+  so what you see is what can be hit. Cover is worked out on every tick from what still stands, parked vehicles included.
+- **Taking cover:** `client/cover-move.ts` marks the spot in reach and runs the soldier there on Space, by sending normal
+  movement inputs. `Button.Cover` then stays on for as long as the soldier wants to be locked, and `stepBody` keeps them
+  against the cover, head down, until they aim or fire. AI soldiers use the same button.
 - **Hits:** `shared/impact.ts` turns each hit into a push. Off-centre hits twist the torso, and shots
   follow the twisted gun. Enough push in a short time knocks a soldier down.
 - **Guns:** everyone carries a pistol besides their main weapon. `gunIn()` gives the one in hand, and
