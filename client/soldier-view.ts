@@ -243,6 +243,11 @@ export class SoldierView {
     this.ragdoll.update(dt, condition, this.pose, this.weapon, this.gun.muzzle, this.group);
   }
 
+  /** Heading of the weapon in the world. */
+  gunTurn(): THREE.Quaternion {
+    return this.group.quaternion.clone().multiply(this.weapon.quaternion);
+  }
+
   /** Draw the pose, after the physics has had its say. */
   settle(): void {
     if (!this.group.visible) return;

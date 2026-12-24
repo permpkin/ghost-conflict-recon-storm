@@ -75,9 +75,13 @@ export class Ragdoll implements Actor {
   /** 1 is fully in control of the pose, 0 is entirely up to the physics. */
   private control = 1;
   private readonly root = new THREE.Vector3();
+  /** Speed of the server's soldier over the ground. */
+  private readonly pace = new THREE.Vector3();
   /** Seconds since the mood last changed, and since losing their feet. */
   private since = 0;
   private down = 0;
+  /** Seconds since the last hit. */
+  private ago = 0;
   private quiet = 0;
   private readonly pending: Wound[] = [];
   /** The place that hurts, and the hand that goes to it. */
@@ -89,6 +93,8 @@ export class Ragdoll implements Actor {
   /** The foot being moved to catch the weight. */
   private stepping: { foot: Side; t: number; from: V3; to: V3 } | null = null;
   private lastFoot: Side = "L";
+  /** Where each foot stands while stumbling. */
+  private stood: Record<Side, V3> | null = null;
   /** Hands that have met the ground or a wall, and for how long. */
   private readonly braced: Record<Side, number> = { R: 0, L: 0 };
   private landed = false;
@@ -132,6 +138,10 @@ export class Ragdoll implements Actor {
     const { mood } = condition;
     const was = this.condition.mood;
     this.condition = { ...condition };
+    if (this.tracked && dt > 0) {
+      const now = flat(group.position.clone().sub(this.root)).divideScalar(dt).clampLength(0, 12);
+      this.pace.lerp(now, 1 - Math.exp(-20 * dt));
+    } else this.pace.set(0, 0, 0);
     this.root.copy(group.position);
     this.muzzle = muzzle;
     // Someone first seen lying down is not falling now.
@@ -259,6 +269,7 @@ export class Ragdoll implements Actor {
     this.skeleton = null;
     this.sore = null;
     this.stepping = null;
+    this.stood = null;
     this.physics.actors.delete(this);
   }
 
@@ -321,9 +332,11 @@ export class Ragdoll implements Actor {
     if (!s) return;
     this.since += STEP;
     this.down += STEP;
+    this.ago += STEP;
     this.age += STEP;
     s.read();
     s.relax();
+    s.pace.copy(this.pace);
     for (const w of this.pending.splice(0)) this.strike(s, w);
     const { mood } = this.condition;
     if (mood === "steady") this.absorb(s);
@@ -337,6 +350,7 @@ export class Ragdoll implements Actor {
 
   /** Put the bullet's push into the part it hit. */
   private strike(s: Skeleton, { zone, at, dir, force }: Wound): void {
+    this.ago = 0;
     // A heavy blow or a headshot leaves little to fight with.
     const head = zone === "head";
     this.fight = Math.min(this.fight, head ? 0 : clamp(0.72 - 0.17 * force, 0.1, 0.6));
@@ -386,22 +400,23 @@ export class Ragdoll implements Actor {
     }
     // The hips give way a little and the feet hurry after them.
     const sway = flat(s.parts.hips.p.clone().sub(this.anim.hips.p));
-    s.pin("hips", this.anim.hips, 5 + 15 * c, 22 + 78 * c);
+    // Shots land where the server has them, so the further off they are the harder they are held.
+    const astray = Math.max(0, sway.length() - 0.15);
+    s.pin("hips", this.anim.hips, 5 + 15 * c + 12 * astray, 22 + 78 * c + 120 * astray);
+    // The legs give, but not all the way.
+    const sag = this.anim.hips.p.y - s.parts.hips.p.y - 0.06;
+    if (sag > 0) s.carry(new THREE.Vector3(0, clamp(sag * 160 - s.parts.hips.v.y * 8, 0, 18) * STEP, 0));
     s.pin("chest", this.anim.chest, 2 + 18 * c * c, 8 + 94 * c * c, 0.25 + 0.75 * c);
     s.pin("head", this.anim.head, 4 + 14 * c * c, 14 + 80 * c * c, 0.4);
-    const lead = sway.clone().addScaledVector(flat(s.parts.hips.v.clone().sub(this.speeds.hips.v)), 0.12);
+    const stumble = this.stumble(s, c);
     for (const k of SIDES) {
-      const to = { p: this.anim[`foot${k}`].p.clone(), q: this.anim[`foot${k}`].q };
-      if (lead.length() > 0.05) {
-        // One foot at a time, so the step reads as a stumble and not a slide.
-        const phase = clamp(this.since * 4 - (k === this.condition.hand ? 0 : 0.5), 0, 1);
-        to.p.addScaledVector(lead, phase * (1 - c));
-        to.p.y += Math.sin(phase * Math.PI) * 0.07 * (1 - c);
-      }
-      s.pin(`foot${k}`, to, 24, 160, 1);
+      const foot = this.anim[`foot${k}`];
+      const place = stumble[k];
+      if (place && c < 0.6) this.reachFoot(s, k, place, 1);
+      s.pin(`foot${k}`, place ? { p: place.lerp(foot.p, THREE.MathUtils.smoothstep(c, 0.45, 0.9)), q: foot.q } : foot, 24, 160, 1);
       s.pin(`fore${k}`, this.anim[`fore${k}`], 16 * c * c, 100 * c * c, c * c);
     }
-    if (s.gun) s.pin("gun", this.grip, 6 + 14 * c * c, 12 + 88 * c * c);
+    if (s.gun) this.carryGun(s, c);
     // Throw the free arm out against the lean, or grab the place that hurts.
     const free: Side = this.condition.hand === "R" ? "L" : "R";
     if (c < 0.55) {
@@ -409,6 +424,60 @@ export class Ragdoll implements Actor {
       if (this.sore?.hand === free && c < 0.5) this.clutch(s, 0.85);
       else if (over.length() > 0.08) this.flail(s, free, over.normalize(), 0.5);
     }
+  }
+
+  /**
+   * Where the feet go while catching a hit on the spot: both stay where they stand until the weight has moved off
+   * them, then one at a time steps past it. Someone who is on the move just keeps going.
+   */
+  private stumble(s: Skeleton, c: number): Partial<Record<Side, V3>> {
+    // Pushed along by the hit at first, so walking only shows once that has worn off.
+    const walking = this.pace.length() > (this.ago > 0.35 ? 0.5 : 2.2);
+    const standing = this.anim.hips.p.y - this.anim.footR.p.y > 0.6;
+    if (c > 0.9 || walking || !standing) {
+      this.stood = this.stepping = null;
+      return {};
+    }
+    const { hips } = s.parts;
+    this.stood ??= { R: s.parts.footR.p.clone(), L: s.parts.footL.p.clone() };
+    const { stood } = this;
+    const going = flat(hips.v.clone());
+    const middle = flat(stood.R.clone().add(stood.L).multiplyScalar(0.5));
+    const ahead = flat(hips.p.clone()).addScaledVector(going, 0.3);
+    const off = ahead.clone().sub(middle);
+    if (!this.stepping && c < 0.45 && off.length() > 0.12) {
+      // The foot left furthest behind goes first.
+      const behind = (k: Side) => flat(stood[k].clone()).sub(middle).dot(off);
+      const foot: Side = this.lastFoot === "R" || (this.ago < 0.25 && behind("L") < behind("R")) ? "L" : "R";
+      const out = new THREE.Vector3(foot === "R" ? 0.12 : -0.12, 0, 0).applyQuaternion(hips.q);
+      const to = flat(ahead.clone().add(out)).addScaledVector(off.normalize(), 0.16).sub(flat(stood[foot].clone())).clampLength(0, 0.6);
+      this.stepping = { foot, t: 0, from: stood[foot].clone(), to: to.add(flat(stood[foot].clone())) };
+    }
+    if (!this.stepping) return { R: stood.R.clone(), L: stood.L.clone() };
+    const step = this.stepping;
+    step.t = Math.min(1, step.t + STEP / 0.22);
+    const at = step.from.clone().lerp(step.to, step.t);
+    at.y = this.floorAt(at.clone().setY(hips.p.y)) + LEG.ankle + Math.sin(step.t * Math.PI) * 0.14;
+    stood[step.foot].copy(at);
+    if (step.t >= 1) {
+      this.lastFoot = step.foot;
+      this.stepping = null;
+    }
+    return { R: stood.R.clone(), L: stood.L.clone() };
+  }
+
+  /** The weapon moves with the shoulders, and its weight drags the barrel down while the grip on it is weak. */
+  private carryGun(s: Skeleton, c: number): void {
+    const { chest } = s.parts;
+    const rest = this.anim.chest.q.clone().invert();
+    const moved = chest.q.clone().multiply(rest);
+    // Only part of the torso's turn, because the arms are loose and the eyes stay on the target.
+    const share = new THREE.Quaternion().slerp(moved, 0.2);
+    const p = this.grip.p.clone().sub(this.anim.chest.p).applyQuaternion(share).add(chest.p);
+    const side = X.clone().applyQuaternion(this.grip.q);
+    const droop = new THREE.Quaternion().setFromAxisAngle(side, -0.5 * (1 - c * c));
+    p.y -= 0.12 * (1 - c);
+    s.pin("gun", { p, q: droop.multiply(share).multiply(this.grip.q) }, 14 + 6 * c, 45 + 55 * c * c, 4);
   }
 
   // -- Falling ---------------------------------------------------------------------
@@ -610,16 +679,27 @@ export class Ragdoll implements Actor {
 
   /** Keep the hips where the server has the soldier, evenly over the whole body so that it doesn't look pulled. */
   private steer(s: Skeleton, drift: V3): void {
+    const go = aimDirection(this.condition.fall, 0);
     const off = flat(this.root.clone().sub(s.parts.hips.p));
     const wounded = this.condition.mood === "wounded";
-    // The badly wounded may end up anywhere within arm's reach of a rescuer.
-    if (wounded) off.setLength(Math.max(0, off.length() - 0.45));
-    // Being far off matters more than looking natural, because shots land where the server has them.
-    const urgent = Math.max(0, off.length() - 0.6) * 45;
+    if (wounded) {
+      // They can't be shot, only revived, so anywhere within arm's reach of a rescuer will do. Thrown further than
+      // that they come to a stop, and drag themselves back once they have landed.
+      const far = off.length() - 0.45;
+      if (far <= 0) return;
+      const back = off.setLength(Math.min(this.landed ? 1.8 : 4, far * 3)).sub(flat(drift.clone())).multiplyScalar(6);
+      s.carry(back.clampLength(0, 12 + far * 12).multiplyScalar(STEP));
+      return;
+    }
+    // The spine curls as it lands, so the hips sit back a little for the chest to be where it should.
+    off.addScaledVector(new THREE.Vector3(go.x, 0, go.z), -0.12);
+    // Anyone else can still be shot, so a body thrown by a blast slows down with the server's and doesn't sail past it.
+    const urgent = Math.max(0, off.length() - 0.2) * 45;
     const rate = 4.5;
-    const pull = off.multiplyScalar(rate * rate).addScaledVector(flat(drift.clone()), wounded ? 0 : -rate * 0.8);
-    s.carry(pull.clampLength(0, (this.landed ? 9 : 6) + urgent).multiplyScalar(STEP));
-    if (wounded || this.landed) return;
+    const pull = off.multiplyScalar(rate * rate);
+    pull.addScaledVector(flat(this.pace.clone().sub(drift)), rate * 1.4);
+    s.carry(pull.clampLength(0, (this.landed ? 9 : 12) + urgent).multiplyScalar(STEP));
+    if (this.landed) return;
     // Lie along the line the server uses for hits. Turning about the vertical is all it takes.
     const spine = flat(s.parts.head.p.clone().sub(s.parts.hips.p));
     if (spine.length() < 0.25) return;

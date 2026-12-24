@@ -53,7 +53,9 @@ async function stage(x = 0, z = 64) {
   };
   for (let i = 0; i < 20; i++) step();
   const height = (n: Parameters<typeof bone>[0]) => bone(n).y - terrainHeight(map, bone(n).x, bone(n).z);
-  return { physics, body, view, step, hit, bone, height };
+  /** How far the barrel points above level, in radians. */
+  const barrel = () => Math.asin(new THREE.Vector3(0, 0, -1).applyQuaternion(view.gunTurn()).y);
+  return { physics, body, view, step, hit, bone, height, barrel };
 }
 
 const sniper = (dir: Blow["dir"]): Blow => ({ zone: "body", at: [0.05, 1.3], dir, force: 2.8 });
@@ -111,6 +113,33 @@ describe("falling bodies", () => {
       lowest = Math.min(lowest, s.height("head"));
     }
     expect(lowest).toBeGreaterThan(1.2);
+  });
+
+  it("visibly reel from one rifle round with the barrel kept down", async () => {
+    const s = await stage();
+    const lean = () => Math.abs(s.bone("head").z - s.body.z);
+    const before = lean();
+    s.hit({ zone: "body", at: [0, 1.35], dir: [0, 0, 1], force: 1 });
+    let [most, highest] = [0, -Infinity];
+    for (let i = 0; i < 60; i++) {
+      s.step();
+      most = Math.max(most, lean() - before);
+      highest = Math.max(highest, s.barrel());
+    }
+    expect(most).toBeGreaterThan(0.12);
+    expect(highest).toBeLessThan(0.25);
+  });
+
+  it("stay near the hitboxes all the way through a big blast", async () => {
+    for (const angle of [0.4, 2.1, 4]) {
+      const s = await stage();
+      s.hit({ zone: "body", at: [0, 1], dir: [Math.sin(angle) * 0.9, 0.44, Math.cos(angle) * 0.9], force: 5 });
+      for (let i = 0; i < 170; i++) {
+        s.step();
+        expect(s.bone("chest").distanceTo(new THREE.Vector3().copy(bodyPoints({ ...s.body }).chest))).toBeLessThan(0.95);
+      }
+      s.physics.dispose();
+    }
   });
 
   it("stop costing anything once dead and still, until something explodes beside them", async () => {

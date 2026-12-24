@@ -16,13 +16,17 @@ const BALANCE_COST: Record<HitZone, number> = { head: 0.45, body: 0.4, legs: 0.6
 
 export const isKnockedDown = (b: { knock: number }) => b.knock > 0;
 
-/** Seconds a fall takes, on average. The bodies people see are simulated, so each one differs a little. */
-const FALL_TIME = 0.65;
+/**
+ * When a fall begins to drop, and seconds it then takes. Measured as the average of the simulated bodies people see,
+ * which each differ a little.
+ */
+const FALL_DELAY = 0.15;
+const FALL_TIME = 0.75;
 
 /** How far down a knocked-down soldier is, from 0 on their feet to 1 lying flat. */
 export function lyingShare(knock: number): number {
   if (knock < RISE_TIME) return clamp(knock / (RISE_TIME * 0.9), 0, 1);
-  const t = clamp((LIE_TIME + RISE_TIME - knock) / FALL_TIME, 0, 1);
+  const t = clamp((LIE_TIME + RISE_TIME - knock - FALL_DELAY) / FALL_TIME, 0, 1);
   return t * t * (3 - 2 * t);
 }
 

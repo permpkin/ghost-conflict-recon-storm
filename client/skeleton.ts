@@ -412,13 +412,16 @@ export class Skeleton {
     return vectorTurn(new THREE.Vector3(x, 0, z)).multiply(spin.setFromAxisAngle(new THREE.Vector3(0, 1, 0), y)).multiply(rest);
   }
 
+  /** How fast the place that `pin` pulls toward is itself moving. */
+  readonly pace = new THREE.Vector3();
+
   /** Pull a part toward a place and heading in the world, with at most `most` metres per second squared. */
   pin(n: PartName | "gun", to: Joint, speed: number, most: number, turn = 1): void {
     const part = n === "gun" ? this.gun! : this.parts[n];
     const k = speed * speed;
     const d = 2 * speed;
     const soft = STEP / (1 + d * STEP + k * STEP * STEP);
-    const origin = part.velocityAt(part.p);
+    const origin = part.velocityAt(part.p).sub(this.pace);
     const dv = to.p.clone().sub(part.p).multiplyScalar(k).addScaledVector(origin, -(d + k * STEP)).multiplyScalar(soft);
     dv.clampLength(0, most * STEP);
     part.push.addScaledVector(dv, part.mass);
