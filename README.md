@@ -25,6 +25,21 @@ terminals and open http://localhost:5173.
 | `npm run test:online` | Real connections, accounts, public matches and maps against a running local server |
 | `npm run typecheck` | Client, shared and Worker code |
 
+## Original Ghost Recon models
+
+If you own Ghost Recon (2001), the game can show its soldiers, weapons, animations, trees and grass.
+
+1. Copy the game's `Data` folder to `TEMP_DATA` and its `Mods` folder to `TEMP_MODS`, both next to this file.
+2. Run `npm run convert`. It writes to `.local/assets` and needs repeating only when the lists below change.
+3. Run `npm start` and reload the page. `npm run dev` shows them too.
+
+- **They stay on your computer.** The files belong to Ubisoft. Git ignores both folders and `.local/`, and only `npm start`
+  and `npm run dev` ever ask for them. `npm run build` and `npm run deploy` write `dist/`, which never contains them,
+  so the public game keeps its own look.
+- **Which ones are used** is listed in `client/model-list.ts` and `client/motion-list.ts`.
+- **Without them**, or for anything missing, everything keeps its own look. Palms and vehicles always do.
+- `tools/ghost-recon/` reads the original formats: `.chr`, `.qob`, `.pob` and `.map` models, `.bmf` motions and `.rsb` textures.
+
 ## How it works
 
 - `shared/` holds the game rules. The server and the client run the same code.

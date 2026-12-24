@@ -55,7 +55,10 @@ import { ALERT } from "../shared/awareness";
 import { surfaceAt } from "../shared/surface";
 import { footNoise, isHidden, lightAt, STEALTH, visibility } from "../shared/stealth";
 import { EnemySigns } from "./enemy-signs";
+import { AT_HOME } from "./local-files";
 import { fetchMap, fillMapMenu, reportMap } from "./maps";
+import { loadMotions } from "./motion";
+import { loadOriginals } from "./originals";
 import { buildScene, disposeScene, moveSun } from "./scene";
 import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
@@ -80,6 +83,9 @@ const camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.08, 900);
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
+
+// Before anything can react to input or draw.
+if (AT_HOME) await Promise.all([loadOriginals(), loadMotions()]);
 
 const hud = new Hud();
 const sound = new Sound();

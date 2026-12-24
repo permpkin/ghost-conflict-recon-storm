@@ -9,7 +9,9 @@ import { Button, gunIn, has, Life, type LifeId, type Slot, sideOf, slotOf, Stanc
 import { pointBone, solveLimb } from "./limb";
 import type { Physics } from "./physics";
 import { type Mood, Ragdoll, type Wound } from "./ragdoll";
-import { ARM, boneOffset, type BoneName, createPose, createRig, createWeapon, type GunModel, type Joint, LEG, type Pose, type Rig } from "./rig";
+import { Frame, motions } from "./motion";
+import type { GaitName } from "./motion-list";
+import { ARM, boneOffset, type BoneName, createPose, createRig, createWeapon, type GunModel, HAND_IN_HAND, HAND_ON_GUN, type Joint, LEG, type Pose, type Rig } from "./rig";
 import { STEERING_WHEEL } from "./vehicle-view";
 
 export interface SoldierState {
@@ -83,6 +85,7 @@ interface Foot {
 export class SoldierView {
   readonly group = new THREE.Group();
   private readonly rig: Rig;
+  private readonly hostile: boolean;
   private readonly pose: Pose = createPose();
   /** Main weapon and pistol. */
   private readonly guns: readonly [GunModel, GunModel];
@@ -119,6 +122,15 @@ export class SoldierView {
   private dive: DivePose & { kind: DiveKind; share: number; progress: number } = { ...divePose(Dive.Roll, 0), kind: Dive.None, share: 0, progress: 0 };
   private readonly ragdoll: Ragdoll;
   private breath = Math.random() * 10;
+  /** How much recorded motion decides, and how much each way of moving counts within it. */
+  private acted = 0;
+  private readonly gaits: Record<GaitName, number> = { stand: 0, enemy: 0, crouch: 0, prone: 0 };
+  /** The recorded moment: standing still, on the move, and the two combined. */
+  private readonly idle = new Frame();
+  private readonly walk = new Frame();
+  private readonly act = new Frame();
+  private moving = 0;
+  private reloadedFor = 0;
 
   constructor(
     readonly info: RosterEntry,
@@ -126,7 +138,7 @@ export class SoldierView {
     physics: Physics,
     versus: boolean,
   ) {
-    const hostile = info.team === 1 && !versus;
+    const hostile = (this.hostile = info.team === 1 && !versus);
     this.rig = createRig({
       camo: hostile ? "hostile" : info.team === 1 ? "red" : "squad",
       skin: hostile ? 0x9b6f4c : 0xb98a68,
@@ -159,7 +171,7 @@ export class SoldierView {
   /** Free what isn't shared with other soldiers. */
   dispose(): void {
     this.ragdoll.reset();
-    this.rig.mesh.skeleton.dispose();
+    this.rig.mesh.traverse((o) => o instanceof THREE.SkinnedMesh && o.skeleton.dispose());
     for (const { model } of this.guns) model.traverse((o) => o instanceof THREE.Mesh && (o.geometry as THREE.BufferGeometry).dispose());
   }
 
@@ -195,7 +207,7 @@ export class SoldierView {
   }
 
   muzzleWorld(out = new THREE.Vector3()): THREE.Vector3 {
-    out.set(0, 0.065, this.gun.muzzle).applyQuaternion(this.weapon.quaternion).add(this.weapon.position);
+    out.set(0, this.gun.rise, this.gun.muzzle).applyQuaternion(this.weapon.quaternion).add(this.weapon.position);
     return this.group.localToWorld(out);
   }
 
@@ -234,12 +246,15 @@ export class SoldierView {
     this.easeShape(dt, s, speed, sprint);
     this.tucked = damp(this.tucked, this.tuckOf(s), 9, dt);
 
+    this.reloadedFor = s.reloading ? this.reloadedFor + dt : 0;
+    this.stepMotion(dt, s, speed);
     this.stepFeet(dt, s, speed);
     this.poseTorso(s);
+    this.actTorso(s);
     this.poseDive();
     this.poseLegs(s);
     this.poseWeapon(s);
-    this.poseArms();
+    this.poseArms(s);
     if (s.ride) {
       this.ragdoll.sit(dt, this.pose, this.weapon, this.group);
       return;
@@ -366,6 +381,115 @@ export class SoldierView {
     }
   }
 
+  // -- Recorded motion -----------------------------------------------------------
+
+  /** Velocity across and along the heading. */
+  private localVelocity(s: SoldierState): [number, number] {
+    const yaw = this.headingOf(s);
+    const { x, z } = this.velocity;
+    return [x * Math.cos(yaw) - z * Math.sin(yaw), x * Math.sin(yaw) + z * Math.cos(yaw)];
+  }
+
+  /** Mix the recorded motions that fit how the soldier moves. Dives, falls, seats and mounted guns have none. */
+  private stepMotion(dt: number, s: SoldierState, speed: number): void {
+    if (!motions) return;
+    const fits = s.life === Life.Active && s.knock === 0 && !s.ride && !s.hands && s.dive === Dive.None;
+    // Dives start from the pose that was last drawn, and seats have a pose of their own.
+    this.acted = s.ride ? 0 : damp(this.acted, fits ? 1 : 0, 10, dt);
+    const name: GaitName = s.stance === Stance.Prone ? "prone" : s.stance === Stance.Crouch ? "crouch" : this.hostile && this.raised < 0.5 ? "enemy" : "stand";
+    const fresh = Object.values(this.gaits).every((g) => g === 0);
+    for (const k of Object.keys(this.gaits) as GaitName[]) this.gaits[k] = fresh ? Number(k === name) : damp(this.gaits[k], k === name ? 1 : 0, 9, dt);
+    this.moving = THREE.MathUtils.smoothstep(speed, 0.15, 0.9);
+    if (this.acted < 0.001) return;
+
+    const [vx, vz] = this.localVelocity(s);
+    const right = (this.side + 1) / 2;
+    const stride = this.weigh((g) => motions!.stride(g, vx, vz));
+    if (stride > 0) this.phase = (this.phase + (speed * dt) / stride) % 1;
+    for (const [frame, moving] of [[this.idle, 0], [this.walk, 1]] as const) {
+      const mix = new Frame();
+      const flip = right < 1 ? new Frame() : null;
+      for (const [g, share] of Object.entries(this.gaits) as [GaitName, number][]) {
+        if (share < 0.01) continue;
+        const on = moving && stride > 0 ? 1 : 0;
+        if (right > 0) motions.gait(g, vx, vz, this.phase, this.breath, on, share * right, mix);
+        // From the other shoulder, everything is the other way round, and so is the way they walk.
+        if (flip) motions.gait(g, -vx, vz, this.phase, this.breath, on, share * (1 - right), flip);
+      }
+      if (flip) mix.add(flip.mirrored().data, 1);
+      frame.data.set(mix.finish().data);
+    }
+    this.act.clear();
+    this.act.add(this.idle.data, 1 - this.moving);
+    this.act.add(this.walk.data, this.moving);
+    this.act.finish();
+  }
+
+  /** Average over the gaits in use. */
+  private weigh(of: (g: GaitName) => number): number {
+    const list = Object.entries(this.gaits) as [GaitName, number][];
+    return list.reduce((sum, [g, w]) => sum + of(g) * w, 0) / list.reduce((sum, [, w]) => sum + w, 0);
+  }
+
+  /** Where the head is above the feet when nothing bends the body: the recorded body stands under it. */
+  private neutralHead(): number {
+    const { hipZ, lie, lean } = this.shape;
+    const bones = [["belly", 0], ["chest", 0.5], ["head", 1]] as const;
+    return bones.reduce((z, [n, share]) => z + boneOffset(n).applyAxisAngle(X, -lie - lean * share).z, hipZ);
+  }
+
+  private recordedAnkle(frame: Frame, k: "R" | "L"): THREE.Vector3 {
+    const at = frame.place(`ankle${k}`);
+    at.z += this.neutralHead() - frame.place("head").z;
+    at.x -= frame.place("head").x;
+    return at;
+  }
+
+  /** Take over the recorded torso, bent further by aim, lean and cover, with the head where the server has it. */
+  private actTorso(s: SoldierState): void {
+    if (this.acted < 0.001) return;
+    const { hips, belly, chest, head } = this.pose;
+    const { act } = this;
+    const heading = s.yaw + this.tucked;
+    const bent = THREE.MathUtils.clamp(s.lean, -1, 1);
+    const cover = (s.coverX * Math.cos(heading) - s.coverZ * Math.sin(heading)) * (1 - Math.abs(bent));
+    const stoop = s.rise < 0 ? -s.rise * 1.1 : 0;
+    const more = (share: number) =>
+      new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(((s.pitch + s.tilt) * 0.55 - stoop) * share, s.twist * share, -(bent * 0.62 + cover * 0.26) * share, "YXZ"),
+      );
+    const own = [hips, belly, chest].map((j) => j.q.clone());
+    const recorded = [act.turn("hips"), more(0.5).multiply(act.turn("belly")), more(1).multiply(act.turn("chest"))];
+    const up = [[belly, hips, "belly"], [chest, belly, "chest"], [head, chest, "head"]] as const;
+    const bendTo = (share: number) => {
+      [hips, belly, chest].forEach((j, i) => j.q.slerpQuaternions(own[i], recorded[i], share));
+      hips.p.copy(head.p);
+      for (const [, from, n] of up) hips.p.sub(boneOffset(n).applyQuaternion(from.q));
+    };
+    // The recorded people stoop more than ours, which would lift the hips too high for the feet to stay down.
+    let [least, most] = [0, this.acted];
+    bendTo(most);
+    if (!this.legsReach()) {
+      for (let i = 0; i < 5; i++) {
+        const middle = (least + most) / 2;
+        bendTo(middle);
+        if (this.legsReach()) least = middle;
+        else most = middle;
+      }
+      bendTo(least);
+    }
+    for (const [to, from, n] of up) to.p.copy(boneOffset(n)).applyQuaternion(from.q).add(from.p);
+  }
+
+  /** Whether the lower foot can stay where it is with the hips where they are. */
+  private legsReach(): boolean {
+    const { hips } = this.pose;
+    const k = this.feet.R.now.y < this.feet.L.now.y ? "R" : "L";
+    const { x, y, z } = this.feet[k].now;
+    const ankle = new THREE.Vector3(x, y + this.groundUnder(this.feet[k].now) + LEG.ankle + this.shape.footY, z);
+    return boneOffset(`leg${k}`).applyQuaternion(hips.q).add(hips.p).distanceTo(ankle) < (LEG.upper + LEG.lower) * 0.995;
+  }
+
   // -- Legs --------------------------------------------------------------------
 
   /** Resting ankle position in body space. The rear foot matches the shooting shoulder. */
@@ -387,12 +511,11 @@ export class SoldierView {
       return;
     }
     const flat = Math.abs(this.shape.lie) > 0.7;
-    const yaw = this.headingOf(s);
-    const vx = this.velocity.x * Math.cos(yaw) - this.velocity.z * Math.sin(yaw);
-    const vz = this.velocity.x * Math.sin(yaw) + this.velocity.z * Math.cos(yaw);
+    const [vx, vz] = this.localVelocity(s);
     const cycle = flat ? 0.9 : 1.15 + speed * 0.29;
     const duty = THREE.MathUtils.clamp(0.66 - speed * 0.05, 0.36, 0.62);
-    this.phase = (this.phase + (speed * dt) / cycle) % 1;
+    // Recorded steps have their own length.
+    if (this.acted < 0.001) this.phase = (this.phase + (speed * dt) / cycle) % 1;
     const stride = THREE.MathUtils.smoothstep(speed, 0.15, 0.9);
 
     for (const k of ["R", "L"] as const) {
@@ -409,6 +532,11 @@ export class SoldierView {
         walk.x += (vx / speed) * along * (flat ? 0.3 : 1);
         walk.z += (vz / speed) * along * (flat ? 0.3 : 1);
         if (t >= duty && !flat) walk.y += Math.sin(swing * Math.PI) * (0.06 + speed * 0.05);
+      }
+      if (this.acted >= 0.001) {
+        const [rest, step] = [this.recordedAnkle(this.idle, k), this.recordedAnkle(this.walk, k)];
+        home.lerp(rest.setY(flat ? rest.y : 0), this.acted);
+        walk.lerp(step, this.acted);
       }
       const still = this.holdFoot(dt, foot, home, k === "R" ? this.feet.L : this.feet.R, stride > 0.5 || flat);
       foot.now.lerpVectors(still, walk, flat ? 1 : stride);
@@ -473,6 +601,7 @@ export class SoldierView {
       const upright = new THREE.Vector3(out * 0.18, 0, -1);
       const lying = new THREE.Vector3(out * 0.8, this.shape.lie > 0 ? -0.5 : 1, 0);
       const pole = upright.lerp(lying, flat);
+      if (this.acted >= 0.001) pole.lerp(this.act.place(`knee${k}`), this.acted);
       const { share, pitch, curl } = this.dive;
       if (share > 0) {
         // Stretched out behind in a slide, knees pulled up to the chest in a roll.
@@ -497,6 +626,7 @@ export class SoldierView {
       const kneel = s.stance === Stance.Crouch && foot.z > 0.15 ? 0.7 : 0;
       const toe = this.shape.lie > 0 ? this.shape.lie * 0.95 : this.shape.lie * 0.8;
       ankle.q.setFromAxisAngle(X, -(lift + kneel * (1 - flat) + toe));
+      if (this.acted >= 0.001) ankle.q.slerp(this.act.turn(`foot${k}`), this.acted);
       if (share > 0) ankle.q.slerp(shin.q.clone().multiply(new THREE.Quaternion().setFromAxisAngle(X, -0.7)), share);
     }
   }
@@ -559,7 +689,9 @@ export class SoldierView {
     const aimQ = new THREE.Quaternion().setFromEuler(
       new THREE.Euler(s.pitch + s.tilt + kick * 0.03, s.twist - this.tucked, -THREE.MathUtils.clamp(s.lean, -1, 1) * 0.3, "YXZ"),
     );
-    const aimP = new THREE.Vector3(side * (this.held === 1 ? 0.03 : 0.075), 0.03, this.gun.reach + kick * 0.05)
+    // Originals have proper sights, which sit above the barrel.
+    const up = this.gun.support ? 0.02 - this.gun.rise : 0.03;
+    const aimP = new THREE.Vector3(side * (this.held === 1 ? 0.03 : 0.075), up, this.gun.reach + kick * 0.05)
       .applyQuaternion(aimQ)
       .add(head.p);
 
@@ -570,8 +702,15 @@ export class SoldierView {
     const swing = Math.sin(this.phase * Math.PI * 2) * 0.05;
     const runP = new THREE.Vector3(side * 0.17 + swing, -0.02, -0.24).applyQuaternion(chest.q).add(chest.p);
 
-    w.quaternion.copy(readyQ).slerp(runQ, this.sprinting).slerp(aimQ, this.raised);
-    w.position.copy(readyP).lerp(runP, this.sprinting).lerp(aimP, this.raised);
+    w.quaternion.copy(readyQ).slerp(runQ, this.sprinting);
+    w.position.copy(readyP).lerp(runP, this.sprinting);
+    // The recordings hold a rifle. Pistols keep their own way.
+    if (this.held === 0 && this.acted >= 0.001) {
+      w.quaternion.slerp(chest.q.clone().multiply(this.act.turn("gun")), this.acted);
+      w.position.lerp(this.act.place("gunAt").applyQuaternion(chest.q).add(chest.p), this.acted);
+    }
+    w.quaternion.slerp(aimQ, this.raised);
+    w.position.lerp(aimP, this.raised);
     const { share, kind } = this.dive;
     if (share > 0) {
       // Reaching ahead with it in a slide, hugged across the chest in a roll.
@@ -589,13 +728,24 @@ export class SoldierView {
       w.quaternion.slerp(hipQ, lowered);
       w.position.lerp(hipP, lowered);
     }
-    if (this.reload > 0.01) {
+    const loading = this.loading(s);
+    if (loading) {
+      w.quaternion.slerp(chest.q.clone().multiply(loading.turn("gun")), this.reload * this.acted);
+      w.position.lerp(loading.place("gunAt").applyQuaternion(chest.q).add(chest.p), this.reload * this.acted);
+    } else if (this.reload > 0.01) {
       // Tip the weapon up and inward to reach the magazine.
       w.quaternion.multiply(
         new THREE.Quaternion().setFromEuler(new THREE.Euler(0.35 * this.reload, 0, side * 0.45 * this.reload)),
       );
       w.position.y -= 0.05 * this.reload;
     }
+  }
+
+  /** The recorded moment of changing the magazine. */
+  private loading(s: SoldierState): Frame | null {
+    if (!motions || this.reload <= 0.01 || this.acted < 0.001) return null;
+    const frame = motions.reload(this.held, s.stance, s.reloading ? this.reloadedFor / gunIn(this.info.role, this.held).reload : 1);
+    return this.side < 0 ? frame.mirrored() : frame;
   }
 
   private stepSwap(dt: number, slot: Slot): void {
@@ -623,14 +773,20 @@ export class SoldierView {
     }
   }
 
-  private poseArms(): void {
+  private poseArms(s: SoldierState): void {
     const { chest } = this.pose;
     const w = this.weapon;
     const onWeapon = (x: number, y: number, z: number) =>
       new THREE.Vector3(x, y, z).applyQuaternion(w.quaternion).add(w.position);
-    const trigger = onWeapon(0, 0, 0.015);
-    const support = onWeapon(this.held === 1 ? -this.side * 0.035 : 0, 0.01, this.gun.fore);
-    if (this.reload > 0.01) {
+    const original = this.gun.support;
+    const trigger = original ? w.position.clone() : onWeapon(0, 0, 0.015);
+    const support = original ? onWeapon(original.p.x * Math.sign(this.side || 1), original.p.y, original.p.z) : onWeapon(this.held === 1 ? -this.side * 0.035 : 0, 0.01, this.gun.fore);
+    const onGun = support.clone();
+    // Some of the recorded ways to stand leave that hand free.
+    if (this.held === 0 && this.acted >= 0.001) support.lerp(this.act.place("support").applyQuaternion(chest.q).add(chest.p), this.acted * (1 - this.raised));
+    const loading = this.loading(s);
+    if (loading) support.lerp(loading.place("support").applyQuaternion(chest.q).add(chest.p), this.reload * this.acted);
+    else if (this.reload > 0.01) {
       // The support hand travels between the belt and the magazine.
       const cycle = 0.5 - 0.5 * Math.cos(this.breath * 5.2);
       const pouch = new THREE.Vector3(-this.side * 0.12, -0.1, -0.2).applyQuaternion(chest.q).add(chest.p);
@@ -662,6 +818,7 @@ export class SoldierView {
       if (this.ride?.driving) target.copy(STEERING_WHEEL).add(new THREE.Vector3(out * 0.17, 0.03, 0.04));
       if (this.hands) target.copy(this.group.worldToLocal(this.hands[k === "R" ? 0 : 1].clone()));
       const pole = new THREE.Vector3(out * (0.45 + 0.35 * isTrigger), -1, 0.25);
+      if (this.held === 0 && this.acted >= 0.001) pole.normalize().lerp(this.act.place(`elbow${k}`).applyQuaternion(chest.q), this.acted * (1 - this.raised));
       const arm = solveLimb(root, target, ARM.upper, ARM.lower, pole);
       const upper = this.pose[`arm${k}`];
       const fore = this.pose[`fore${k}`];
@@ -672,6 +829,12 @@ export class SoldierView {
       pointBone(root, arm.mid, arm.bend, upper.q);
       pointBone(arm.mid, arm.end, arm.bend, fore.q);
       hand.q.copy(fore.q);
+      if (!original || this.ride?.driving || this.hands) continue;
+      // Hands close around the weapon while they are on it.
+      const held = original.q.clone().multiply(HAND_IN_HAND);
+      if (this.side < 0) held.set(held.x, -held.y, -held.z, held.w);
+      const grip = held.slerp(HAND_ON_GUN, isTrigger).premultiply(w.quaternion);
+      hand.q.slerp(grip, Math.max(isTrigger, 1 - THREE.MathUtils.smoothstep(support.distanceTo(onGun), 0.03, 0.15)));
     }
   }
 }

@@ -1,3 +1,4 @@
+import { AT_HOME } from "../local-files";
 import {
   isFoliage, ITEM_KINDS, type ItemKind, ITEMS, type ItemSpec, type MapItem, usualItem,
 } from "../../shared/items";
@@ -838,7 +839,11 @@ async function show3d(at?: { x: number; z: number }): Promise<void> {
   if (problems.some((p) => p.startsWith("There are too many"))) return say("This map is too crowded to show in 3D", true);
   const dialog = find<HTMLDialogElement>("view");
   try {
-    viewer ??= new (await import("./viewer")).Viewer(find("scene"));
+    if (!viewer) {
+      const { Viewer } = await import("./viewer");
+      if (AT_HOME) await (await import("../originals")).loadOriginals();
+      viewer = new Viewer(find("scene"));
+    }
     const map = buildMap(file);
     dialog.showModal();
     viewer.show(map);

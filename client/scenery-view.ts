@@ -7,6 +7,7 @@ import { solidsAround } from "../shared/solids";
 import { type Break, cellBox, cellIndex, FOOTING, gapTo, hasFooting, type Piece, type Scenery, withFooting } from "../shared/scenery";
 import { Life } from "../shared/soldier";
 import { Debris } from "./debris";
+import { type OriginalTree, originalTrees } from "./originals";
 import { Physics } from "./physics";
 import { glassMaterial } from "./glass";
 import type { SoldierState } from "./soldier-view";
@@ -244,7 +245,12 @@ export class SceneryView {
     if (piece.boxes.length === 0) return;
 
     let geometry: THREE.BufferGeometry;
-    if (kind === "trunk") {
+    let material = this.materials[kind];
+    const tree = kind === "trunk" ? originalTree(b) : undefined;
+    if (tree) {
+      geometry = treeGeometry(tree, b, 0, damaged ? standing(piece) / piece.ny : Infinity);
+      material = tree.material;
+    } else if (kind === "trunk") {
       geometry = trunkGeometry(b.hy * 2, piece.broken[0] ? 0 : -FOOTING / (b.hy * 2), standing(piece) / piece.ny);
       if (!damaged) {
         t.crown = this.makeCrown(b);
@@ -257,7 +263,7 @@ export class SceneryView {
       const parts = damaged ? cellsLeft(piece).map((i) => boxGeometry(drawnCell(piece, i), b)) : [boxGeometry(hasFooting(piece) ? withFooting(b) : b, b)];
       geometry = mergeGeometries(parts).translate(-b.x, b.hy - b.y, -b.z);
     }
-    t.mesh = new THREE.Mesh(geometry, this.materials[kind]);
+    t.mesh = new THREE.Mesh(geometry, material);
     t.mesh.castShadow = t.mesh.receiveShadow = true;
     if (kind === "trunk") geometry.userData.straight = geometry.attributes.position.array.slice();
     root.add(t.mesh);
@@ -352,13 +358,13 @@ export class SceneryView {
   private makeLog(p: Piece, low: number, high: number): THREE.Group {
     const height = p.whole.hy * 2;
     const middle = ((low + high) / 2 / p.ny) * height;
-    const mesh = new THREE.Mesh(
-      trunkGeometry(height, low / p.ny, high / p.ny).translate(0, -middle, 0),
-      this.materials.trunk,
-    );
+    const tree = originalTree(p.whole);
+    const [from, to] = [low / p.ny, high / p.ny];
+    const geometry = tree ? treeGeometry(tree, p.whole, from, high === p.ny ? Infinity : to) : trunkGeometry(height, from, to);
+    const mesh = new THREE.Mesh(geometry.translate(0, -middle, 0), tree?.material ?? this.materials.trunk);
     mesh.castShadow = mesh.receiveShadow = true;
     const log = new THREE.Group().add(mesh);
-    if (high === p.ny) {
+    if (high === p.ny && !tree) {
       const crown = this.makeCrown(p.whole);
       crown.position.y = height - middle;
       log.add(crown);
@@ -477,15 +483,18 @@ export class SceneryView {
     if (!t.mesh) return;
     const p = t.mesh.geometry.attributes.position;
     const straight = t.mesh.geometry.userData.straight as Float32Array;
+    const top = sway.offset(1);
+    const tip = sway.tip;
     for (let i = 0; i < p.count; i++) {
-      const o = sway.offset(straight[i * 3 + 1] / sway.height);
-      p.setX(i, straight[i * 3] + o.x);
-      p.setZ(i, straight[i * 3 + 2] + o.z);
+      const y = straight[i * 3 + 1];
+      const o = sway.offset(y / sway.height);
+      // Original trees go on above the trunk.
+      const above = Math.max(0, y - sway.height);
+      p.setX(i, straight[i * 3] + o.x + tip.x * above);
+      p.setZ(i, straight[i * 3 + 2] + o.z + tip.z * above);
     }
     p.needsUpdate = true;
     if (!t.crown) return;
-    const top = sway.offset(1);
-    const tip = sway.tip;
     t.crown.position.x = top.x;
     t.crown.position.z = top.z;
     t.crown.rotation.set(tip.z * 1.6, 0, -tip.x * 1.6);
@@ -616,6 +625,48 @@ function trunkGeometry(height: number, from: number, to: number): THREE.BufferGe
   const length = (to - from) * height;
   const g = new THREE.CylinderGeometry(radius(to), radius(from), length, 6, Math.max(1, Math.round(length)));
   return g.translate(0, from * height + length / 2, 0);
+}
+
+/** How high each kind of tree reaches, crown and all, compared with its trunk. */
+const REACH: Record<TreeKind, number> = { pine: 1.17, oak: 1.4, cypress: 1.15, palm: 1, dead: 1.4 };
+
+/** The original model for this tree, if there is one. Each spot always gets the same. */
+function originalTree(b: Box): OriginalTree | undefined {
+  const list = originalTrees((b.look ?? "palm") as TreeKind);
+  return list[Math.floor(Math.abs(b.x * 7.3 + b.z * 3.1)) % list.length];
+}
+
+/** The part of an original tree between two fractions of the trunk's height. */
+function treeGeometry({ geometry }: OriginalTree, b: Box, from: number, to: number): THREE.BufferGeometry {
+  const height = b.hy * 2;
+  const g = geometry.clone().rotateY(b.x + b.z).scale(...new THREE.Vector3().setScalar(height * REACH[b.look as TreeKind]).toArray());
+  if (from > 0) cutBelow(g, from * height, 1);
+  if (to < Infinity) cutBelow(g, to * height, -1);
+  return g;
+}
+
+/** Remove what lies below a height, or above it when `side` is -1. */
+function cutBelow(g: THREE.BufferGeometry, height: number, side: 1 | -1): void {
+  const names = ["position", "normal", "uv"] as const;
+  const old = names.map((n) => g.attributes[n]);
+  const out: number[][] = [[], [], []];
+  const index = g.index;
+  const corners = index ? index.count : old[0].count;
+  const read = (i: number) => old.map((a) => Array.from({ length: a.itemSize }, (_, k) => a.getComponent(index ? index.getX(i) : i, k)));
+  const over = (v: number[][]) => (v[0][1] - height) * side;
+  for (let i = 0; i < corners; i += 3) {
+    const triangle = [read(i), read(i + 1), read(i + 2)];
+    const kept = triangle.flatMap((a, k) => {
+      const b = triangle[(k + 1) % 3];
+      const [da, db] = [over(a), over(b)];
+      const own = da >= 0 ? [a] : [];
+      if (da >= 0 === db >= 0) return own;
+      return [...own, a.map((list, n) => list.map((v, c) => v + (b[n][c] - v) * (da / (da - db))))];
+    });
+    for (let k = 2; k < kept.length; k++) for (const v of [kept[0], kept[k - 1], kept[k]]) v.forEach((list, n) => out[n].push(...list));
+  }
+  g.setIndex(null);
+  names.forEach((n, k) => g.setAttribute(n, new THREE.Float32BufferAttribute(out[k], old[k].itemSize)));
 }
 
 /** Flat cards for a tree's crown. The origin is the top of the trunk. */

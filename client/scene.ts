@@ -7,8 +7,9 @@ import type { Area } from "../shared/scenery";
 import { solidsAround } from "../shared/solids";
 import { splitMix, surfaceAt, type Surface, SURFACES } from "../shared/surface";
 import { type Atmosphere, atmosphere } from "./atmosphere";
+import { originalCard, originalTrees } from "./originals";
 import { cardGeometry } from "./scenery-view";
-import { coatTextures, grassTexture, groundTexture, leafTexture, rippleTexture, roadTexture, tallGrassTexture } from "./textures";
+import { coatTextures, GRASS, grassTexture, groundTexture, leafTexture, rippleTexture, roadTexture, tallGrassTexture } from "./textures";
 import { ZONE, Zones } from "./zones";
 
 /** Ground, sky, plants and light for one map. SceneryView draws everything solid. */
@@ -374,6 +375,7 @@ function water(map: GameMap, level: number, air: Atmosphere): THREE.Mesh {
 function treeLine(map: GameMap, zones: Zones): void {
   if (map.biome !== "forest" && map.biome !== "swamp") return;
   const kind = map.biome === "forest" ? "pine" : "cypress";
+  const [original] = originalTrees(map.biome === "forest" ? "farPine" : "farCypress");
   const random = seededRandom(23);
   const cards = new Map<number, THREE.BufferGeometry[]>();
   // As dense along a larger map's edge.
@@ -383,13 +385,14 @@ function treeLine(map: GameMap, zones: Zones): void {
     const along = (random() * 2 - 1) * out;
     const [x, z] = [[along, -out], [along, out], [-out, along], [out, along]][i % 4];
     const h = 8 + random() * 6;
-    const card = new THREE.PlaneGeometry(h * 0.55, h).rotateY(Math.atan2(-x, -z) + (random() - 0.5) * 0.6);
-    card.translate(x, terrainHeight(map, x, z) + h * 0.47, z);
+    const turn = Math.atan2(-x, -z) + (random() - 0.5) * 0.6;
+    const card = original ? original.geometry.clone().scale(h, h, h) : new THREE.PlaneGeometry(h * 0.55, h).translate(0, h * 0.47, 0);
+    card.rotateY(turn).translate(x, terrainHeight(map, x, z), z);
     const zone = zones.indexAt(x, z);
     cards.set(zone, [...(cards.get(zone) ?? []), card]);
   }
-  const material = new THREE.MeshLambertMaterial({ map: leafTexture(kind), alphaTest: 0.4 });
-  for (const [zone, list] of cards) zones.addMesh(zone, new THREE.Mesh(cardGeometry(list), material));
+  const material = original?.material ?? new THREE.MeshLambertMaterial({ map: leafTexture(kind), alphaTest: 0.4 });
+  for (const [zone, list] of cards) zones.addMesh(zone, new THREE.Mesh(original ? mergeGeometries(list) : cardGeometry(list), material));
 }
 
 /** Nothing grows here. */
@@ -433,7 +436,7 @@ function plants(map: GameMap, zones: Zones): Covering[] {
     }
   }
   if (patches.size === 0) return [];
-  const material = new THREE.MeshLambertMaterial({ map: grassTexture(map.biome), alphaTest: 0.4, vertexColors: true });
+  const material = plantMaterial(originalCard("tuft"), () => grassTexture(map.biome), GRASS[map.biome][0]);
   return [...patches].map(([zone, patch]) => growIn(zones, zone, patch, material, map));
 }
 
@@ -471,11 +474,24 @@ function foliage(map: GameMap, zones: Zones): Covering[] {
     }
   }
   const material = {
-    grass: seeThrough(new THREE.MeshLambertMaterial({ map: tallGrassTexture(map.biome), alphaTest: 0.4, vertexColors: true })),
-    bush: seeThrough(new THREE.MeshLambertMaterial({ map: leafTexture("oak"), color: BUSH[map.biome], alphaTest: 0.4, vertexColors: true })),
+    grass: seeThrough(plantMaterial(originalCard("tallGrass"), () => tallGrassTexture(map.biome), GRASS[map.biome][0])),
+    bush: seeThrough(plantMaterial(originalCard("bush"), () => leafTexture("oak"), LEAF[map.biome], BUSH[map.biome])),
   };
   return [...plots.values()].filter((p) => p.cards.length > 0).map((p) => growIn(zones, p.zone, p, material[p.kind], map));
 }
+
+/** Our own textures come in the right colours. Original ones are grey, and get `tint`. */
+function plantMaterial(original: THREE.Texture | undefined, own: () => THREE.Texture, tint: THREE.ColorRepresentation, ownTint: THREE.ColorRepresentation = 0xffffff): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ map: original ?? own(), color: original ? tint : ownTint, alphaTest: 0.4, vertexColors: true });
+  if (original) material.color.multiplyScalar(PALE);
+  return material;
+}
+
+/** Makes up for the shadows in the original pictures. */
+const PALE = 2;
+
+/** Colour of the leaves on the original bushes. */
+const LEAF: Record<Biome, string> = { desert: "#6d6a3c", forest: "#4a5a30", swamp: "#535c34", city: "#55603a" };
 
 /** Tint of the bushes, over the broadleaf texture. */
 export const BUSH: Record<Biome, number> = { desert: 0xd8c08c, forest: 0xc4d0a4, swamp: 0xb8bf94, city: 0xc6c8a6 };

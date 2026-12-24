@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Role } from "../shared/soldier";
+import { type OriginalSoldier, originalSoldier, originalWeapon } from "./originals";
 import type { CamoName } from "./textures";
 import { camoTexture } from "./textures";
 
@@ -203,12 +204,59 @@ const camoMaterials = new Map<CamoName, THREE.Material>();
 const plainMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
 const geometries = new Map<string, THREE.BufferGeometry>();
 
+// -- Original models -------------------------------------------------------------
+
+const basis = (x: number[], y: number[], z: number[]) => new THREE.Matrix4().makeBasis(new THREE.Vector3(...x), new THREE.Vector3(...y), new THREE.Vector3(...z));
+/** How the original foot, which runs from the ankle down to the ball, sits in ours. */
+export const FOOT = new THREE.Matrix4().makeRotationZ(-0.57).multiply(basis([0, 0, -1], [1, 0, 0], [0, -1, 0]));
+/** Height of the original ankle over flat ground. */
+export const ANKLE = 0.12;
+/** Original limbs point along Y. Ours hang down it, and are a little longer. */
+const leg = (length: number) => basis([1, 0, 0], [0, -length, 0], [0, 0, -1]);
+const arm = (length: number) => basis([-1, 0, 0], [0, -length, 0], [0, 0, 1]);
+const foot = FOOT.clone().invert().setPosition(0, ANKLE - LEG.ankle, 0);
+/** From a weapon held in the original hand to a weapon of ours, and on to our hand. */
+export const HAND_ON_GUN = new THREE.Quaternion().setFromRotationMatrix(basis([1, 0, 0], [0, 0, -1], [0, 1, 0]).multiply(arm(1).invert()));
+/** From the original hand to ours. */
+export const HAND_IN_HAND = new THREE.Quaternion().setFromRotationMatrix(arm(1).invert());
+
+/** Which of our bones carries each original one, and how the original lies in it. Torsos stand alike in both. */
+function carrier(name: string): { bone: BoneName; way: THREE.Matrix4 | null } {
+  const torso: Record<string, BoneName> = {
+    SpineRoot01: "hips", SpineLow: "hips", SpineMid: "belly", SpineTop: "chest", Neck2: "chest", Neck: "head", Head: "head",
+  };
+  if (name in torso) return { bone: torso[name], way: null };
+  const [side, part] = [name[0] as "R" | "L", name.slice(1)];
+  switch (part) {
+    case "Thigh": return { bone: `leg${side}`, way: leg(LEG.upper / 0.423) };
+    // The ankle is higher up in the original.
+    case "Calf": return { bone: `shin${side}`, way: leg((LEG.lower - ANKLE + LEG.ankle) / 0.415) };
+    case "Foot": case "Toe": return { bone: `foot${side}`, way: foot };
+    case "Bicep": return { bone: `arm${side}`, way: arm(ARM.upper / 0.247) };
+    case "Forearm": return { bone: `fore${side}`, way: arm(ARM.lower / 0.248) };
+    case "Hand": return { bone: `hand${side}`, way: arm(1) };
+  }
+  throw new Error(`Unknown bone ${name}`);
+}
+
+function originalSkeleton({ bones: list }: OriginalSoldier, bones: Record<BoneName, THREE.Bone>): THREE.Skeleton {
+  const rest = restPositions();
+  const inverses = list.map(({ name, inverse }) => {
+    const { bone, way } = carrier(name);
+    if (!way) return new THREE.Matrix4().setPosition(rest.hips.clone().sub(rest[bone]));
+    // Toes stay in line with the foot.
+    const from = name.endsWith("Toe") ? list.find((b) => b.name === `${name[0]}Foot`)!.inverse : inverse;
+    return way.clone().multiply(from);
+  });
+  return new THREE.Skeleton(list.map(({ name }) => bones[carrier(name).bone]), inverses);
+}
+
 export interface Rig {
   mesh: THREE.SkinnedMesh;
   apply(pose: Pose): void;
 }
 
-export function createRig(kit: Kit): Rig {
+function placeholder(kit: Kit): THREE.SkinnedMesh {
   const key = `${kit.camo}:${kit.role}:${kit.radio}`;
   let geometry = geometries.get(key);
   if (!geometry) geometries.set(key, (geometry = bodyGeometry(kit)));
@@ -217,7 +265,21 @@ export function createRig(kit: Kit): Rig {
     camo = new THREE.MeshLambertMaterial({ map: camoTexture(kit.camo), vertexColors: true });
     camoMaterials.set(kit.camo, camo);
   }
+  return new THREE.SkinnedMesh(geometry, [camo, plainMaterial]);
+}
 
+/** The radio alone, for originals to carry. */
+function radioGeometry(): THREE.BufferGeometry {
+  let geometry = geometries.get("radio");
+  if (!geometry) {
+    const b = new BodyBuilder();
+    radioPack(b);
+    geometries.set("radio", (geometry = mergeGeometries(b.parts[PLAIN])));
+  }
+  return geometry;
+}
+
+export function createRig(kit: Kit): Rig {
   const bones = {} as Record<BoneName, THREE.Bone>;
   for (const n of BONE_NAMES) {
     const bone = new THREE.Bone();
@@ -227,12 +289,21 @@ export function createRig(kit: Kit): Rig {
     const parent = BONES[n].parent;
     if (parent) bones[parent].add(bone);
   }
-  const mesh = new THREE.SkinnedMesh(geometry, [camo, plainMaterial]);
+  const original = originalSoldier(`${kit.camo}:${kit.role}`);
+  const mesh = original ? new THREE.SkinnedMesh(original.geometry, original.materials) : placeholder(kit);
   mesh.add(bones.hips);
   mesh.updateMatrixWorld(true);
-  mesh.bind(new THREE.Skeleton(BONE_NAMES.map((n) => bones[n])));
-  mesh.castShadow = mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
+  const plain = () => new THREE.Skeleton(BONE_NAMES.map((n) => bones[n]));
+  mesh.bind(original ? originalSkeleton(original, bones) : plain(), new THREE.Matrix4());
+  if (original && kit.radio) {
+    const pack = new THREE.SkinnedMesh(radioGeometry(), plainMaterial);
+    pack.bind(plain(), new THREE.Matrix4());
+    mesh.add(pack);
+  }
+  mesh.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.castShadow = o.receiveShadow = true;
+    o.frustumCulled = false;
+  });
 
   const inverse = new THREE.Quaternion();
   return {
@@ -266,12 +337,22 @@ export interface GunModel {
   muzzle: number;
   fore: number;
   feed: number;
+  /** Height of the barrel over the grip. */
+  rise: number;
+  /** Where the support hand goes on an original weapon, and how it turns. */
+  support?: { p: THREE.Vector3; q: THREE.Quaternion };
   /** How far in front of the face it is held while aiming. */
   reach: number;
 }
 
 /** Weapon model with its origin at the trigger grip and barrel along -Z. */
 export function createWeapon(kind: Role | "pistol", hostile: boolean): GunModel {
+  const original = originalWeapon(`${hostile ? "hostile" : "squad"}:${kind}`);
+  if (original) {
+    const { model, muzzle, support } = original;
+    const reach = kind === "pistol" ? -0.45 : -0.27;
+    return { model: new THREE.Group().add(model.clone()), muzzle: muzzle.z, fore: support.p.z, feed: -0.12, rise: muzzle.y, support, reach };
+  }
   const model = new THREE.Group();
   const grip = hostile ? wood : furniture;
   const add = (m: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) => {
@@ -285,7 +366,7 @@ export function createWeapon(kind: Role | "pistol", hostile: boolean): GunModel 
     add(steel, 0, 0.062, -0.07, 0.034, 0.04, 0.21);
     add(steel, 0, 0.032, -0.05, 0.028, 0.025, 0.14);
     add(grip, 0, -0.02, 0.01, 0.034, 0.11, 0.05, 0.22);
-    return { model, muzzle: -0.18, fore: 0, feed: 0.03, reach: -0.45 };
+    return { model, muzzle: -0.18, fore: 0, feed: 0.03, rise: 0.065, reach: -0.45 };
   }
   const barrel = kind === "sniper" ? 0.86 : kind === "gunner" ? 0.74 : kind === "medic" ? 0.5 : 0.62;
   add(steel, 0, 0.055, -0.1, 0.05, 0.08, 0.34);
@@ -305,5 +386,5 @@ export function createWeapon(kind: Role | "pistol", hostile: boolean): GunModel 
     add(steel, 0, -0.06, -0.15, 0.03, 0.17, 0.065, hostile ? 0.4 : 0.15);
     if (kind === "assault" && !hostile) add(steel, 0, 0.005, -0.38, 0.042, 0.042, 0.26);
   }
-  return { model, muzzle: -barrel - 0.1, fore: -0.3, feed: -0.15, reach: -0.27 };
+  return { model, muzzle: -barrel - 0.1, fore: -0.3, feed: -0.15, rise: 0.065, reach: -0.27 };
 }

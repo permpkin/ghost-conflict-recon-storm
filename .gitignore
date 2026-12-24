@@ -4,3 +4,9 @@ dist/
 .dev.vars*
 .env*
 *.log
+
+# Files from your own copy of Ghost Recon, and what `npm run convert` makes of them. Never publish these.
+TEMP_DATA*
+TEMP_MODS*
+.local/
+.DS_Store
