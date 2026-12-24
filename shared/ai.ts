@@ -336,7 +336,7 @@ export class AiDirector {
     arms: readonly GunRow[] = [],
   ): AiInput[] {
     this.now += dt;
-    this.plansLeft = 3;
+    this.plansLeft = 3 + Math.floor(rows.length / 16);
     this.looks.clear();
     const before = this.units;
     this.units = rows.map((r) => ({
@@ -1133,9 +1133,9 @@ export class AiDirector {
     return this.now < b.duckUntil;
   }
 
-  /** The person who last gave this soldier an order, or else anyone on the team. Those still up come first. */
+  /** The person who last gave this soldier an order, or else anyone in the squad. Those still up come first. */
   private leaderOf(u: Unit, by: number): Unit | undefined {
-    const people = this.units.filter((o) => o.team === u.team && o.human !== 0);
+    const people = this.units.filter((o) => o.team === u.team && o.squad === u.squad && o.human !== 0);
     const up = people.filter((o) => o.life === Life.Active);
     const pool = up.length > 0 ? up : people;
     return pool.find((o) => o.human === by) ?? pool[0];
@@ -1404,7 +1404,7 @@ export class AiDirector {
     }
     if (!leader) return this.hunt(u, b);
 
-    const mates = this.units.filter((o) => o.team === u.team && !o.human);
+    const mates = this.units.filter((o) => o.team === u.team && o.squad === u.squad && !o.human);
     const slot = FORMATION[mates.indexOf(u) % FORMATION.length];
     const sin = Math.sin(leader.yaw);
     const cos = Math.cos(leader.yaw);

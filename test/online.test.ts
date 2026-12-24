@@ -6,18 +6,21 @@ import { desert } from "../shared/maps";
 import { aimAngles } from "../shared/math";
 import { type MapInfo, type MatchSummary, packAi, packInput, type PlayerInfo, type RoomInfo, type RosterEntry, type ServerMessage, type SoldierRow } from "../shared/protocol";
 import { Scenery } from "../shared/scenery";
+import { Timeline } from "../shared/timeline";
 import { Button, type Input } from "../shared/soldier";
 
 /** Plays against a running server: start one with `npm start`, then `npm run test:online`. */
 const server = process.env.ONLINE_URL;
-type Snapshot = Extract<ServerMessage, { t: "snap" }>;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const newRoom = () => `T${Math.random().toString(36).slice(2, 9).toUpperCase()}`;
 
 class TestClient {
   you = 0;
   roster: RosterEntry[] = [];
-  latest: Snapshot | null = null;
+  private readonly timeline = new Timeline();
+  get latest() {
+    return this.timeline.latest;
+  }
   arrivals: number[] = [];
   bytes = 0;
   shots = 0;
@@ -58,20 +61,23 @@ class TestClient {
     }
     if (m.t === "players") this.players = m.players;
     if (m.t === "notice") this.notices.push(m.text);
-    if (m.t === "roster") this.roster = m.soldiers;
+    if (m.t === "roster") {
+      this.roster = m.soldiers;
+      this.timeline.reset();
+    }
     if (m.t === "recruits") for (const r of m.soldiers) this.roster[r.id] = r;
     if (m.t === "scenery") this.scenery.load(m.rows, m.ground);
     if (m.t !== "snap") return;
-    for (const e of m.e) {
+    const { e: events, hosts } = this.timeline.add(m);
+    for (const e of events) {
       if (e.k === "break") this.scenery.apply(e);
       else if (e.k === "dig") this.scenery.applyGround(e.rows);
     }
-    this.latest = m;
     this.arrivals.push(performance.now());
     this.bytes += text.length;
-    this.shots += m.e.filter((e) => e.k === "shot").length;
-    this.hits += m.e.filter((e) => e.k === "hit").length;
-    if (m.hosts.includes(this.you)) this.ai.hear(m.e);
+    this.shots += events.filter((e) => e.k === "shot").length;
+    this.hits += events.filter((e) => e.k === "hit").length;
+    if (hosts.includes(this.you)) this.ai.hear(events);
   }
 
   /** Leave our side's AI standing still. */
@@ -79,7 +85,7 @@ class TestClient {
 
   private sendInput(): void {
     if (this.socket.readyState !== WebSocket.OPEN) return;
-    this.socket.send(JSON.stringify({ t: "in", i: packInput({ ...this.own, seq: ++this.seq }), v: this.latest?.tick ?? 0 }));
+    this.socket.send(JSON.stringify({ t: "in", i: [packInput({ ...this.own, seq: ++this.seq })], v: this.latest?.tick ?? 0 }));
   }
 
   private runAi(): void {
@@ -183,7 +189,7 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     const bad = connect(newRoom(), "coop");
     const flood = connect(newRoom(), "coop");
     await wait(500);
-    bad.socket.send('{"t":"in","i":[1,9,0,0,0,0,0],"v":0}');
+    bad.socket.send('{"t":"in","i":[[1,9,0,0,0,0,0]],"v":0}');
     for (let i = 0; i < 200; i++) flood.socket.send('{"t":"order","order":"hold","to":null}');
     await wait(500);
     expect(bad.closed?.code).toBe(1008);

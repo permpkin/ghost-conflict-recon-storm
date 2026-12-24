@@ -4,6 +4,7 @@ import { Dive } from "./dive";
 import { Fleet } from "./fleet";
 import { type Grenade, GRENADE_BLAST, stepGrenade, throwGrenade } from "./grenade";
 import { applyImpact, isKnockedDown, type Push, RISE_TIME } from "./impact";
+import { Feed, MAX_LAG, type Subject, type Viewpoint } from "./interest";
 import {
   type Box,
   type GameMap,
@@ -24,10 +25,12 @@ import { type Command, followOrder } from "./orders";
 import {
   type AiInput,
   type ArmsState,
+  DEFAULT_SIZE,
   type GameEvent,
   type GrenadeRow,
   type Mark,
-  MAX_PLAYERS,
+  type MatchSize,
+  MAX_INPUTS,
   type Mode,
   NOBODY,
   type OrderRow,
@@ -38,7 +41,7 @@ import {
   ROUND_SECONDS,
   ROUNDS_TO_WIN,
   type Tally,
-  TEAM_SIZE,
+  SQUAD_SIZE,
   type Phase,
   type PlayerInfo,
   type RosterEntry,
@@ -85,12 +88,13 @@ import {
 } from "./soldier";
 import { solidsAround } from "./solids";
 import { type Pose, seatPoint, type VehicleState } from "./vehicle";
-import { type Entries, findEntries, WAVE_VEHICLES, WaveDirector, waveStart, WAVES } from "./waves";
+import { type Entries, findEntries, mostAlive, WAVE_VEHICLES, WaveDirector, waveStart } from "./waves";
 
 const BLEED_OUT_TICKS = 60 * TICK_RATE;
 const ROUND_BREAK_TICKS = 8 * TICK_RATE;
-const HISTORY_TICKS = 16;
-const MAX_REWIND_TICKS = 10;
+/** On top of this, those who are updated less often are seen further in the past. */
+const MAX_REWIND_TICKS = 10 + MAX_INPUTS - 1;
+const HISTORY_TICKS = MAX_REWIND_TICKS + MAX_LAG + 2;
 const HOST_SILENCE_TICKS = 45;
 const AI_INPUT_EXPIRY_TICKS = 15;
 const AI_TURN_RATE = 7;
@@ -118,6 +122,14 @@ const MIN_FACING = 0.7;
 /** Moving a soldier for longer than this ends the order they had. Less happens while switching through the squad. */
 const STEER_TICKS = TICK_RATE / 2;
 
+/** Enemies in co-op per squad after the first, as a share of those on the map, and the most there can be. */
+const GARRISON_SHARE = 0.5;
+const MOST_ENEMIES = 64;
+/** Squads after the first start this far apart, beside and behind it. */
+const SQUAD_AREA = { x: 9, z: 4 };
+/** How far from their place in the start area someone may be put when it is blocked. */
+const START_SEARCH = 30;
+
 const SQUAD_NAMES = [
   ["Mercer", "Boone", "Reyes", "Hale"],
   ["Volkov", "Dragan", "Sokol", "Petrov"],
@@ -135,6 +147,8 @@ export interface Soldier {
   team: Team;
   role: Role;
   name: string;
+  /** Number of their squad on their side. Placed enemies and waves have none. */
+  squad?: number;
   zone?: { x: number; z: number; radius: number };
   radio?: boolean;
   route?: number;
@@ -181,7 +195,12 @@ interface Player {
   next: Team | null;
   tally: Tally;
   soldier: number | null;
+  /** Squad of the soldier they have or last had. */
+  squad: number;
   queue: { input: Input; view: number }[];
+  /** Inputs that arrived together last time. */
+  batch: number;
+  feeds: { soldiers: Feed; vehicles: Feed };
   credit: number;
   ack: number;
   joined: number;
@@ -190,6 +209,7 @@ interface Player {
 
 interface PlacedMark extends Mark {
   team: Team;
+  squad: number;
   /** The order it gave. Whoever still has this very order is still sent there. */
   order: Soldier["order"];
   person: number | null;
@@ -223,6 +243,8 @@ export class World {
   over = false;
   /** Set when the player list changed and clients should get it again. */
   playersChanged = false;
+  /** Set when only their tallies did. */
+  scoresChanged = false;
 
   private hostSince = [0, 0];
   private hostHeardAt = [0, 0];
@@ -240,6 +262,8 @@ export class World {
   private grenades: { id: number; by: Soldier; body: Grenade }[] = [];
   private nextGrenade = 1;
   private fuses: { tick: number; at: Vec3; by: Soldier }[] = [];
+  /** Rows for each view, as text, and the tick they are from. */
+  private written: { tick: number; soldiers: Map<Team | null, Subject[]>; vehicles: Subject[] } | null = null;
   private history: { tick: number; targets: Map<number, Target>; vehicles: Pose[] }[] = [];
 
   constructor(
@@ -248,6 +272,8 @@ export class World {
     map: GameMap,
     /** Strangers may join, so keep the number of people on each side even. */
     private readonly balanced = false,
+    /** Places for players. AI takes those nobody has. */
+    readonly size: MatchSize = DEFAULT_SIZE[mode],
   ) {
     // Damage belongs to this match, so never share the list of solids.
     this.map = { ...map };
@@ -259,6 +285,11 @@ export class World {
 
   // -- Players ---------------------------------------------------------------
 
+  /** Places on each side that players can take. */
+  private get teamSize(): number {
+    return this.mode === "versus" ? this.size / 2 : this.size;
+  }
+
   /** People on a side once pending moves are done. */
   private headcount(team: Team, except = NOBODY): number {
     return [...this.players.values()].filter((p) => p.id !== except && (p.next ?? p.team) === team).length;
@@ -266,12 +297,12 @@ export class World {
 
   private canTake(team: Team, except = NOBODY): boolean {
     const [here, there] = [this.headcount(team, except), this.headcount(other(team), except)];
-    return here < TEAM_SIZE && (!this.balanced || here <= there);
+    return here < this.teamSize && (!this.balanced || here <= there);
   }
 
   /** `wanted` is a preference. The other side is used when there is no room. */
   addPlayer(id: number, name: string, wanted: Team | null = null): boolean {
-    if (this.players.size >= MAX_PLAYERS[this.mode]) return false;
+    if (this.players.size >= this.size) return false;
     let team: Team = 0;
     if (this.mode === "versus") {
       team = wanted !== null && this.canTake(wanted) ? wanted : this.headcount(1) < this.headcount(0) ? 1 : 0;
@@ -285,7 +316,10 @@ export class World {
       next: null,
       tally,
       soldier: null,
+      squad: 0,
       queue: [],
+      batch: 1,
+      feeds: { soldiers: new Feed(), vehicles: new Feed() },
       credit: 0,
       ack: 0,
       joined: this.tick,
@@ -354,6 +388,14 @@ export class World {
     }));
   }
 
+  /** Inputs that arrived together, oldest first. `view` is the tick on screen during the last one. */
+  queueInputs(playerId: number, inputs: readonly Input[], view: number): void {
+    const p = this.players.get(playerId);
+    if (!p) return;
+    p.batch = inputs.length;
+    inputs.forEach((input, i) => this.queueInput(playerId, input, view - (inputs.length - 1 - i)));
+  }
+
   queueInput(playerId: number, input: Input, view: number): void {
     const p = this.players.get(playerId);
     if (!p) return;
@@ -389,6 +431,7 @@ export class World {
     s.steered = 0;
     s.order = followOrder(p.id);
     p.soldier = s.id;
+    p.squad = s.squad ?? 0;
     return true;
   }
 
@@ -410,11 +453,13 @@ export class World {
     }
   }
 
-  /** AI teammates an order from this player reaches. */
+  private inSquad(p: Player, s: Soldier | undefined): boolean {
+    return s !== undefined && s.team === p.team && s.squad === p.squad;
+  }
+
+  /** AI squad mates an order from this player reaches. */
   private recipients(p: Player, to: number | null): Soldier[] {
-    return this.soldiers.filter(
-      (s) => s.team === p.team && s.controller === NOBODY && (to === null || s.id === to),
-    );
+    return this.soldiers.filter((s) => this.inSquad(p, s) && s.controller === NOBODY && (to === null || s.id === to));
   }
 
   setOrder(playerId: number, kind: "follow" | "hold", to: number | null): void {
@@ -431,7 +476,7 @@ export class World {
   /** Send AI teammates to a spot, a gun or a vehicle. People only see the marker. */
   placeMark(playerId: number, at: Vec3, to: number | null, yaw: number | null = null, station: Station | null = null): void {
     const p = this.players.get(playerId);
-    if (!p || (to !== null && this.soldiers[to]?.team !== p.team)) return;
+    if (!p || (to !== null && !this.inSquad(p, this.soldiers[to]))) return;
     if (station) {
       if (station.kind === "man") this.sendToGuns(p, to, yaw, station.on);
       else this.sendToVehicle(p, to, station.on, station.seat);
@@ -473,8 +518,8 @@ export class World {
     }
   }
 
-  private addMark(p: Player, mark: Omit<PlacedMark, "id" | "by" | "team" | "until">): void {
-    this.marks.push({ ...mark, id: this.nextMark++, by: p.id, team: p.team, until: this.tick + MARK_TICKS });
+  private addMark(p: Player, mark: Omit<PlacedMark, "id" | "by" | "team" | "squad" | "until">): void {
+    this.marks.push({ ...mark, id: this.nextMark++, by: p.id, team: p.team, squad: p.squad, until: this.tick + MARK_TICKS });
   }
 
   /** Give one soldier a station, and mark it. A person only sees the marker. */
@@ -582,7 +627,7 @@ export class World {
   private showsPeople(m: PlacedMark): boolean {
     if (this.tick >= m.until) return false;
     if (m.person !== null) return this.soldiers[m.person].controller !== NOBODY;
-    return m.all && [...this.players.values()].some((p) => p.id !== m.by && p.team === m.team);
+    return m.all && [...this.players.values()].some((p) => p.id !== m.by && isFor(m, p));
   }
 
   private release(p: Player): void {
@@ -674,6 +719,8 @@ export class World {
     this.phase = "playing";
     this.soldiers = [];
     this.history = [];
+    this.written = null;
+    for (const p of this.players.values()) this.forget(p);
     // Leftover breaks belong to the scenery of the old round.
     this.events = [];
     this.fuses = [];
@@ -702,8 +749,8 @@ export class World {
     this.waves = null;
     // Sides swap ends every round, because maps aren't symmetrical.
     const end = (team: Team) => this.map.spawns[(team + this.matchRound - 1) % 2];
-    this.addSquad(0, this.entries ? waveStart(this.map) : end(0));
-    if (this.mode === "versus") this.addSquad(1, end(1));
+    this.addSquads(0, this.entries ? waveStart(this.map) : end(0));
+    if (this.mode === "versus") this.addSquads(1, end(1));
     else if (this.entries) this.waves = this.prepareWaves(this.entries);
     else this.addEnemies();
     for (const p of this.players.values()) {
@@ -740,10 +787,37 @@ export class World {
     };
   }
 
-  private addSquad(team: Team, spawn: Spawn): void {
-    SQUAD_ROLES.forEach((role, i) =>
-      this.addSoldier(team, role, SQUAD_NAMES[team][i], spawn.x + (i - 1.5) * SQUAD_SPACING, spawn.z, spawn.yaw),
-    );
+  /** Every squad of one side. The first stands right at the start, the others beside and behind it. */
+  private addSquads(team: Team, spawn: Spawn): void {
+    const back = Math.cos(spawn.yaw) < 0 ? -1 : 1;
+    for (let squad = 0; squad < this.teamSize / SQUAD_SIZE; squad++) {
+      // Rows of three squads.
+      const column = [0, -1, 1][squad % 3] * SQUAD_AREA.x;
+      const row = Math.floor(squad / 3) * SQUAD_AREA.z * back;
+      SQUAD_ROLES.forEach((role, i) => {
+        const place = { x: spawn.x + column + (i - 1.5) * SQUAD_SPACING, z: spawn.z + row };
+        // Every playable map has room for the first squad.
+        const at = squad === 0 ? place : this.startNear(place, spawn);
+        const name = SQUAD_NAMES[team][i] + (squad === 0 ? "" : ` ${squad + 1}`);
+        this.addSoldier(team, role, name, at.x, at.z, spawn.yaw).squad = squad;
+      });
+    }
+  }
+
+  /** The closest free spot that isn't walled off from the start. */
+  private startNear(place: { x: number; z: number }, start: Spawn): { x: number; z: number } {
+    const above = (p: { x: number; z: number }) => ({ x: p.x, y: terrainHeight(this.map, p.x, p.z) + 1.6, z: p.z });
+    for (let r = 0; r <= START_SEARCH; r++) {
+      const turns = Math.max(1, Math.ceil(r * 5));
+      for (let i = 0; i < turns; i++) {
+        const a = (i / turns) * Math.PI * 2;
+        const at = { x: place.x + Math.cos(a) * r, z: place.z + Math.sin(a) * r };
+        const taken = this.soldiers.some((s) => distance2d(s.body, at) < 1.2);
+        const parked = this.fleet.vehicles.some((v) => distance2d(v.state, at) < 4.5);
+        if (!taken && !parked && this.isOpen(at.x, at.z) && hasLineOfSight(this.map, above(start), above(at))) return at;
+      }
+    }
+    return this.openSpot(start.x, start.z, START_SEARCH);
   }
 
   private addEnemies(): void {
@@ -772,12 +846,28 @@ export class World {
         this.fleet.man(s);
       }
     });
+    this.reinforce();
+  }
+
+  /** Larger squads meet more enemies, in the same places. */
+  private reinforce(): void {
+    const placed = this.soldiers.filter((s) => s.team === 1);
+    const squads = this.size / SQUAD_SIZE;
+    const wanted = Math.min(MOST_ENEMIES, Math.round(placed.length * (1 + GARRISON_SHARE * (squads - 1))));
+    const posts = placed.filter((s) => s.crew === undefined);
+    for (let i = placed.length; i < wanted && posts.length > 0; i++) {
+      const { zone, route } = posts[i % posts.length];
+      const at = this.openSpot(zone!.x, zone!.z, zone!.radius);
+      const s = this.addSoldier(1, this.enemyRole(), "Hostile", at.x, at.z, this.random() * Math.PI * 2);
+      s.zone = zone;
+      s.route = route;
+    }
   }
 
   // -- Waves -----------------------------------------------------------------
 
   private prepareWaves(entries: Entries): WaveDirector {
-    const slots = Array.from({ length: WAVES.alive }, () => {
+    const slots = Array.from({ length: mostAlive(this.size) }, () => {
       const s = this.addSoldier(1, "assault", "Hostile", 0, 0, 0);
       s.life = Life.Dead;
       s.gone = true;
@@ -786,7 +876,8 @@ export class World {
     return new WaveDirector(this.map, entries, this.soldiers, slots, this.random, {
       fleet: this.fleet,
       awareness: this.awareness,
-      people: () => this.players.size,
+      // AI in the squads after the first counts too, because nobody asked for easier waves.
+      people: () => Math.max(this.players.size, this.size - SQUAD_SIZE + 1),
       enlist: (id, role, at, traits, crew) => this.enlist(id, role, at, traits, crew),
       dismiss: (id) => {
         const s = this.soldiers[id];
@@ -860,14 +951,18 @@ export class World {
       const r = Math.sqrt(this.random()) * radius;
       const x = cx + Math.cos(a) * r;
       const z = cz + Math.sin(a) * r;
-      const blocked = solidsAround(this.map, x, z, 0.6).some(
-        (b) => b.kind !== "roof" && Math.abs(x - b.x) < b.hx + 0.6 && Math.abs(z - b.z) < b.hz + 0.6,
-      );
-      const edge = this.map.size / 2 - MARK_MARGIN;
-      const outside = Math.abs(x) > edge || Math.abs(z) > edge || waterDepth(this.map, x, z) > MAX_WADE / 2;
-      if (!blocked && !outside) return { x, z };
+      if (this.isOpen(x, z)) return { x, z };
     }
     return { x: cx, z: cz };
+  }
+
+  /** Room to stand, on the map and out of deep water. */
+  private isOpen(x: number, z: number): boolean {
+    const edge = this.map.size / 2 - MARK_MARGIN;
+    if (Math.abs(x) > edge || Math.abs(z) > edge || waterDepth(this.map, x, z) > MAX_WADE / 2) return false;
+    return !solidsAround(this.map, x, z, 0.6).some(
+      (b) => b.kind !== "roof" && Math.abs(x - b.x) < b.hx + 0.6 && Math.abs(z - b.z) < b.hz + 0.6,
+    );
   }
 
   roster(): RosterEntry[] {
@@ -941,7 +1036,7 @@ export class World {
     // One input per tick on average. Saved credit lets a late burst catch up without
     // letting a modified client run faster than real time.
     p.credit = Math.min(p.credit + 1, 8);
-    let budget = p.queue.length > 2 ? 2 : 1;
+    let budget = p.queue.length > Math.max(2, p.batch) ? 2 : 1;
     while (budget-- > 0 && p.credit >= 1 && p.queue.length > 0) {
       const { input, view } = p.queue.shift()!;
       p.credit--;
@@ -1051,7 +1146,7 @@ export class World {
 
   /** Fire the soldier's own weapon, or the gun they are manning. */
   private shoot(s: Soldier, view: number, mounted?: { gun: Gun; muzzle: Vec3 }): void {
-    const { targets, vehicles } = this.rewind(view);
+    const { targets, vehicles } = this.rewind(view, s.controller);
     const b = s.body;
     // Riders see their vehicle where it was drawn, so shoot from there too.
     const ride = this.fleet.rideOf(s.id);
@@ -1268,7 +1363,7 @@ export class World {
     const p = this.players.get(s.controller);
     if (!p) return;
     p.tally[what]++;
-    this.playersChanged = true;
+    this.scoresChanged = true;
   }
 
   private remember(): void {
@@ -1280,19 +1375,27 @@ export class World {
     if (this.history.length > HISTORY_TICKS) this.history.shift();
   }
 
-  /** Soldiers and vehicles as the shooter saw them, up to a third of a second ago. */
-  private rewind(view: number): { targets: Map<number, Target>; vehicles: Pose[] } {
+  /**
+   * Soldiers and vehicles as the shooter saw them, up to four tenths of a second ago. Those the shooter gets fewer updates
+   * about were drawn further in the past, so they are looked up there.
+   */
+  private rewind(view: number, shooter: number): { targets: Map<number, Target>; vehicles: Pose[] } {
+    const now = this.history.at(-1);
+    if (!now) return { targets: new Map(), vehicles: [] };
     const wanted = clamp(view, this.tick - MAX_REWIND_TICKS, this.tick);
-    let best = this.history.at(-1);
-    let gap = Infinity;
-    for (const h of this.history) {
-      const d = Math.abs(h.tick - wanted);
-      if (d < gap) {
-        gap = d;
-        best = h;
-      }
+    const at = (tick: number) => this.history[clamp(Math.round(tick) - this.history[0].tick, 0, this.history.length - 1)];
+    const feeds = this.players.get(shooter)?.feeds;
+    if (!feeds) return at(wanted);
+    const vehicles = now.vehicles.map((_, id) => at(wanted - feeds.vehicles.lagOf(id, wanted)).vehicles[id]);
+    const targets = new Map<number, Target>();
+    for (const { id } of this.soldiers) {
+      // Riders are drawn where their vehicle is.
+      const ride = this.fleet.rideOf(id);
+      const lag = ride ? feeds.vehicles.lagOf(ride.vehicle.id, wanted) : feeds.soldiers.lagOf(id, wanted);
+      const target = at(wanted - lag).targets.get(id);
+      if (target) targets.set(id, target);
     }
-    return best ?? { targets: new Map(), vehicles: [] };
+    return { targets, vehicles };
   }
 
   private checkRoundEnd(): void {
@@ -1343,6 +1446,48 @@ export class World {
     if (this.mode !== "versus" || team === undefined) return null;
     // Running the other side's AI takes a full view. That only happens while nobody plays on that side.
     return this.hosts[other(team)] === playerId ? null : team;
+  }
+
+  /** Start over with a player, whose browser forgot everything too. */
+  private forget(p: Player): void {
+    p.feeds.soldiers.reset();
+    p.feeds.vehicles.reset();
+  }
+
+  /** Where a player's view is from: their soldier, or the teammate they watch without one. */
+  viewpoint(playerId: number): Viewpoint {
+    const p = this.players.get(playerId);
+    const mates = this.soldiers.filter((s) => s.team === p?.team && s.life !== Life.Dead);
+    const s = p && p.soldier !== null ? this.soldiers[p.soldier] : (mates[0] ?? this.soldiers[0]);
+    const { x, z, yaw, buttons } = s.body;
+    const hosting = this.soldiers.some((o) => o.controller === NOBODY && o.life === Life.Active && this.hosts[o.team] === playerId);
+    return { x, z, yaw, team: p?.team ?? null, aiming: has(buttons, Button.Aim) || this.arsenal.gunOf(s.id) !== null, hosting };
+  }
+
+  /** Soldier and vehicle rows due for this player now, as JSON lists. Call it once per snapshot. */
+  rowsDue(playerId: number, eye: Viewpoint): { s: string; v: string } {
+    const { feeds } = this.players.get(playerId)!;
+    const { soldiers, vehicles } = this.write(this.viewOf(playerId));
+    return { s: feeds.soldiers.due(soldiers, eye, this.tick), v: feeds.vehicles.due(vehicles, eye, this.tick) };
+  }
+
+  /** Rows are the same for everyone with the same view, so they are written once per tick. */
+  private write(view: Team | null): { soldiers: Subject[]; vehicles: Subject[] } {
+    if (this.written?.tick !== this.tick) {
+      const vehicles = this.fleet.rows().map((row) => ({
+        id: row[0], team: null, x: row[2], z: row[4], text: rowText(row), urgent: `${row[11]},${row[12]}`, blank: false,
+      }));
+      this.written = { tick: this.tick, soldiers: new Map(), vehicles };
+    }
+    const { soldiers, vehicles } = this.written;
+    let known = soldiers.get(view);
+    if (!known) {
+      known = this.rows(view).map((row) => ({
+        id: row[0], team: this.soldiers[row[0]].team, x: row[1], z: row[3], text: rowText(row), urgent: `${row[7]},${row[10]},${row[21]}`, blank: row[21] === 0,
+      }));
+      soldiers.set(view, known);
+    }
+    return { soldiers: known, vehicles };
   }
 
   /** Every soldier, with enemies that `view` can't see blanked out. */
@@ -1414,14 +1559,14 @@ export class World {
     return soldier === null ? null : this.fleet.carOf(soldier);
   }
 
-  /** Orders a player should know about: their team's, and those of any side whose AI they run. */
+  /** Orders a player should know about: their squad's, and those of any side whose AI they run. */
   orderRows(playerId: number): OrderRow[] {
-    const team = this.players.get(playerId)?.team;
+    const p = this.players.get(playerId);
     const out: OrderRow[] = [];
     for (const s of this.soldiers) {
       const { kind, by, x, z, yaw, on, seat } = s.order;
       if (kind === "follow" && by === NOBODY) continue;
-      if (s.team === team || playerId === this.hosts[s.team]) out.push([s.id, ORDERS.indexOf(kind), by, x, z, yaw, on, seat]);
+      if ((p && this.inSquad(p, s)) || playerId === this.hosts[s.team]) out.push([s.id, ORDERS.indexOf(kind), by, x, z, yaw, on, seat]);
     }
     return out;
   }
@@ -1431,7 +1576,7 @@ export class World {
     const p = this.players.get(playerId);
     const waiting = (id: number) => this.soldiers[id].controller === NOBODY;
     return this.marks
-      .filter((m) => (m.by === playerId && (m.to.length === 0 || m.to.some(waiting))) || (m.team === p?.team && this.showsPeople(m) && (m.all || m.person === p.soldier)))
+      .filter((m) => (m.by === playerId && (m.to.length === 0 || m.to.some(waiting))) || (p !== undefined && isFor(m, p) && this.showsPeople(m) && (m.all || m.person === p.soldier)))
       .map(({ id, by, to, person, x, y, z, yaw, station }) => ({ id, by, to: person === null ? to.filter(waiting) : [person], x, y, z, yaw, station }));
   }
 
@@ -1442,9 +1587,13 @@ export class World {
   }
 }
 
-const rosterEntry = ({ id, team, role, name, zone, radio, route, crew, wave }: Soldier): RosterEntry => ({
-  id, team, role, name, zone, radio, route, crew, wave,
+const rosterEntry = ({ id, team, role, name, squad, zone, radio, route, crew, wave }: Soldier): RosterEntry => ({
+  id, team, role, name, squad, zone, radio, route, crew, wave,
 });
+
+const rowText = (row: readonly unknown[]) => JSON.stringify(row).slice(0, -1);
+
+const isFor = (m: PlacedMark, p: Player) => m.team === p.team && m.squad === p.squad;
 
 const other = (team: Team): Team => (team === 0 ? 1 : 0);
 

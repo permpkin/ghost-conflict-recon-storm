@@ -1,4 +1,4 @@
-import type { Order, PlayerInfo, RosterEntry, SoldierRow, Team } from "../shared/protocol";
+import type { Order, PlayerInfo, RosterEntry, SoldierRow } from "../shared/protocol";
 import { type Body, Life, type LifeId, gunIn, MAX_HP, type Role } from "../shared/soldier";
 import { find } from "./dom";
 import { mateColor } from "./orders";
@@ -50,47 +50,46 @@ export class Hud {
     this.root.hidden = !visible;
   }
 
-  buildSquad(roster: RosterEntry[], team: Team): void {
+  private buildSquad(squad: RosterEntry[]): void {
     this.cards.clear();
     this.squad.replaceChildren();
-    roster
-      .filter((r) => r.team === team)
-      .forEach((r, i) => {
-        const el = (cls: string, parent: HTMLElement) => {
-          const d = document.createElement("div");
-          d.className = cls;
-          parent.append(d);
-          return d;
-        };
-        const root = el("card", this.squad);
-        const who = el("who", root);
-        const name = document.createElement("span");
-        const key = document.createElement("span");
-        key.textContent = String(i + 1);
-        who.append(name, key);
-        const role = el("role", root);
-        const order = el("order", root);
-        const bar = document.createElement("i");
-        el("hp", root).append(bar);
-        this.cards.set(r.id, { root, name, role, order, bar });
-      });
+    squad.forEach((r, i) => {
+      const el = (cls: string, parent: HTMLElement) => {
+        const d = document.createElement("div");
+        d.className = cls;
+        parent.append(d);
+        return d;
+      };
+      const root = el("card", this.squad);
+      const who = el("who", root);
+      const name = document.createElement("span");
+      const key = document.createElement("span");
+      key.textContent = String(i + 1);
+      who.append(name, key);
+      const role = el("role", root);
+      const order = el("order", root);
+      const bar = document.createElement("i");
+      el("hp", root).append(bar);
+      this.cards.set(r.id, { root, name, role, order, bar });
+    });
   }
 
   updateSquad(
+    squad: RosterEntry[],
     rows: SoldierRow[],
-    roster: RosterEntry[],
     players: PlayerInfo[],
     mine: number | null,
     picked: (id: number) => boolean,
     orderOf: (id: number) => Order,
   ): void {
-    for (const row of rows) {
-      const card = this.cards.get(row[0]);
-      if (!card) continue;
+    if (squad.length !== this.cards.size || squad.some((r) => !this.cards.has(r.id))) this.buildSquad(squad);
+    for (const { id, name, role } of squad) {
+      const card = this.cards.get(id)!;
+      const row = rows[id];
       const life = row[7];
       const human = players.find((p) => p.id === row[10]);
-      setText(card.name, human?.name ?? roster[row[0]].name);
-      const state = life === Life.Dead ? "Killed" : life === Life.Downed ? "Down" : ROLE[roster[row[0]].role];
+      setText(card.name, human?.name ?? name);
+      const state = life === Life.Dead ? "Killed" : life === Life.Downed ? "Down" : ROLE[role];
       setText(card.role, state);
       const order = human || life !== Life.Active ? null : orderOf(row[0]);
       setText(card.order, order ? ORDER[order] : "");

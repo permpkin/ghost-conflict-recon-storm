@@ -12,8 +12,27 @@ export interface BoardLinks {
 
 const LEAD_IN: Record<Team, string> = { 0: "a", 1: "b" };
 
-/** Table of what each player did, grouped by side. */
-export function tallyTable(players: Tally[], mode: string, you: number | null, extra?: (index: number) => Node): HTMLElement {
+/** Longest a table gets before the players are shown in columns. All of them have to fit, because nobody can scroll in a fight. */
+const COLUMN = 16;
+
+/** What each player did, grouped by side, in as many columns as it takes. */
+export function tallies(players: Tally[], mode: string, you: number | null, extra?: (index: number) => Node): HTMLElement {
+  if (players.length <= COLUMN) return tallyTable(players, mode, you, extra);
+  const box = make("div", "columns");
+  for (const team of [0, 1] as const) {
+    const side = players.map((p, i) => ({ p, i })).filter(({ p }) => p.team === team).sort((a, b) => b.p.kills - a.p.kills);
+    const columns = Math.ceil(side.length / (COLUMN * 2));
+    for (let n = 0; n < columns; n++) {
+      const part = side.slice(n * COLUMN * 2, (n + 1) * COLUMN * 2);
+      const at = part.findIndex(({ i }) => i === you);
+      box.append(tallyTable(part.map(({ p }) => p), mode, at < 0 ? null : at, extra && ((k) => extra(part[k].i))));
+    }
+  }
+  return box;
+}
+
+/** One table of what each player did, grouped by side. */
+function tallyTable(players: Tally[], mode: string, you: number | null, extra?: (index: number) => Node): HTMLElement {
   const table = make("table", "tally");
   const head = make("tr", "");
   for (const text of ["Player", "Downed", "Went down", "Revived", ...(extra ? [""] : [])]) head.append(make("th", "", text));
@@ -104,10 +123,10 @@ export class Board {
     }
     // After a match, include the people who already left.
     if (this.result && !free) {
-      this.table.replaceChildren(tallyTable(this.result.players, net.mode, this.result.you));
+      this.table.replaceChildren(tallies(this.result.players, net.mode, this.result.you));
     } else {
       const you = players.findIndex((p) => p.id === net.you);
-      this.table.replaceChildren(tallyTable(players, net.mode, you, free ? (i) => this.playerActions(net, players[i]) : undefined));
+      this.table.replaceChildren(tallies(players, net.mode, you, free ? (i) => this.playerActions(net, players[i]) : undefined));
     }
     this.side.hidden = net.mode !== "versus" || !me;
     if (!me) return;

@@ -5,7 +5,7 @@ import { type GameMap, hasLineOfSight, MAX_WADE, type Spawn, terrainHeight, wate
 import { MAX_ENEMIES } from "./map-file";
 import { clamp, distance2d, headingTo, lerp } from "./math";
 import { NavGrid, type Point } from "./nav";
-import type { WaveRow, WaveTraits } from "./protocol";
+import { SQUAD_SIZE, type WaveRow, type WaveTraits } from "./protocol";
 import { Life, type Role, TICK_RATE } from "./soldier";
 import { type VehicleKind, VEHICLES } from "./vehicle";
 import type { Soldier } from "./world";
@@ -22,6 +22,8 @@ export const WAVES = {
   most: 60,
   /** Enemies on the map at the same time. The rest of the wave follows as they fall. */
   alive: MAX_ENEMIES,
+  /** What every person after the fourth adds to those two limits, and how far that goes. */
+  crowd: { most: 3, alive: 1, limitMost: 200, limitAlive: 64 },
   /** The wave in which enemies react and aim their best. */
   bestShots: 15,
   /** Enemies from this wave on carry one grenade, then two, then three. */
@@ -60,13 +62,19 @@ export interface WavePlan {
   gap: number;
 }
 
+const beyondSquad = (people: number) => Math.max(0, people - SQUAD_SIZE);
+
+/** Enemies on the map at the same time in a match with places for `size` people. */
+export const mostAlive = (size: number) => Math.min(WAVES.crowd.limitAlive, WAVES.alive + WAVES.crowd.alive * beyondSquad(size));
+
 const stepsReached = (steps: readonly number[], n: number) => steps.filter((from) => n >= from).length;
 
 /** What wave `n` looks like for this many people. Nothing gets easier as `n` grows. */
 export function planWave(n: number, people: number): WavePlan {
   const share = 1 + WAVES.perPerson * (Math.max(1, people) - 1);
   const skill = clamp((n - 1) / (WAVES.bestShots - 1), 0, 1);
-  const count = Math.min(WAVES.most, Math.round((WAVES.base + WAVES.growth * n) * share));
+  const most = Math.min(WAVES.crowd.limitMost, WAVES.most + WAVES.crowd.most * beyondSquad(people));
+  const count = Math.min(most, Math.round((WAVES.base + WAVES.growth * n) * share));
   // Four enemies always walk, and nothing drives in with fewer than two aboard.
   const rides = clamp(Math.floor((count - 4) / 2), 0, stepsReached(WAVES.vehicles, n));
   return {
@@ -250,7 +258,7 @@ export class WaveDirector {
     const next = this.queue[0];
     if (!next || this.tick < this.nextAt) return;
     const free = this.slots.filter((id) => this.soldiers[id].gone && this.tick >= (this.freeAt.get(id) ?? 0));
-    if (free.length < next.count || this.living().length + next.count > WAVES.alive) return;
+    if (free.length < next.count || this.living().length + next.count > this.slots.length) return;
     this.queue.shift();
     this.nextAt = this.tick + this.plan.gap * TICK_RATE;
     const crew = free.slice(0, next.count);

@@ -8,7 +8,9 @@ import {
   type GrenadeRow,
   type Mode,
   type HeardRow,
+  inputsPerMessage,
   type Mark,
+  type MatchSize,
   type MatchSummary,
   type OrderRow,
   ORDERS,
@@ -22,6 +24,7 @@ import {
   type RosterEntry,
   round,
   type ServerMessage,
+  type Snapshot,
   type SoldierRow,
   type Team,
   type VehicleRow,
@@ -29,6 +32,7 @@ import {
 } from "../shared/protocol";
 import type { MapFile } from "../shared/map-file";
 import type { Scenery } from "../shared/scenery";
+import { Timeline } from "../shared/timeline";
 import { type Input, Life, MAX_HP, TICK_RATE } from "../shared/soldier";
 import { VehicleStatus } from "../shared/fleet";
 import { VEHICLE_KINDS } from "../shared/vehicle";
@@ -38,11 +42,10 @@ import type { CarState } from "./vehicle-view";
 /** Other soldiers are drawn this far in the past, so there are always two snapshots to blend. */
 const DELAY_TICKS = 3.5;
 
-type Snapshot = Extract<ServerMessage, { t: "snap" }>;
-
 export interface JoinOptions {
   room: string;
   mode: Mode;
+  size: MatchSize | null;
   name: string;
   map: string;
   visit: Visit;
@@ -68,15 +71,17 @@ export class Connection {
   you = 0;
   room = "";
   mode: Mode = "coop";
+  size: MatchSize = 4;
   /** Strangers can find this match in the public list. */
   open = false;
   /** Lets friends without an account join a public match. */
   invite = "";
   roster: RosterEntry[] = [];
   players: PlayerInfo[] = [];
-  latest: Snapshot | null = null;
   private readonly socket: WebSocket;
-  private snapshots: Snapshot[] = [];
+  private readonly timeline = new Timeline();
+  private unsent: Input[] = [];
+  private lastButtons = 0;
   private clock: number | null = null;
   private scenery: Scenery | null = null;
   private ai: AiDirector | null = null;
@@ -94,6 +99,7 @@ export class Connection {
     url.searchParams.set("map", options.map);
     url.searchParams.set("visit", options.visit);
     url.searchParams.set("invite", options.invite);
+    if (options.size !== null) url.searchParams.set("size", String(options.size));
     if (options.team !== null) url.searchParams.set("team", String(options.team));
     this.socket = new WebSocket(url);
     this.socket.addEventListener("message", (e) => this.receive(JSON.parse(String(e.data)) as ServerMessage));
@@ -102,6 +108,11 @@ export class Connection {
       on.closed(e.reason || (this.you ? "Connection lost" : "Couldn't connect to the match"));
     });
     this.aiTimer = setInterval(() => this.runAi(), AI_INTERVAL * 1000);
+  }
+
+  /** The newest state of everything, however long ago each part of it was sent. */
+  get latest(): Snapshot | null {
+    return this.timeline.latest;
   }
 
   /** Sides whose AI this browser runs. */
@@ -146,6 +157,7 @@ export class Connection {
         this.you = m.you;
         this.room = m.room;
         this.mode = m.mode;
+        this.size = m.size;
         this.open = m.open;
         this.invite = m.invite;
         this.scenery = this.on.map(m.map);
@@ -164,8 +176,7 @@ export class Connection {
         break;
       case "roster":
         this.roster = m.soldiers;
-        this.snapshots = [];
-        this.latest = null;
+        this.timeline.reset();
         this.ai?.reset();
         this.rosterStale = true;
         break;
@@ -185,18 +196,16 @@ export class Connection {
         const measured = m.tick - (performance.now() / 1000) * TICK_RATE;
         if (this.clock === null || Math.abs(measured - this.clock) > 8) this.clock = measured;
         else this.clock += (measured - this.clock) * 0.08;
-        this.latest = m;
-        this.snapshots.push(m);
-        if (this.snapshots.length > 20) this.snapshots.shift();
-        if (this.hosting.length > 0) this.ai?.hear(m.e);
+        const { e: events, me } = this.timeline.add(m);
+        if (this.hosting.length > 0) this.ai?.hear(events);
         // Explosions come first, so debris already lying there is thrown before new debris appears.
-        this.on.events(m.e);
+        this.on.events(events);
         // Solids must match the server before our own movement is replayed over its state.
-        for (const e of m.e) {
+        for (const e of events) {
           if (e.k === "break") this.scenery?.apply(e);
           else if (e.k === "dig") this.scenery?.applyGround(e.rows);
         }
-        this.on.own(m.me);
+        this.on.own(me);
         break;
       }
     }
@@ -217,42 +226,28 @@ export class Connection {
     return Math.max(0, Math.min(now, (this.latest?.tick ?? 0) + 2));
   }
 
-  /** The two snapshots around the current view time, and how far between them it is. */
-  private bracket(): { a: Snapshot; b: Snapshot; t: number } | null {
-    const view = this.viewTick;
-    const list = this.snapshots;
-    if (list.length === 0) return null;
-    let i = list.length - 1;
-    while (i > 0 && list[i].tick > view) i--;
-    const a = list[i];
-    const b = list[Math.min(i + 1, list.length - 1)];
-    const t = b.tick > a.tick ? Math.min(1, Math.max(0, (view - a.tick) / (b.tick - a.tick))) : 0;
-    return { a, b, t };
-  }
-
-  /** Every soldier and vehicle at the current view time. */
+  /** Every soldier and vehicle as they are drawn now. Those far away are a little further in the past. */
   sample(): { soldiers: SoldierState[]; cars: CarState[] } {
-    const now = this.bracket();
-    if (!now) return { soldiers: [], cars: [] };
-    const { a, b, t } = now;
+    const view = this.viewTick;
     return {
-      soldiers: a.s.map((row, k) => blend(row, b.s[k], t)),
-      cars: a.v.map((row, k) => blendCar(row, b.v[k], t)),
+      soldiers: this.timeline.soldiersAt(view).map(({ a, b, t }) => blend(a, b, t)),
+      cars: this.timeline.vehiclesAt(view).map(({ a, b, t }) => blendCar(a, b, t)),
     };
   }
 
   /** Grenades in the air or on the ground at the current view time. */
   grenades(): GrenadeRow[] {
-    const now = this.bracket();
-    if (!now) return [];
-    return now.a.g.map((from) => {
-      const to = now.b.g.find((g) => g[0] === from[0]) ?? from;
-      return [from[0], lerp(from[1], to[1], now.t), lerp(from[2], to[2], now.t), lerp(from[3], to[3], now.t)];
-    });
+    return this.timeline.grenadesAt(this.viewTick);
   }
 
+  /** Large matches wait for a few inputs and send them together, unless a button changed. */
   sendInput(input: Input): void {
-    this.send({ t: "in", i: packInput(input), v: Math.round(this.viewTick * 10) / 10 });
+    const changed = input.buttons !== this.lastButtons;
+    this.lastButtons = input.buttons;
+    this.unsent.push(input);
+    if (!changed && this.unsent.length < inputsPerMessage(this.size)) return;
+    this.send({ t: "in", i: this.unsent.map(packInput), v: Math.round(this.viewTick * 10) / 10 });
+    this.unsent = [];
   }
 
   switchTo(id: number): void {

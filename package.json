@@ -16,7 +16,8 @@
     "deploy": "npm run typecheck && npm test && vite build && wrangler d1 migrations apply DB --remote && wrangler deploy",
     "typecheck": "tsc --noEmit && tsc --noEmit -p worker",
     "test": "vitest run",
-    "test:online": "ONLINE_URL=ws://localhost:8787 vitest run test/online.test.ts"
+    "test:online": "ONLINE_URL=ws://localhost:8787 vitest run test/online.test.ts",
+    "load": "esbuild tools/load.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.local/load.mjs && node .local/load.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

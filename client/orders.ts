@@ -36,6 +36,8 @@ interface Links {
   net(): Connection | null;
   mine(): number | null;
   team(): 0 | 1;
+  /** Everyone in the player's squad. */
+  squad(): number[];
   name(id: number): string;
   alert(): void;
   paths: GroundPaths;
@@ -43,7 +45,7 @@ interface Links {
 
 /** Choosing who gets orders, and placing and drawing "Go here!" markers. */
 export class SquadOrders {
-  /** One soldier, or null for the whole team. */
+  /** One soldier, or null for the whole squad. */
   private pick: number | null = null;
   private pressedAt: number | null = null;
   private pickedAt = -Infinity;
@@ -76,9 +78,8 @@ export class SquadOrders {
     const net = this.links.net();
     const mine = this.links.mine();
     if (!net?.latest) return [];
-    return net.latest.s
-      .filter((r) => net.roster[r[0]]?.team === this.links.team() && r[0] !== mine && r[7] !== Life.Dead)
-      .map((r) => r[0]);
+    const { s } = net.latest;
+    return this.links.squad().filter((id) => id !== mine && s[id] && s[id][7] !== Life.Dead);
   }
 
   isPicked(id: number): boolean {

@@ -133,6 +133,11 @@ p.row { margin: 0; }
 #board-side button { margin-left: 6px; }
 #board-link { flex: 1; min-width: 0; padding: 8px 10px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); }
 #board label .row { margin-top: 6px; }
+.columns { display: flex; gap: 22px; align-items: flex-start; }
+#board:has(.columns) { width: min(1180px, calc(100% - 32px)); }
+.columns .tally { font-size: 12px; }
+.columns .tally td, .columns .tally th { padding-block: 1px; }
+.columns .tally button { padding: 0 6px; font-size: 11px; }
 .tally { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tally th { padding: 4px 6px; text-align: left; font-weight: 400; color: var(--glow); }
 .tally td { padding: 5px 6px; border-top: 1px solid rgb(111 151 173 / 0.25); overflow-wrap: anywhere; }

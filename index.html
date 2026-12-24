@@ -60,9 +60,9 @@
       <div id="tab-play" class="tab">
         <fieldset>
           <legend>Mode</legend>
-          <label><input type="radio" name="mode" value="coop" checked /> Co-op, 1–4 players</label>
-          <label><input type="radio" name="mode" value="waves" /> Waves, 1–4 players, hold out as long as you can</label>
-          <label><input type="radio" name="mode" value="versus" /> Versus, 4 vs 4, first to 3 rounds</label>
+          <label><input type="radio" name="mode" value="coop" checked /> Co-op, clear the map of enemies</label>
+          <label><input type="radio" name="mode" value="waves" /> Waves, hold out as long as you can</label>
+          <label><input type="radio" name="mode" value="versus" /> Versus, first to 3 rounds</label>
         </fieldset>
         <fieldset id="sides" hidden>
           <legend>Side</legend>
@@ -75,6 +75,7 @@
           <label><input type="radio" name="visit" value="private" checked /> Friends with the link or room code</label>
           <label><input type="radio" name="visit" value="public" disabled /> Anyone signed in</label>
         </fieldset>
+        <label>Players, with AI in every free place <select id="size"></select></label>
         <label>Map <select id="map"></select></label>
         <button type="button" id="report-map" class="quiet" hidden>Report this map</button>
         <label>Room code <input id="room" maxlength="12" autocomplete="off" spellcheck="false" /></label>
@@ -100,7 +101,7 @@
         <dt>Q / E</dt><dd>lean left / right, and pick a side in cover</dd>
         <dt>C / Z</dt><dd>crouch / prone, or roll / slide while sprinting</dd>
         <dt>Space</dt><dd>vault over something low while moving at it. Otherwise run to the marked cover and lock on. Again to stop or let go. In cover, aim to come out. Take the wheel or pull the handbrake in a vehicle</dd>
-        <dt>1–4, Tab</dt><dd>switch soldier</dd>
+        <dt>1–4, Tab</dt><dd>switch soldier in your squad</dd>
         <dt>F</dt><dd>send teammates where you point: to a spot, onto a mounted gun or into a vehicle. A teammate at the wheel drives there</dd>
         <dt>Hold F</dt><dd>squad follow / hold</dd>
         <dt>B, wheel click</dt><dd>after sending them, watch where you point, or take the next seat (for one chosen teammate)</dd>

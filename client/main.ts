@@ -9,7 +9,10 @@ import { aimDirection, angleDelta, damp, pointAlong } from "../shared/math";
 import {
   type GameEvent,
   type GrenadeRow,
+  DEFAULT_SIZE,
   isRoomCode,
+  MATCH_SIZES,
+  matchSize,
   type MapInfo,
   MODES,
   type OwnState,
@@ -75,6 +78,7 @@ const VEHICLE_REACH = 5;
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 const menu = document.querySelector<HTMLFormElement>("#menu")!;
 const nameField = document.querySelector<HTMLInputElement>("#name")!;
+const sizeField = document.querySelector<HTMLSelectElement>("#size")!;
 const mapField = document.querySelector<HTMLSelectElement>("#map")!;
 const roomField = document.querySelector<HTMLInputElement>("#room")!;
 const notice = document.querySelector<HTMLElement>("#notice")!;
@@ -101,16 +105,27 @@ let lastFrame = performance.now();
 const roster = (id: number): RosterEntry | undefined => net?.roster[id];
 const myTeam = (): Team => net?.players.find((p) => p.id === net?.you)?.team ?? 0;
 
+let squad = 0;
+/** Our squad: the soldiers we give orders to. It is that of the soldier we have, or last had. */
+function mySquad(): RosterEntry[] {
+  const team = myTeam();
+  squad = (predictor.soldier === null ? undefined : roster(predictor.soldier)?.squad) ?? squad;
+  return (net?.roster ?? []).filter((r) => r.team === team && r.squad === squad);
+}
+
 const controls = new Controls(canvas, {
   pickSoldier(slot) {
-    const mate = net?.roster.filter((r) => r.team === myTeam())[slot];
+    const mate = mySquad()[slot];
     if (mate) net?.switchTo(mate.id);
   },
   nextSoldier() {
     if (!net?.latest) return;
-    const free = net.latest.s.filter(
+    const open = net.latest.s.filter(
       (r) => roster(r[0])?.team === myTeam() && r[7] === Life.Active && (r[10] === 0 || r[0] === predictor.soldier),
     );
+    // Other squads only once nobody in ours is left.
+    const near = open.filter((r) => roster(r[0])?.squad === squad);
+    const free = near.some((r) => r[0] !== predictor.soldier) ? near : open;
     const at = free.findIndex((r) => r[0] === predictor.soldier);
     const next = free[(at + 1) % free.length];
     if (next && next[0] !== predictor.soldier) net.switchTo(next[0]);
@@ -186,6 +201,7 @@ function openStage(map: GameMap): Stage {
       net: () => net,
       mine: () => predictor.soldier,
       team: () => myTeam(),
+      squad: () => mySquad().map((r) => r.id),
       name: (id) => label(id),
       alert: () => sound.ping(),
       paths,
@@ -252,7 +268,6 @@ function onRoster(soldiers: RosterEntry[]): void {
   clearViews();
   views = soldiers.map((r) => new SoldierView(r, map, sceneryView.physics, net?.mode === "versus"));
   scene.add(...views.map((v) => v.group));
-  hud.buildSquad(soldiers, myTeam());
   predictor.reconcile(null);
   orders.reset();
 }
@@ -709,7 +724,7 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   const { s: rows, phase } = net.latest;
   const mine = predictor.soldier;
   const enemies = rows.filter((r) => roster(r[0])?.team !== team && r[7] === Life.Active).length;
-  hud.updateSquad(rows, net.roster, net.players, mine, (id) => orders.isPicked(id), (id) => net?.orderOf(id) ?? "follow");
+  hud.updateSquad(mySquad(), rows, net.players, mine, (id) => orders.isPicked(id), (id) => net?.orderOf(id) ?? "follow");
   const ride = own && currentRide(mine ?? undefined);
   const driving = ride?.seat === 0;
   const armed = driving ? null : own;
@@ -903,7 +918,7 @@ function showMenu(message: string): void {
 
 /** Address that brings a friend straight into this match, without an account. */
 function inviteLink(connection: Connection, map: string): string {
-  const query = new URLSearchParams({ room: connection.room, mode: connection.mode });
+  const query = new URLSearchParams({ room: connection.room, mode: connection.mode, size: String(connection.size) });
   if (map) query.set("map", map);
   if (connection.open) query.set("invite", connection.invite);
   return `${location.origin}/?${query}`;
@@ -920,6 +935,7 @@ function join(choice: Omit<JoinOptions, "name" | "team" | "invite"> & Partial<Jo
     { name: nameField.value, team: null, invite: "", ...choice },
     {
       welcome() {
+        squad = 0;
         shareLink = inviteLink(connection, choice.map);
         roomField.value = connection.room;
         history.replaceState(null, "", shareLink);
@@ -972,7 +988,7 @@ const board = new Board({
 
 const menuPanel = new Menu({
   notice: (text) => (notice.textContent = text),
-  joinListed: ({ room, mode }) => join({ room, mode, map: "", visit: "listed" }),
+  joinListed: ({ room, mode }) => join({ room, mode, size: null, map: "", visit: "listed" }),
   openPublic: () => join({ ...chosen(), room: randomRoom(), visit: "public" }),
 });
 
@@ -983,6 +999,7 @@ function chosen(): Omit<JoinOptions, "room" | "name" | "invite"> {
   const mode = MODES.find((m) => m === data.get("mode")) ?? "coop";
   return {
     mode,
+    size: matchSize(mode, sizeField.value),
     map: mapField.value,
     visit: data.get("visit") === "public" ? "public" : "private",
     team: mode === "versus" && team ? (Number(team) as Team) : null,
@@ -995,9 +1012,21 @@ const linkedMode = MODES.find((m) => m === query.get("mode"));
 if (linkedMode) menu.querySelector<HTMLInputElement>(`[name="mode"][value="${linkedMode}"]`)!.checked = true;
 
 const sides = document.querySelector<HTMLElement>("#sides")!;
-const showSides = () => (sides.hidden = chosen().mode !== "versus");
-menu.addEventListener("change", showSides);
-showSides();
+/** Each mode has its own sizes. */
+function showChoices(asked: unknown): void {
+  const { mode } = chosen();
+  sides.hidden = mode !== "versus";
+  const size = matchSize(mode, asked);
+  sizeField.replaceChildren(
+    ...MATCH_SIZES.filter((n) => n >= DEFAULT_SIZE[mode]).map(
+      (n) => new Option(mode === "versus" ? `${n}, ${n / 2} on each side` : `${n}`, String(n), false, n === size),
+    ),
+  );
+}
+menu.addEventListener("change", (e) => {
+  if (e.target instanceof HTMLInputElement && e.target.name === "mode") showChoices(sizeField.value);
+});
+showChoices(query.get("size"));
 
 let savedMaps: MapInfo[] = [];
 const reportButton = document.querySelector<HTMLButtonElement>("#report-map")!;

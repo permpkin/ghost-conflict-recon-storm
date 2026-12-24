@@ -27,7 +27,8 @@ export type Order = (typeof ORDERS)[number];
 export type Station = { kind: "man"; on: number } | { kind: "ride"; on: number; seat: number | null };
 export type Phase = "playing" | "won0" | "won1" | "draw";
 export const TEAM_NAMES = ["Alpha", "Bravo"] as const;
-export const TEAM_SIZE = 4;
+/** Squads share orders, and their AI follows its own people. */
+export const SQUAD_SIZE = 4;
 
 /** A versus match goes to the first side to win this many rounds, or the leader after `MAX_ROUNDS`. */
 export const ROUNDS_TO_WIN = 3;
@@ -39,8 +40,23 @@ export const NOBODY = 0;
 
 /** Snapshots go out every second tick (15 per second). */
 export const SNAPSHOT_EVERY = 2;
-export const MAX_MESSAGE_BYTES = 8192;
-export const MAX_PLAYERS: Record<Mode, number> = { coop: 4, waves: 4, versus: 8 };
+export const MAX_MESSAGE_BYTES = 16_384;
+/** Most AI soldiers one browser runs: a full match with one person in it, and the enemies. */
+const MAX_AI = 128;
+
+/** Places for players in a match. AI takes those nobody has. Versus splits them over both sides. */
+export const MATCH_SIZES = [4, 8, 16, 32, 64] as const;
+export type MatchSize = (typeof MATCH_SIZES)[number];
+/** Smallest size of each mode, and what a match gets when nobody chose one. */
+export const DEFAULT_SIZE: Record<Mode, MatchSize> = { coop: 4, waves: 4, versus: 8 };
+
+/** The size asked for, or the mode's usual one when that isn't possible. */
+export const matchSize = (mode: Mode, asked: unknown): MatchSize =>
+  MATCH_SIZES.find((n) => n === Number(asked) && n >= DEFAULT_SIZE[mode]) ?? DEFAULT_SIZE[mode];
+
+/** Inputs a player sends at once. Large matches send fewer, larger messages, because servers limit how many they take. */
+export const inputsPerMessage = (size: MatchSize): number => (size > 32 ? 3 : size > 16 ? 2 : 1);
+export const MAX_INPUTS = 3;
 
 /** How good an enemy from a wave is. */
 export interface WaveTraits {
@@ -64,6 +80,8 @@ export interface RosterEntry {
   team: Team;
   role: Role;
   name: string;
+  /** Number of their squad on their side. Placed enemies and waves have none. */
+  squad?: number;
   /** Centre and radius the AI patrols. Only enemies in co-op have one. */
   zone?: { x: number; z: number; radius: number };
   /** Carries a radio, and can call in enemies from further away. */
@@ -147,6 +165,9 @@ export type SoldierRow = [
   number, number, number, number, number, number, number, number, 0 | 1,
   DiveKind, number, number,
 ];
+
+/** A row as it is sent, followed by the ticks since the copy before it was right, and the ticks between updates from now on. */
+export type Update<R extends unknown[]> = [...R, number, number];
 
 /** Rough direction in eighths of a turn and distance in metres of an enemy nearby but out of sight. */
 export type HeardRow = [number, number];
@@ -238,8 +259,43 @@ export interface OwnState extends Body {
   ack: number;
 }
 
+/** What the player knows about the match right now. */
+export interface Snapshot {
+  tick: number;
+  /** The player whose browser runs the AI, for each side. */
+  hosts: [number, number];
+  phase: Phase;
+  score: [number, number];
+  /** This round decided the match. */
+  over: boolean;
+  /** Seconds left in the round, or null when it isn't timed. */
+  left: number | null;
+  wave: WaveRow | null;
+  /** By soldier id. Those far away can be up to half a second old. */
+  s: SoldierRow[];
+  g: GrenadeRow[];
+  a: AlertRow[];
+  e: GameEvent[];
+  /** By vehicle id. */
+  v: VehicleRow[];
+  k: ArmsState;
+  me: OwnState | null;
+  /** The vehicle this player is driving. */
+  car: VehicleState | null;
+  /** Orders for our own squad, and for any team whose AI we run. */
+  orders: OrderRow[];
+  heard: HeardRow[];
+  marks: Mark[];
+}
+
+/** Rows that are due for this player, and other fields only when they changed. `Timeline` puts them back together. */
+export type SnapMessage = { t: "snap"; tick: number; s: Update<SoldierRow>[]; v: Update<VehicleRow>[] } & Partial<
+  Omit<Snapshot, "tick" | "s" | "v">
+>;
+
 export type ServerMessage =
-  | { t: "welcome"; you: number; room: string; mode: Mode; open: boolean; invite: string; tick: number; map: MapFile }
+  | { t: "welcome"; you: number; room: string; mode: Mode; size: MatchSize; open: boolean; invite: string; tick: number; map: MapFile }
+  /** Starts a round. The snapshot after it is complete. */
   | { t: "roster"; round: number; soldiers: RosterEntry[] }
   /** In wave mode, new people take the places of some who are gone. */
   | { t: "recruits"; soldiers: RosterEntry[] }
@@ -248,32 +304,7 @@ export type ServerMessage =
   | { t: "players"; players: PlayerInfo[] }
   | { t: "result"; match: MatchSummary }
   | { t: "notice"; text: string }
-  | {
-      t: "snap";
-      tick: number;
-      /** The player whose browser runs the AI, for each side. */
-      hosts: [number, number];
-      phase: Phase;
-      score: [number, number];
-      /** This round decided the match. */
-      over: boolean;
-      /** Seconds left in the round, or null when it isn't timed. */
-      left: number | null;
-      wave: WaveRow | null;
-      s: SoldierRow[];
-      g: GrenadeRow[];
-      a: AlertRow[];
-      e: GameEvent[];
-      v: VehicleRow[];
-      k: ArmsState;
-      me: OwnState | null;
-      /** The vehicle this player is driving. */
-      car: VehicleState | null;
-      /** Orders for our own team, and for any team whose AI we run. */
-      orders: OrderRow[];
-      heard: HeardRow[];
-      marks: Mark[];
-    };
+  | SnapMessage;
 
 /** What the AI host wants one soldier to do, and which opponent that soldier sees, if any. */
 export interface AiInput {
@@ -283,7 +314,8 @@ export interface AiInput {
 }
 
 export type ClientMessage =
-  | { t: "in"; input: Input; view: number }
+  /** Oldest first. `view` is what was on screen during the last one. */
+  | { t: "in"; inputs: Input[]; view: number }
   | { t: "ai"; inputs: AiInput[] }
   | { t: "switch"; id: number }
   | { t: "order"; order: "follow" | "hold"; to: number | null }
@@ -379,11 +411,12 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (!isObject(m)) return null;
   switch (m.t) {
     case "in": {
-      const input = parseInput(m.i);
-      return input && inRange(m.v, 0, 1e9) ? { t: "in", input, view: m.v } : null;
+      if (!Array.isArray(m.i) || m.i.length === 0 || m.i.length > MAX_INPUTS) return null;
+      const inputs = (m.i as unknown[]).map(parseInput).filter((i) => i !== null);
+      return inputs.length === m.i.length && inRange(m.v, 0, 1e9) ? { t: "in", inputs, view: m.v } : null;
     }
     case "ai": {
-      if (!Array.isArray(m.i) || m.i.length > 32) return null;
+      if (!Array.isArray(m.i) || m.i.length > MAX_AI) return null;
       const inputs: AiInput[] = [];
       for (const row of m.i as unknown[]) {
         if (!Array.isArray(row) || !isId(row[0]) || !isRecipient(row[2])) return null;

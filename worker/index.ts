@@ -1,5 +1,5 @@
 import { BUILT_IN_IDS, isBuiltIn, isSavedId } from "../shared/maps";
-import { cleanName, isRoomCode, MODES, type Mode, VISITS, type Visit } from "../shared/protocol";
+import { cleanName, isRoomCode, matchSize, MODES, type Mode, VISITS, type Visit } from "../shared/protocol";
 import { accountOf, handleAuth, handleMe, handleSignOut } from "./accounts";
 import { addressOf, fail, fromElsewhere, json } from "./http";
 import { handleMaps } from "./maps";
@@ -32,12 +32,14 @@ async function joinMatch(request: Request, env: Env, url: URL, room: string): Pr
   const asked = url.searchParams;
   const visit = VISITS.find((v) => v === asked.get("visit")) ?? ("private" satisfies Visit);
   const team = asked.get("team");
+  const mode = MODES.find((m) => m === asked.get("mode")) ?? ("coop" satisfies Mode);
   const account = await accountOf(request, env);
   // Built from scratch, so nothing the visitor sends can pose as an account.
   const target = new URL(url.origin);
   target.search = new URLSearchParams({
     room,
-    mode: MODES.find((m) => m === asked.get("mode")) ?? ("coop" satisfies Mode),
+    mode,
+    size: String(matchSize(mode, asked.get("size"))),
     name: cleanName(asked.get("name")),
     map,
     visit,

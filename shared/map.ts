@@ -171,19 +171,37 @@ export function standingHeight(map: GameMap, x: number, z: number, feetY: number
 }
 
 export function rayBox(o: Vec3, d: Vec3, b: Box, max: number): number {
+  // Written out per axis, because a match with 64 players calls this hundreds of thousands of times a second.
   let near = 0;
   let far = max;
-  for (const axis of ["x", "y", "z"] as const) {
-    const half = axis === "x" ? b.hx : axis === "y" ? b.hy : b.hz;
-    const offset = b[axis] - o[axis];
-    if (Math.abs(d[axis]) < 1e-9) {
-      if (Math.abs(offset) > half) return Infinity;
-      continue;
-    }
-    const a = (offset - half) / d[axis];
-    const c = (offset + half) / d[axis];
-    near = Math.max(near, Math.min(a, c));
-    far = Math.min(far, Math.max(a, c));
+  const x = b.x - o.x;
+  if (Math.abs(d.x) < 1e-9) {
+    if (Math.abs(x) > b.hx) return Infinity;
+  } else {
+    const p = (x - b.hx) / d.x;
+    const q = (x + b.hx) / d.x;
+    near = Math.max(near, Math.min(p, q));
+    far = Math.min(far, Math.max(p, q));
+    if (near > far) return Infinity;
+  }
+  const z = b.z - o.z;
+  if (Math.abs(d.z) < 1e-9) {
+    if (Math.abs(z) > b.hz) return Infinity;
+  } else {
+    const p = (z - b.hz) / d.z;
+    const q = (z + b.hz) / d.z;
+    near = Math.max(near, Math.min(p, q));
+    far = Math.min(far, Math.max(p, q));
+    if (near > far) return Infinity;
+  }
+  const y = b.y - o.y;
+  if (Math.abs(d.y) < 1e-9) {
+    if (Math.abs(y) > b.hy) return Infinity;
+  } else {
+    const p = (y - b.hy) / d.y;
+    const q = (y + b.hy) / d.y;
+    near = Math.max(near, Math.min(p, q));
+    far = Math.min(far, Math.max(p, q));
     if (near > far) return Infinity;
   }
   return near;
@@ -249,14 +267,20 @@ export function isBehindHill(map: GameMap, from: Vec3, to: Vec3): boolean {
   return rayTerrain(map, from, dir, len) < len;
 }
 
+/** What blocked the last line of sight. The next one asked for often runs right beside it. */
+const blocker: { boxes: readonly Box[] | null; box: Box | null } = { boxes: null, box: null };
+
 export function hasLineOfSight(map: GameMap, from: Vec3, to: Vec3): boolean {
   const { dir, len } = between(from, to);
   if (len < 0.01) return true;
+  if (blocker.box && blocker.boxes === map.boxes && rayBox(from, dir, blocker.box, len) < len) return false;
   // Any hit settles it, and boxes are the cheaper half to check.
   let clear = true;
   solidsAlong(map, from, dir, len, (b) => {
     clear = b.kind === "glass" || rayBox(from, dir, b, len) >= len;
-    return clear ? len : 0;
+    if (clear) return len;
+    [blocker.boxes, blocker.box] = [map.boxes, b];
+    return 0;
   });
   return clear && rayTerrain(map, from, dir, len) >= len;
 }

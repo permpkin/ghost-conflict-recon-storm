@@ -1,13 +1,15 @@
 import { DurableObject } from "cloudflare:workers";
 import { buildMap } from "../shared/map-build";
 import type { MapFile } from "../shared/map-file";
+import { concerns } from "../shared/interest";
 import {
   MAX_MESSAGE_BYTES,
-  MAX_PLAYERS,
+  matchSize,
   type MatchSummary,
   type Mode,
   parseClientMessage,
   type ServerMessage,
+  type SnapMessage,
   SNAPSHOT_EVERY,
   type Team,
 } from "../shared/protocol";
@@ -25,9 +27,11 @@ const MAX_MESSAGES_PER_SECOND = 90;
 const IDLE_LIMIT_MS = 5 * 60_000;
 /** Shortest time between changes to the public list. */
 const PUBLISH_GAP_MS = 2_000;
+/** Shortest time between player lists that differ only in the score. */
+const SCORES_GAP_MS = 1_000;
 
-type Snapshot = Extract<ServerMessage, { t: "snap" }>;
-type Personal = Pick<Snapshot, "me" | "car" | "orders" | "marks" | "heard">;
+/** Snapshot fields that are sent when they changed. */
+type Field = Exclude<keyof SnapMessage, "t" | "tick" | "s" | "v" | "e">;
 
 interface Connection {
   id: number;
@@ -38,6 +42,8 @@ interface Connection {
   messages: number;
   activeAt: number;
   lastIntent: string;
+  /** Each snapshot field as this player last got it. */
+  told: Map<Field, string>;
 }
 
 /** One match per room code. State lives in memory; when the last player leaves, the match ends. */
@@ -53,6 +59,7 @@ export class Match extends DurableObject<Env> {
   private owed = 0;
   private sentRound = 0;
   private sentScore = 0;
+  private playersSentAt = 0;
   /** Listed for strangers, who need an account to join. */
   private open = false;
   /** In the link players pass on, so friends can join a public match without an account. */
@@ -107,7 +114,8 @@ export class Match extends DurableObject<Env> {
   /** The first player in a room picks its mode, its map, and whether strangers can join. */
   private begin(file: MapFile, params: URLSearchParams): void {
     this.open = params.get("visit") === "public";
-    this.world = new World((params.get("mode") ?? "coop") as Mode, Math.random, buildMap(file), this.open);
+    const mode = (params.get("mode") ?? "coop") as Mode;
+    this.world = new World(mode, Math.random, buildMap(file), this.open, matchSize(mode, params.get("size")));
     this.invite = newKey(12);
     this.accounts.clear();
     this.removed.clear();
@@ -132,18 +140,19 @@ export class Match extends DurableObject<Env> {
       }
     };
     // Only when it is needed first, because the match ends when nobody is left.
-    if (world.players.size >= MAX_PLAYERS[world.mode]) leaveOthers();
+    if (world.players.size >= world.size) leaveOthers();
     const team = params.has("team") ? (Number(params.get("team")) as Team) : null;
     if (!world.addPlayer(id, params.get("name") ?? "Soldier", team)) return this.refuse(client, server, 4001, "This match is full");
     this.ctx.acceptWebSocket(server);
     const now = Date.now();
-    this.connections.set(server, { id, account, person, windowStart: now, messages: 0, activeAt: now, lastIntent: "" });
+    this.connections.set(server, { id, account, person, windowStart: now, messages: 0, activeAt: now, lastIntent: "", told: new Map() });
     if (account) this.accounts.set(id, account);
     this.send(server, {
       t: "welcome",
       you: id,
       room: this.room,
       mode: world.mode,
+      size: world.size,
       open: this.open,
       invite: this.invite,
       tick: world.tick,
@@ -174,13 +183,13 @@ export class Match extends DurableObject<Env> {
 
     switch (m.t) {
       case "in": {
-        const { mx, mz, yaw, pitch, buttons, stance } = m.input;
+        const { mx, mz, yaw, pitch, buttons, stance } = m.inputs.at(-1)!;
         const intent = `${mx},${mz},${yaw},${pitch},${buttons},${stance}`;
         if (intent !== c.lastIntent) {
           c.lastIntent = intent;
           c.activeAt = now;
         }
-        this.world.queueInput(c.id, m.input, m.view);
+        this.world.queueInputs(c.id, m.inputs, m.view);
         break;
       }
       case "ai":
@@ -268,6 +277,7 @@ export class Match extends DurableObject<Env> {
       world.step();
       if (world.round !== this.sentRound) {
         this.sentRound = world.round;
+        for (const c of this.connections.values()) c.told.clear();
         this.broadcast({ t: "roster", round: world.round, soldiers: world.roster() });
         this.broadcast({ t: "scenery", rows: world.scenery.state(), ground: world.scenery.groundState() });
         this.listingChanged = true;
@@ -283,7 +293,7 @@ export class Match extends DurableObject<Env> {
         this.resultSent = world.over;
         this.finish(world);
       }
-      if (world.playersChanged) this.sendPlayers(world);
+      if (world.playersChanged || (world.scoresChanged && now - this.playersSentAt >= SCORES_GAP_MS)) this.sendPlayers(world);
       if (world.tick % SNAPSHOT_EVERY === 0) this.sendSnapshot(world);
     }
     for (const [ws, c] of this.connections) {
@@ -293,8 +303,9 @@ export class Match extends DurableObject<Env> {
   }
 
   private sendPlayers(world: World): void {
-    world.playersChanged = false;
-    this.listingChanged = true;
+    if (world.playersChanged) this.listingChanged = true;
+    world.playersChanged = world.scoresChanged = false;
+    this.playersSentAt = Date.now();
     this.broadcast({ t: "players", players: world.playerList() });
   }
 
@@ -332,8 +343,8 @@ export class Match extends DurableObject<Env> {
     if (now - this.listedAt < wait) return;
     this.listedAt = now;
     this.listingChanged = false;
-    const { mode, round, score, players } = world;
-    const entry = { room: this.room, mode, map: map.name, players: players.size, max: MAX_PLAYERS[mode], round };
+    const { mode, round, score, players, size } = world;
+    const entry = { room: this.room, mode, map: map.name, players: players.size, max: size, round };
     this.changeListing(() => publishRoom(this.env, { ...entry, score: [...score] }));
   }
 
@@ -342,10 +353,11 @@ export class Match extends DurableObject<Env> {
     this.ctx.waitUntil(this.listing);
   }
 
+  /** Everyone gets nearby rows often and distant ones seldom, and any other field only when it changed. */
   private sendSnapshot(world: World): void {
-    const shared = {
-      t: "snap",
-      tick: world.tick,
+    const write = (fields: { [K in Field]?: SnapMessage[K] }) =>
+      Object.entries(fields).map(([key, value]) => [key as Field, JSON.stringify(value)] as const);
+    const shared = write({
       hosts: world.hosts,
       phase: world.phase,
       score: world.score,
@@ -354,27 +366,31 @@ export class Match extends DurableObject<Env> {
       wave: world.waveRow(),
       g: world.grenadeRows(),
       a: world.awareness.rows(),
-      e: world.takeEvents(),
-      v: world.fleet.rows(),
-    } satisfies Omit<Snapshot, keyof Personal | "s" | "k">;
-    // Most of the snapshot is identical for everyone on a side, so encode that part once per side.
-    const heads = new Map<Team | null, string>();
-    const headFor = (view: Team | null) => {
-      const known = heads.get(view);
-      if (known !== undefined) return known;
-      const head = JSON.stringify({ ...shared, s: world.rows(view), k: world.arms(view) }).slice(0, -1);
-      heads.set(view, head);
-      return head;
-    };
+    });
+    const events = world.takeEvents().map((event) => ({ event, text: JSON.stringify(event) }));
+    const arms = new Map<Team | null, string>();
     for (const [ws, c] of this.connections) {
-      const personal: Personal = {
-        me: world.ownState(c.id),
+      const view = world.viewOf(c.id);
+      if (!arms.has(view)) arms.set(view, JSON.stringify(world.arms(view)));
+      const me = world.ownState(c.id);
+      const eye = world.viewpoint(c.id);
+      const { s, v } = world.rowsDue(c.id, eye);
+      let text = `{"t":"snap","tick":${world.tick},"s":${s},"v":${v}`;
+      const heard = events.filter(({ event }) => concerns(event, eye, me?.id ?? null));
+      if (heard.length > 0) text += `,"e":[${heard.map((e) => e.text).join()}]`;
+      const personal = write({
+        me,
         car: world.carState(c.id),
         orders: world.orderRows(c.id),
         marks: world.marksFor(c.id),
         heard: world.heardBy(c.id),
-      };
-      this.sendRaw(ws, `${headFor(world.viewOf(c.id))},${JSON.stringify(personal).slice(1)}`);
+      });
+      for (const [key, value] of [...shared, ["k", arms.get(view)!] as const, ...personal]) {
+        if (c.told.get(key) === value) continue;
+        c.told.set(key, value);
+        text += `,"${key}":${value}`;
+      }
+      this.sendRaw(ws, `${text}}`);
     }
   }
 

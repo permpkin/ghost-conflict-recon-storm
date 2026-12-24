@@ -1,6 +1,6 @@
 import { type MatchSummary, type Me, type Mode, type RoomInfo, TEAM_NAMES } from "../shared/protocol";
 import { ApiError, call } from "./api";
-import { tallyTable } from "./board";
+import { tallies } from "./board";
 import { find, make, makeButton } from "./dom";
 
 const HISTORY = "matches";
@@ -142,7 +142,7 @@ export class Menu {
   private quickMatch(): void {
     call<RoomInfo[]>("/rooms").then(
       (rooms) => {
-        const room = rooms.find((r) => r.players < r.max);
+        const room = rooms.filter((r) => r.players < r.max).sort((a, b) => b.players - a.players)[0];
         if (room) this.links.joinListed(room);
         else this.links.openPublic();
       },
@@ -184,7 +184,7 @@ function matchEntry(m: MatchSummary): HTMLElement {
     "details",
     "match",
     make("summary", "", make("strong", "", `${outcome}${score}, ${m.map}`), make("small", "", `${kind}. ${when}, ${minutes} min`)),
-    tallyTable(m.players, m.mode, m.you),
+    tallies(m.players, m.mode, m.you),
   );
 }
 
