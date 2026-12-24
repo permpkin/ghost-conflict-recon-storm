@@ -51,9 +51,13 @@ const chunksOf = (b: Box) => (b.look && CHUNKS[b.look]) ?? CHUNKS[b.kind];
 const isMasonry = (b: Box) => (b.kind === "wall" && b.look !== "timber") || b.kind === "brick";
 /** Things drawn on their own because they move when hit. */
 const LOOSE: ReadonlySet<BoxKind> = new Set(["trunk", "crate", "barrel", "fence"]);
-/** Push from one rifle round, and from walking into something per m/s of speed. In newton seconds, exaggerated. */
-const BULLET = { trunk: 480, crate: 45, barrel: 32, fence: 75 };
-const BUMP = { trunk: 130, crate: 12, barrel: 11, fence: 26 };
+/**
+ * Push from one rifle round, from walking into something per m/s of speed, and from explosions and vehicles.
+ * In newton seconds. Exaggerated, except that trees barely notice bullets and people.
+ */
+export const BULLET = { trunk: 6, crate: 45, barrel: 32, fence: 75 };
+const HEAVY = { ...BULLET, trunk: 480 };
+const BUMP = { trunk: 1.5, crate: 12, barrel: 11, fence: 26 };
 
 type LooseKind = keyof typeof BULLET;
 
@@ -357,7 +361,7 @@ export class SceneryView {
   // -- Reactions ---------------------------------------------------------------
 
   /** Push a rooted object. `strength` 1 is one rifle round. */
-  private nudge(piece: number, up: number, x: number, z: number, strength: number, table = BULLET): void {
+  private nudge(piece: number, up: number, x: number, z: number, strength: number, table: Record<LooseKind, number> = BULLET): void {
     const t = this.loose.get(piece);
     if (!t?.mesh) return;
     const flat = Math.hypot(x, z);
@@ -392,7 +396,10 @@ export class SceneryView {
   /** Something heavy hit an object without breaking it. */
   bump(e: Extract<GameEvent, { k: "bump" }>): void {
     const b = this.scenery.pieces[e.piece]?.whole;
-    if (b) this.nudge(e.piece, e.at.y - (b.y - b.hy), e.push.x, e.push.z, Math.hypot(e.push.x, e.push.z) * 0.6);
+    if (!b) return;
+    // A vehicle's weight whips the whole tree, not just the foot it touches.
+    const up = b.kind === "trunk" ? b.hy : e.at.y - (b.y - b.hy);
+    this.nudge(e.piece, up, e.push.x, e.push.z, Math.hypot(e.push.x, e.push.z) * 0.6, HEAVY);
   }
 
   blast(at: THREE.Vector3, radius: number): void {
@@ -400,8 +407,11 @@ export class SceneryView {
     for (const t of this.loose.values()) {
       const { x, z } = t.piece.whole;
       const near = 1 - Math.hypot(x - at.x, z - at.z) / (radius * 3);
-      // The wave pushes on the whole tree, and most of all on the wide crown.
-      if (near > 0) this.nudge(t.piece.id, t.piece.whole.hy * 1.7, x - at.x, z - at.z, near * 3.5);
+      if (near <= 0) continue;
+      // The wave pushes on the whole tree, and most of all on the crown. Bigger trees catch more of it,
+      // and distant ones only stir.
+      const size = t.motion instanceof TreeSway ? t.motion.bulk * near * near : 1;
+      this.nudge(t.piece.id, t.piece.whole.hy * 1.7, x - at.x, z - at.z, near * 3.5 * size, HEAVY);
     }
   }
 

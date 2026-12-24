@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { crossing } from "../client/leaves";
+import { BULLET } from "../client/scenery-view";
 import { Rocker, TreeSway } from "../client/sway";
 import { AiDirector } from "../shared/ai";
 import { nearestCover } from "../shared/cover";
@@ -377,9 +379,9 @@ describe("rooted things react to hits", () => {
   };
 
   it("bends a tree away from the hit, more when hit higher, then lets it come to rest", () => {
-    const reach = (height: number, up: number) => {
+    const reach = (height: number, up: number, push = 330) => {
       const t = new TreeSway(height);
-      t.strike(up, 330, 0);
+      t.strike(up, push, 0);
       let most = 0;
       for (let i = 0; i < 90; i++) {
         t.update(1 / 60);
@@ -395,6 +397,8 @@ describe("rooted things react to hits", () => {
       expect(low).toBeLessThan(0.5);
       expect(reach(height, height * 0.8)).toBeGreaterThan(low);
     }
+    expect(reach(10, 1.3, BULLET.trunk)).toBeLessThan(reach(5, 1.3, BULLET.trunk));
+    expect(reach(5, 1.3, BULLET.trunk)).toBeLessThan(0.015);
   });
 
   it("rocks a crate and shakes a fence only across its thin side", () => {
@@ -411,6 +415,18 @@ describe("rooted things react to hits", () => {
     expect(fence.z).toBeGreaterThan(0.005);
     expect(settle(fence)).toBeLessThan(5);
   });
+});
+
+it("finds where a bullet passes through a plant", () => {
+  const [middle, reach] = [{ x: 0, y: 5, z: 0 }, { x: 2, y: 1, z: 2 }];
+  const at = (x: number, y = 5) => ({ x, y, z: 0 });
+  const [enter, leave] = crossing(middle, reach, at(-10), at(10))!;
+  expect([enter, leave]).toEqual([expect.closeTo(0.4), expect.closeTo(0.6)]);
+  expect(crossing(middle, reach, at(-10, 6.1), at(10, 6.1))).toBeNull();
+  // Stops short, starts past it, and starts inside it.
+  expect(crossing(middle, reach, at(-10), at(-3))).toBeNull();
+  expect(crossing(middle, reach, at(3), at(10))).toBeNull();
+  expect(crossing(middle, reach, at(0), at(10))![0]).toBe(0);
 });
 
 it("numbers cells the same way they are drawn", () => {
