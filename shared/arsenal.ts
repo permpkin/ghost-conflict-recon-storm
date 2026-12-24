@@ -86,6 +86,12 @@ export class Arsenal {
     if (human) this.take(s);
   }
 
+  /** Man one particular gun, if it is free and in reach. */
+  manById(s: Soldier, id: number): void {
+    const gun = gunInReach(this.guns, s.body, (g) => g.id === id && g.gunner === null);
+    if (gun) this.man(s, gun);
+  }
+
   private take(s: Soldier): void {
     const crate = crateInReach(this.map, s.body);
     if (crate < 0 || this.stock[crate] === 0) return;

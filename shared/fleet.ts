@@ -1,6 +1,7 @@
 import { LIE_TIME, type Push, RISE_TIME } from "./impact";
 import { type Box, type GameMap, raycastWorld, type Spawn, standingHeight, type VehicleSpawn } from "./map";
 import { clamp, distance2d, type Vec3 } from "./math";
+import { followOrder, keepsWheel } from "./orders";
 import { NOBODY, round, type Team, type VehicleRow } from "./protocol";
 import { headingOf, yawQuat } from "./quat";
 import { type Body, BODY_RADIUS, Button, has, type Input, Life, MAX_HP, Stance, stepRider, TICK_RATE } from "./soldier";
@@ -184,7 +185,58 @@ export class Fleet {
     return best !== null;
   }
 
-  private board(s: Soldier, v: Vehicle): void {
+  /** In working order, with nobody from the other side aboard. */
+  isOpenTo(v: Vehicle, team: Team): boolean {
+    return v.status === VehicleStatus.Fine && v.seats.every((id) => id === null || this.soldiers[id].team === team);
+  }
+
+  /** Get into one particular vehicle when in reach. */
+  boardById(s: Soldier, id: number, seat: number | null): void {
+    const v = this.vehicles[id];
+    if (v.status !== VehicleStatus.Fine || Math.abs(v.state.y - s.body.y) > 2.5) return;
+    if (outline(v.state, v.kind, s.body.x, s.body.z).gap < BOARD_RANGE) this.board(s, v, seat);
+  }
+
+  /** Stay in this vehicle from now on, wherever the squad goes. */
+  keepAboard(s: Soldier, by: number): void {
+    const ride = this.rideOf(s.id)!;
+    s.order = { ...followOrder(by), kind: "ride", on: ride.vehicle.id };
+  }
+
+  /** Move someone who is already aboard. AI in that seat swaps with them, and people keep theirs. */
+  changeSeat(s: Soldier, v: Vehicle, to: number): void {
+    const from = v.seats.indexOf(s.id);
+    const holder = v.seats[to];
+    if (from < 0 || from === to || (holder !== null && this.soldiers[holder].controller !== NOBODY)) return;
+    v.seats[from] = holder;
+    v.seats[to] = s.id;
+    v.idle = v.rest = 0;
+    if (holder !== null) this.moved(this.soldiers[holder]);
+  }
+
+  /** An AI soldier who lost their seat to someone else stays aboard, unless they only follow a player around. */
+  private moved(s: Soldier): void {
+    if (s.order.kind !== "follow") this.keepAboard(s, s.order.by);
+  }
+
+  /** Free a seat that AI holds. Returns false when a person has it. */
+  private clearSeat(v: Vehicle, seat: number): boolean {
+    const holder = v.seats[seat] === null ? null : this.soldiers[v.seats[seat]];
+    if (!holder) return true;
+    if (holder.controller !== NOBODY) return false;
+    const spare = v.seats.findIndex((id, i) => id === null && i > 0);
+    if (spare < 0) {
+      this.leave(holder, { vehicle: v, seat });
+      holder.order = followOrder(holder.order.by);
+      return true;
+    }
+    v.seats[spare] = holder.id;
+    v.seats[seat] = null;
+    this.moved(holder);
+    return true;
+  }
+
+  private board(s: Soldier, v: Vehicle, wanted: number | null = null): void {
     const { x, y, z } = v.state.v;
     if (Math.hypot(x, y, z) > BOARD_SPEED) return;
     const riders = v.seats.filter((id) => id !== null).map((id) => this.soldiers[id]);
@@ -195,9 +247,11 @@ export class Fleet {
     }
     const human = s.controller !== NOBODY;
     let seat = v.seats.findIndex((id, i) => id === null && (i > 0 || drives(s, v)));
-    if (human && v.seats[0] !== null && this.soldiers[v.seats[0]].controller === NOBODY) {
-      if (seat >= 0) v.seats[seat] = v.seats[0];
-      else this.leave(this.soldiers[v.seats[0]], { vehicle: v, seat: 0 });
+    const driver = this.driverOf(v);
+    if (wanted !== null && this.clearSeat(v, wanted)) {
+      seat = wanted;
+    } else if (human && driver?.controller === NOBODY && !keepsWheel(driver.order)) {
+      this.clearSeat(v, 0);
       seat = 0;
     } else if (human && seat < 0) {
       // A full vehicle always has room for a player while an AI holds a seat.
@@ -212,13 +266,9 @@ export class Fleet {
     this.seatRider(s, v, seat);
   }
 
-  /** Slide over to the wheel when nobody is driving. */
-  private takeWheel(s: Soldier, { vehicle, seat }: Ride): void {
-    const driver = vehicle.seats[0];
-    if (seat === 0 || !drives(s, vehicle) || (driver !== null && drives(this.soldiers[driver], vehicle))) return;
-    vehicle.seats[seat] = driver;
-    vehicle.seats[0] = s.id;
-    vehicle.idle = vehicle.rest = 0;
+  /** Slide over to the wheel when nobody is driving. People can also take it from AI. */
+  private takeWheel(s: Soldier, { vehicle }: Ride): void {
+    if (vehicle.seats[0] === null ? drives(s, vehicle) : s.controller !== NOBODY) this.changeSeat(s, vehicle, 0);
   }
 
   /** Remove a soldier from their seat, for example when they go down. */
@@ -303,7 +353,7 @@ export class Fleet {
     const { v } = vehicle.state;
     const driving = vehicle.seats[0] === s.id;
     const fired = stepRider(s.body, s.role, input, Math.hypot(v.x, v.z), driving);
-    if (driving && drives(s, vehicle)) {
+    if (driving) {
       vehicle.idle = 0;
       this.advance(vehicle, driveFrom(input));
     }
@@ -325,7 +375,7 @@ export class Fleet {
   step(): void {
     this.tick++;
     for (const v of this.vehicles) {
-      const driven = v.seats[0] !== null && drives(this.soldiers[v.seats[0]], v);
+      const driven = v.seats[0] !== null;
       if (v.idle++ > (driven ? COAST_AFTER_TICKS : 0) && v.rest < REST_TICKS) this.advance(v, PARKED);
       const { v: speed, w: turn } = v.state;
       const moving = Math.hypot(speed.x, speed.y, speed.z) > 0.2 || Math.hypot(turn.x, turn.y, turn.z) > 0.1;
@@ -534,8 +584,9 @@ export class Fleet {
   }
 }
 
-/** The wheel is for players and for a vehicle's own enemy crew. AI squad mates only ride along. */
-const drives = (s: Soldier, v: Vehicle) => s.controller !== NOBODY || s.crew === v.id;
+/** The wheel is for players, for a vehicle's own enemy crew, and for squad mates who were told to get in. */
+const drives = (s: Soldier, v: Vehicle) =>
+  s.controller !== NOBODY || s.crew === v.id || (s.order.kind === "ride" && s.order.on === v.id && s.order.seat === null);
 
 export const driveFrom = (input: Input): Drive => ({
   throttle: clamp(input.mz, -1, 1),

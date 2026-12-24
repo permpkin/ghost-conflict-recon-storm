@@ -6,11 +6,21 @@ export interface Point {
   z: number;
 }
 
+const STEEP_COST = 8;
+
+/** Rise per metre of the ground, across about the length of a wheelbase. */
+function gradeAt(map: GameMap, x: number, z: number): number {
+  const slope = (dx: number, dz: number) => (terrainHeight(map, x + dx, z + dz) - terrainHeight(map, x - dx, z - dz)) / 2.4;
+  return Math.hypot(slope(1.2, 0), slope(0, 1.2));
+}
+
 /** One-metre walkability grid with A* search. */
 export class NavGrid {
   private readonly n: number;
   private readonly half: number;
   private readonly blocked: Uint8Array;
+  /** Open, but only worth crossing when there is no other way. */
+  private readonly steep: Uint8Array;
   private readonly cost: Float32Array;
   private readonly from: Int32Array;
   private readonly stamp: Uint32Array;
@@ -23,11 +33,14 @@ export class NavGrid {
     private readonly map: GameMap,
     /** Clearance to keep from solids, in metres. */
     private readonly pad = 0.42,
+    /** Rise per metre above which ground counts as steep. */
+    private readonly maxGrade = Infinity,
   ) {
     this.n = Math.floor(map.size);
     this.half = map.size / 2;
     const cells = this.n * this.n;
     this.blocked = new Uint8Array(cells);
+    this.steep = new Uint8Array(cells);
     this.cost = new Float32Array(cells);
     this.from = new Int32Array(cells);
     this.stamp = new Uint32Array(cells);
@@ -49,7 +62,9 @@ export class NavGrid {
       for (let x = minX; x <= maxX; x++) {
         const i = this.index(x + 0.5, z + 0.5);
         const outside = Math.abs(x + 0.5) > edge || Math.abs(z + 0.5) > edge;
-        if (i >= 0) this.blocked[i] = outside || waterDepth(map, x + 0.5, z + 0.5) > MAX_WADE - 0.15 ? 1 : 0;
+        if (i < 0) continue;
+        this.blocked[i] = outside || waterDepth(map, x + 0.5, z + 0.5) > MAX_WADE - 0.15 ? 1 : 0;
+        if (this.maxGrade < Infinity) this.steep[i] = gradeAt(map, x + 0.5, z + 0.5) > this.maxGrade ? 1 : 0;
       }
     }
     for (const b of map.boxes) {
@@ -57,10 +72,12 @@ export class NavGrid {
       if (b.z + b.hz + pad < minZ || b.z - b.hz - pad > maxZ + 1) continue;
       const ground = terrainHeight(map, b.x, b.z);
       if (b.y + b.hy < ground + 0.35 || b.y - b.hy > ground + 1.75) continue;
-      for (let z = Math.floor(b.z - b.hz - pad); z <= b.z + b.hz + pad; z++) {
-        for (let x = Math.floor(b.x - b.hx - pad); x <= b.x + b.hx + pad; x++) {
-          const inside =
-            Math.abs(x + 0.5 - b.x) < b.hx + pad && Math.abs(z + 0.5 - b.z) < b.hz + pad;
+      // A thin fence between two rows of cells has to close at least one of them.
+      const reachX = Math.max(b.hx + pad, 0.501);
+      const reachZ = Math.max(b.hz + pad, 0.501);
+      for (let z = Math.floor(b.z - reachZ); z <= b.z + reachZ; z++) {
+        for (let x = Math.floor(b.x - reachX); x <= b.x + reachX; x++) {
+          const inside = Math.abs(x + 0.5 - b.x) < reachX && Math.abs(z + 0.5 - b.z) < reachZ;
           const i = this.index(x + 0.5, z + 0.5);
           if (inside && i >= 0) this.blocked[i] = 1;
         }
@@ -151,7 +168,8 @@ export class NavGrid {
     const steps = Math.ceil(d / 0.3);
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
-      if (!this.isOpen(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t)) return false;
+      const cell = this.index(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
+      if (cell < 0 || this.blocked[cell] || this.steep[cell]) return false;
     }
     return true;
   }
@@ -164,7 +182,7 @@ export class NavGrid {
     if (this.walkable(a, goalAt)) return [goalAt];
     const start = this.index(startAt.x, startAt.z);
     const goal = this.index(goalAt.x, goalAt.z);
-    const { n, blocked, cost, from, stamp, closed } = this;
+    const { n, blocked, steep, cost, from, stamp, closed } = this;
     const run = ++this.run;
     const gx = goal % n;
     const gz = Math.floor(goal / n);
@@ -188,7 +206,7 @@ export class NavGrid {
           // The map edge is always blocked, so rows never wrap.
           if ((dx === 0 && dz === 0) || blocked[next] || closed[next] === run) continue;
           if (dx !== 0 && dz !== 0 && (blocked[cur + dx] || blocked[cur + dz * n])) continue;
-          const c = cost[cur] + (dx !== 0 && dz !== 0 ? 1.414 : 1);
+          const c = cost[cur] + (dx !== 0 && dz !== 0 ? 1.414 : 1) * (steep[next] ? STEEP_COST : 1);
           if (stamp[next] === run && c >= cost[next]) continue;
           stamp[next] = run;
           cost[next] = c;

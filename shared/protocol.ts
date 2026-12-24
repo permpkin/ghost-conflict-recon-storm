@@ -19,8 +19,12 @@ import type { VehicleState } from "./vehicle";
 export const MODES = ["coop", "waves", "versus"] as const;
 export type Mode = (typeof MODES)[number];
 export type Team = 0 | 1;
-export type Order = "follow" | "hold" | "go";
-export const ORDERS: readonly Order[] = ["follow", "hold", "go"];
+/** `man` is a gun somebody set up, and `ride` a vehicle. Whoever is at the wheel drives to where `go` says. */
+export const ORDERS = ["follow", "hold", "go", "man", "ride"] as const;
+export type Order = (typeof ORDERS)[number];
+
+/** A gun to man, or a vehicle to get into. Without a seat, any will do. */
+export type Station = { kind: "man"; on: number } | { kind: "ride"; on: number; seat: number | null };
 export type Phase = "playing" | "won0" | "won1" | "draw";
 export const TEAM_NAMES = ["Alpha", "Bravo"] as const;
 export const TEAM_SIZE = 4;
@@ -153,8 +157,11 @@ export type VehicleRow = [
   VehicleStatusId, (number | null)[], number, number,
 ];
 
-/** [soldier, index into ORDERS, player who gave it, x, z, yaw to watch or null]. Soldiers on plain follow are left out. */
-export type OrderRow = [number, number, number, number, number, number | null];
+/**
+ * [soldier, index into ORDERS, player who gave it, x, z, yaw to watch or null, id of the gun or vehicle, seat].
+ * Soldiers on plain follow are left out.
+ */
+export type OrderRow = [number, number, number, number, number, number | null, number | null, number | null];
 
 /**
  * What an alerted enemy knows: [soldier, x, z, seconds since a player was there, index into MOODS,
@@ -179,7 +186,7 @@ export interface ArmsState {
   guns: GunRow[];
 }
 
-/** A "Go here!" marker. `to` lists the AI soldiers sent there, or the one person it was shown to. */
+/** Where soldiers were sent. `to` lists the AI soldiers, or the one person it was shown to. */
 export interface Mark {
   id: number;
   by: number;
@@ -189,6 +196,8 @@ export interface Mark {
   z: number;
   /** Which way to watch from there, or null when nobody said. */
   yaw: number | null;
+  /** The gun or vehicle it is on, or null for a place on the ground. */
+  station: Station | null;
 }
 
 export type GameEvent =
@@ -278,7 +287,7 @@ export type ClientMessage =
   | { t: "ai"; inputs: AiInput[] }
   | { t: "switch"; id: number }
   | { t: "order"; order: "follow" | "hold"; to: number | null }
-  | { t: "mark"; x: number; y: number; z: number; to: number | null; yaw: number | null }
+  | { t: "mark"; x: number; y: number; z: number; to: number | null; yaw: number | null; station: Station | null }
   | { t: "team"; team: Team }
   /** Vote to remove a player. */
   | { t: "remove"; id: number }
@@ -316,6 +325,14 @@ const inRange = (v: unknown, lo: number, hi: number): v is number =>
 const isPosition = (v: unknown): v is number => inRange(v, -1000, 1000);
 const isRecipient = (v: unknown): v is number | null => v === null || isId(v);
 const isId = (v: unknown): v is number => Number.isInteger(v) && inRange(v, 0, 1e9);
+
+/** Returns undefined for anything malformed. */
+function parseStation(v: unknown): Station | null | undefined {
+  if (v === null) return null;
+  if (!isObject(v) || !isId(v.on)) return undefined;
+  if (v.kind === "man") return { kind: "man", on: v.on };
+  return v.kind === "ride" && isRecipient(v.seat) ? { kind: "ride", on: v.on, seat: v.seat } : undefined;
+}
 
 /** Wire form: [seq, mx, mz, yaw, pitch, buttons, stance] */
 export const packInput = (i: Input): number[] => [
@@ -380,10 +397,13 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return (m.order === "follow" || m.order === "hold") && isRecipient(m.to)
         ? { t: "order", order: m.order, to: m.to }
         : null;
-    case "mark":
-      return isPosition(m.x) && isPosition(m.y) && isPosition(m.z) && isRecipient(m.to) && (m.yaw === null || inRange(m.yaw, -7, 7))
-        ? { t: "mark", x: m.x, y: m.y, z: m.z, to: m.to, yaw: m.yaw }
+    case "mark": {
+      const station = parseStation(m.station);
+      return station !== undefined && isPosition(m.x) && isPosition(m.y) && isPosition(m.z) && isRecipient(m.to) &&
+        (m.yaw === null || inRange(m.yaw, -7, 7))
+        ? { t: "mark", x: m.x, y: m.y, z: m.z, to: m.to, yaw: m.yaw, station }
         : null;
+    }
     case "team":
       return m.team === 0 || m.team === 1 ? { t: "team", team: m.team } : null;
     case "remove":

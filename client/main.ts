@@ -616,7 +616,7 @@ function frame(now: number): void {
   updateHud(alive ? own : null, thrown);
   updateMeter(dt, alive ? own : null, car ? { driving: ride.seat === 0, speed: carViews[ride.id]?.speed ?? 0 } : null);
   paths.begin(dt, predictor.obstacles.map((o, id) => ({ ...o, id })), predictor.guns);
-  orders.update(camera, alive ? sightLine(own) : null, states);
+  orders.update(camera, alive ? sightLine(own) : null, states, cars);
   paths.end();
   signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states);
   renderer.render(scene, camera);
@@ -801,7 +801,8 @@ function vehiclePrompt(own: Body): string {
   if (isOverturned(poseOf(row))) return riders.length ? "" : `G to turn the ${name} back over`;
   if (row[12].every((id) => id !== null && s[id][10] !== 0)) return `The ${name} is full`;
   const atWheel = row[12][0];
-  return atWheel !== null && s[atWheel][10] !== 0 ? `G to ride in the ${name}` : `G to drive the ${name}`;
+  const taken = atWheel !== null && (s[atWheel][10] !== 0 || net!.keepsWheel(atWheel));
+  return taken ? `G to ride in the ${name}` : `G to drive the ${name}`;
 }
 
 // -- Menu --------------------------------------------------------------------------

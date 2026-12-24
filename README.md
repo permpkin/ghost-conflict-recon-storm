@@ -138,6 +138,11 @@ vehicles, and draw routes for them. Work in progress is kept in the browser unti
 - **Orders:** `client/orders.ts` handles follow, hold and "Go here!" markers. Each AI
   teammate keeps their own marker until their order changes. People only see markers, for 20 seconds.
   A marker can also say which way to watch. AI then turns away only for someone nearby who shoots at it.
+  Pointed at a mounted gun or a vehicle, it sends them to man it or to take a seat (`client/stations.ts` finds what is
+  under the reticle, `shared/world.ts` decides who goes). "Go here!" makes a teammate at the wheel drive there, with
+  everyone aboard. Mortar crews shell enemies that anyone on the squad can see.
+- **Lines on the ground:** `client/ground-paths.ts` shows the way each teammate will take. It plans in the browser with
+  the same rules as the AI, so it needs nothing from the server.
 
 ## Enemy awareness
 
