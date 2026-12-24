@@ -9,6 +9,8 @@ export interface Actions {
   /** Left click while the order key is down. Returns true when it was meant for the marker, not the gun. */
   orderClick(): boolean;
   scroll(direction: 1 | -1): void;
+  /** Take cover, or leave it. */
+  coverKey(): void;
 }
 
 /** Share of normal speed while creeping, by stance. Keeps everyone under `STEALTH.creep`, even on a diagonal. */
@@ -115,6 +117,9 @@ export class Controls {
         break;
       case "KeyX":
         this.sidearm = !this.sidearm;
+        break;
+      case "Space":
+        this.actions.coverKey();
         break;
       case "Tab":
         this.actions.nextSoldier();

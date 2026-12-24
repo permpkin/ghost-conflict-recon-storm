@@ -1,3 +1,4 @@
+import type { CoverSolid } from "./cover";
 import { type Box, type GameMap, terrainHeight, waterDepth } from "./map";
 import { clamp, type Vec3 } from "./math";
 import { headingOf, type Quat, rotate, spin, unrotate, yawQuat } from "./quat";
@@ -631,6 +632,23 @@ export function outline(p: Pose, kind: VehicleKind, x: number, z: number, margin
     gap: ox > 0 && oz > 0 ? Math.hypot(ox, oz) : Math.max(ox, oz),
     nx: nx * cos + nz * sin,
     nz: -nx * sin + nz * cos,
+  };
+}
+
+/** The vehicle as something to take cover behind. */
+export function vehicleCover(p: Pose, kind: VehicleKind): CoverSolid {
+  const { at, half } = VEHICLES[kind].hull;
+  const upright = Math.min(1, Math.abs(rotate(p.q, vec(0, 1, 0)).y));
+  const slope = Math.sqrt(1 - upright * upright);
+  const yaw = headingOf(p.q);
+  const c = toWorld(p, at);
+  const tall = half.y * upright + half.x * slope;
+  return {
+    x: c.x, z: c.z, sin: Math.sin(yaw), cos: Math.cos(yaw),
+    hx: half.x * upright + half.y * slope, hz: half.z,
+    low: c.y - tall, high: c.y + tall,
+    room: BODY_RADIUS,
+    ray: (o, d, max) => rayVehicle(o, d, p, kind, max),
   };
 }
 

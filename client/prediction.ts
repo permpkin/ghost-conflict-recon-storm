@@ -1,3 +1,4 @@
+import type { CoverSolid } from "../shared/cover";
 import { Dive } from "../shared/dive";
 import { type Emplacement, KITS, stepAside, stepGunner } from "../shared/kits";
 import type { GameMap } from "../shared/map";
@@ -7,7 +8,7 @@ import { applyKick, type Body, DT, type Input, type Role, stepBody, stepRider } 
 import { type Pose, pushClear, type VehicleKind } from "../shared/vehicle";
 
 /** Values that are smoothed between ticks and after corrections. */
-const EASED = ["x", "y", "z", "lean", "twist", "tilt", "coverX", "coverZ"] as const;
+const EASED = ["x", "y", "z", "lean", "twist", "tilt", "rise", "coverX", "coverZ"] as const;
 
 /** Moves our own soldier immediately, then replays unconfirmed inputs over each server state. */
 export class Predictor {
@@ -17,13 +18,15 @@ export class Predictor {
   ride: { driving: boolean; speed: number } | null = null;
   /** Vehicles to walk around. */
   obstacles: { pose: Pose; kind: VehicleKind }[] = [];
+  /** The same ones as something to take cover behind. */
+  covers: readonly CoverSolid[] = [];
   /** Guns to walk around, and the one we are manning. */
   guns: readonly Emplacement[] = [];
   post: { gun: Emplacement; rounds: number } | null = null;
   private previous: Body | null = null;
   private pending: Input[] = [];
   /** Leftover correction, faded out so small errors don't show as jumps. */
-  private readonly error = { x: 0, y: 0, z: 0, lean: 0, twist: 0, tilt: 0, coverX: 0, coverZ: 0 };
+  private readonly error = { x: 0, y: 0, z: 0, lean: 0, twist: 0, tilt: 0, rise: 0, coverX: 0, coverZ: 0 };
 
   constructor(
     private readonly map: GameMap,
@@ -49,7 +52,7 @@ export class Predictor {
     }
     const fired = ride
       ? stepRider(body, role, input, ride.speed, ride.driving)
-      : stepBody(this.map, body, role, input).fired;
+      : stepBody(this.map, body, role, input, this.covers).fired;
     if (!ride) {
       for (const o of this.obstacles) pushClear(body, o.pose, o.kind);
       for (const g of this.guns) stepAside(body, g);

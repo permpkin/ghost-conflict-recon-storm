@@ -80,39 +80,6 @@ describe("movement", () => {
   });
 });
 
-describe("cover", () => {
-  /** Crouch near the north face of the sandbags at (-4, 58), looking along them. */
-  function atSandbags(gap: number) {
-    const b = createBody("assault", -4, 0, 58 - 0.45 - gap, Math.PI / 2);
-    b.y = terrainHeight(map, b.x, b.z);
-    return b;
-  }
-  const crouch = (more: Partial<Input> = {}) => still(0, { stance: Stance.Crouch, yaw: Math.PI / 2, ...more });
-
-  it("draws a crouched soldier in without turning them, and lets go when they move off or stand", () => {
-    const b = atSandbags(0.7);
-    const start = b.z;
-    for (let i = 0; i < 30; i++) stepBody(map, b, "assault", crouch());
-    expect(b.z - start).toBeGreaterThan(0.4);
-    expect(b.yaw).toBe(Math.PI / 2);
-    expect(b.coverZ).toBeGreaterThan(0.9);
-    const z = b.z;
-    for (let i = 0; i < 15; i++) stepBody(map, b, "assault", crouch({ mx: 1 }));
-    expect(z - b.z).toBeGreaterThan(0.6);
-    expect(b.coverZ).toBeLessThan(0.1);
-  });
-
-  it("ignores standing soldiers and distant cover", () => {
-    const b = atSandbags(0.7);
-    const z = b.z;
-    for (let i = 0; i < 30; i++) stepBody(map, b, "assault", { ...crouch(), stance: Stance.Stand });
-    expect(b.z).toBe(z);
-    const far = atSandbags(1.4);
-    for (let i = 0; i < 30; i++) stepBody(map, far, "assault", crouch());
-    expect(far.coverZ).toBe(0);
-  });
-});
-
 describe("leaning", () => {
   it("moves the eye and the head hitbox sideways, but not through walls", () => {
     const b = createBody("assault", 0, 0, 64, 0);
@@ -265,13 +232,13 @@ describe("combat", () => {
     },
   );
 
-  it("rolls into cover and stays tucked against it", () => {
+  it("rolls into cover and locks on to it", () => {
     const wall = { x: 0, y: 1, z: 30, hx: 3, hy: 1, hz: 0.3, kind: "wall" as const };
     const near = { ...open, boxes: [wall] };
     const b = createBody("assault", 0, 0, 40, 0);
     sprint(b, near);
     while (b.z > 32.6) stepBody(near, b, "assault", still(1, { mz: 1, buttons: Button.Sprint }));
-    for (let i = 0; i < 45; i++) stepBody(near, b, "assault", still(2, { stance: Stance.Crouch }));
+    for (let i = 0; i < 45; i++) stepBody(near, b, "assault", still(2, { stance: Stance.Crouch, buttons: Button.Cover }));
     expect(b.z).toBeGreaterThan(30.5);
     expect(b.z).toBeLessThan(30.6);
     expect(b.coverZ).toBeLessThan(-0.9);
@@ -293,7 +260,7 @@ describe("combat", () => {
   });
 
   it("scores head hits separately", () => {
-    const t = { x: 0, y: 0, z: 0, yaw: 0, stance: Stance.Stand, life: Life.Active, lean: 0, knock: 0, fall: 0, dive: Dive.None, diveTime: 0 };
+    const t = { x: 0, y: 0, z: 0, yaw: 0, stance: Stance.Stand, life: Life.Active, lean: 0, rise: 0, knock: 0, fall: 0, dive: Dive.None, diveTime: 0 };
     const from = (y: number) => raySoldier({ x: 0, y, z: 5 }, { x: 0, y: 0, z: -1 }, t)?.zone;
     expect([from(1.7), from(1.2), from(0.4), from(2)]).toEqual(["head", "body", "legs", undefined]);
   });
@@ -592,7 +559,7 @@ describe("messages", () => {
       "nope", "[]", "null", '{"t":"in"}',
       '{"t":"in","v":1,"i":[1,5,0,0,0,0,0]}',
       '{"t":"in","v":1,"i":[1,null,0,0,0,0,0]}',
-      '{"t":"in","v":1,"i":[1,0,0,0,0,2048,0]}',
+      '{"t":"in","v":1,"i":[1,0,0,0,0,4096,0]}',
       '{"t":"in","v":1,"i":[1,0,0,0,0,0,7]}',
       '{"t":"ai","i":[[1]]}', '{"t":"switch","id":-1}', '{"t":"order","order":"x","to":null}',
       '{"t":"order","order":"hold"}', '{"t":"team","team":2}', '{"t":"remove"}', '{"t":"report","id":"1"}', '{"t":"mark","x":1,"y":0,"z":null,"to":null,"yaw":null}', '{"t":"mark","x":1,"y":0,"z":2,"to":null}', '{"t":"mark","x":1,"y":0,"z":2,"to":null,"yaw":1e9}', '{"t":"mark","x":1,"y":0,"z":2,"to":"all","yaw":null}',
@@ -743,12 +710,13 @@ describe("AI", () => {
     let leaned = 0;
     let ducked = 0;
     for (let i = 0; i < 900; i++) {
-      me.hp = 100;
+      // Not even a hit to the head ends this.
+      me.hp = 1000;
       if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1)));
       w.step();
       const fired = w.takeEvents().some((e) => e.k === "shot" && e.id === bot.id);
       if (fired && Math.abs(bot.body.lean) > 0.7) leaned++;
-      if (bot.body.stance === Stance.Crouch && Math.abs(bot.body.lean) < 0.1) ducked++;
+      if (bot.body.cover !== 0 && Math.abs(bot.body.lean) < 0.1) ducked++;
     }
     expect(leaned).toBeGreaterThan(5);
     expect(ducked).toBeGreaterThan(30);

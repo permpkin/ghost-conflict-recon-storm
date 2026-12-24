@@ -1,3 +1,4 @@
+import type { CoverSolid } from "./cover";
 import { LIE_TIME, type Push, RISE_TIME } from "./impact";
 import { type Box, type GameMap, raycastWorld, type Spawn, standingHeight, type VehicleSpawn } from "./map";
 import { clamp, distance2d, type Vec3 } from "./math";
@@ -22,6 +23,7 @@ import {
   rayWindows,
   seatPoint,
   stepVehicle,
+  vehicleCover,
   velocityAt,
   VEHICLE_KINDS,
   type VehicleKind,
@@ -101,6 +103,8 @@ export class Fleet {
   readonly vehicles: Vehicle[];
   private readonly runOver = new Map<number, number>();
   private tick = 0;
+  /** Worked out when somebody first needs it after vehicles have moved. */
+  private coverList: CoverSolid[] | null = null;
 
   constructor(
     private readonly map: GameMap,
@@ -322,8 +326,14 @@ export class Fleet {
   }
 
   /** Run after every soldier has moved. */
+  /** Vehicles as cover for people on foot. */
+  get covers(): readonly CoverSolid[] {
+    return (this.coverList ??= this.vehicles.map((v) => vehicleCover(v.state, v.kind)));
+  }
+
   step(): void {
     this.tick++;
+    this.coverList = null;
     for (const v of this.vehicles) {
       const driven = v.seats[0] !== null && drives(this.soldiers[v.seats[0]], v);
       if (v.idle++ > (driven ? COAST_AFTER_TICKS : 0) && v.rest < REST_TICKS) this.advance(v, PARKED);
@@ -363,7 +373,7 @@ export class Fleet {
 
   private seatRider(s: Soldier, v: Vehicle, seat: number): void {
     const p = seatPoint(v.state, v.kind, seat);
-    Object.assign(s.body, { x: p.x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, stance: Stance.Crouch, lean: 0, stagger: 0, knock: 0, poise: 1, coverX: 0, coverZ: 0 });
+    Object.assign(s.body, { x: p.x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, stance: Stance.Crouch, lean: 0, stagger: 0, knock: 0, poise: 1, cover: 0, peek: 0, rise: 0, coverX: 0, coverZ: 0 });
   }
 
   /** Move someone on foot out of any vehicle they are touching. */

@@ -68,6 +68,7 @@ import {
   MAX_HP,
   gunIn,
   muzzlePosition,
+  overCover,
   raySoldier,
   type Role,
   RIDER_CAMERA_RISE,
@@ -821,14 +822,15 @@ export class World {
     if (!busy) s.useProgress = 0;
     const applied = busy ? { ...input, mx: 0, mz: 0, buttons: input.buttons & ~Button.Fire } : input;
     const falling = -s.body.vy;
-    const { fired, thrown } = stepBody(this.map, s.body, s.role, applied);
+    const { fired, thrown } = stepBody(this.map, s.body, s.role, applied, this.fleet.covers);
     if (falling > STEALTH.hardLanding && s.body.vy === 0) this.noise(s, s.body, falling * STEALTH.landing);
     this.fleet.keepClear(s.body);
     this.arsenal.keepClear(s.body);
     if (fired) this.shoot(s, view);
     if (thrown === null) return;
-    const body = throwGrenade(this.map, s.body, thrown);
-    this.breakGlass(eyePosition(s.body), body.p, s);
+    const from = overCover(this.map, s.body, this.fleet.covers);
+    const body = throwGrenade(this.map, from, thrown);
+    this.breakGlass(eyePosition(from), body.p, s);
     this.grenades.push({ id: this.nextGrenade++, by: s, body });
     this.events.push({ k: "throw", id: s.id });
   }
@@ -1078,7 +1080,7 @@ export class World {
     s.useProgress = 0;
     this.fleet.eject(s);
     this.awareness.drop(s.id);
-    Object.assign(s.body, { vx: 0, vz: 0, buttons: s.body.buttons & Button.Sidearm, lean: 0, twist: 0, tilt: 0, stagger: 0, knock: 0, dive: 0, diveTime: 0, windup: 0, coverX: 0, coverZ: 0 });
+    Object.assign(s.body, { vx: 0, vz: 0, buttons: s.body.buttons & Button.Sidearm, lean: 0, twist: 0, tilt: 0, stagger: 0, knock: 0, dive: 0, diveTime: 0, windup: 0, cover: 0, peek: 0, rise: 0, coverX: 0, coverZ: 0 });
     this.events.push({ k: "down", id: s.id, by: by.id, dead, zone });
     this.count(s, "downs");
     if (by.team !== s.team) this.count(by, "kills");
@@ -1170,7 +1172,7 @@ export class World {
     return this.soldiers.map((s) =>
       !s.gone && (view === null || s.team === view || s.life !== Life.Active || this.sightings.sees(view, s.id, this.tick))
         ? this.fullRow(s)
-        : [s.id, 0, 0, 0, 0, 0, 0, s.life, 0, 0, s.controller, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        : [s.id, 0, 0, 0, 0, 0, 0, s.life, 0, 0, s.controller, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     );
   }
 
@@ -1225,6 +1227,7 @@ export class World {
       1,
       s.body.dive,
       round(s.body.diveTime, 2),
+      round(s.body.rise, 2),
     ];
   }
 
@@ -1276,6 +1279,7 @@ const targetOf = (s: Soldier): Target => ({
   stance: s.body.stance,
   life: s.life,
   lean: s.body.lean,
+  rise: s.body.rise,
   knock: s.body.knock,
   fall: s.body.fall,
   dive: s.body.dive,
@@ -1288,7 +1292,7 @@ const idleInput = (b: Body): Input => ({
   mz: 0,
   yaw: b.yaw,
   pitch: b.pitch,
-  buttons: b.buttons & (Button.LeftShoulder | Button.Sidearm),
+  buttons: b.buttons & (Button.LeftShoulder | Button.Sidearm | Button.Cover),
   stance: b.stance,
 });
 

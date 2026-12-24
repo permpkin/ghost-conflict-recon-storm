@@ -1,4 +1,7 @@
-import { bodyRadius, stepCover } from "./cover";
+import {
+  bodyRadius, choosePeek, Cover, COVER_LEAN, coverFor, type CoverKind, type CoverSolid, isClear, kindOf, type Peek, riseFor,
+  settleCover, slideAlong,
+} from "./cover";
 import { Dive, DIVE_SPEED, DIVE_TIME, diveDrag, type DiveKind, divePoints } from "./dive";
 import { isKnockedDown, land, lyingShare, RISE_TIME, stepImpact } from "./impact";
 import { type GameMap, MAX_WADE, raycastWorld, standingHeight, STEP_HEIGHT, waterDepth } from "./map";
@@ -26,8 +29,10 @@ export const Button = {
   Throw: 512,
   /** On for as long as the pistol should be in hand instead of the main weapon. */
   Sidearm: 1024,
+  /** On for as long as they want to be locked to the cover beside them. */
+  Cover: 2048,
 } as const;
-export const ALL_BUTTONS = 2047;
+export const ALL_BUTTONS = 4095;
 export const GRENADES = 3;
 
 export const Stance = { Stand: 0, Crouch: 1, Prone: 2 } as const;
@@ -204,7 +209,12 @@ export interface Body {
   dive: DiveKind;
   /** Seconds into the dive. */
   diveTime: number;
-  /** Direction to the cover being hugged. Its length is how settled they are, up to 1. */
+  /** Locked to cover that is low, so they must keep down, or high enough to stand behind. */
+  cover: CoverKind;
+  peek: Peek;
+  /** Head height compared with a normal crouch: tucked below the top of the cover, or up over it. */
+  rise: number;
+  /** Direction to the cover being held. Its length is how settled they are, up to 1. */
   coverX: number;
   coverZ: number;
   grenades: number;
@@ -247,6 +257,9 @@ export function createBody(role: Role, x: number, y: number, z: number, yaw: num
     fall: 0,
     dive: Dive.None,
     diveTime: 0,
+    cover: Cover.None,
+    peek: 0,
+    rise: 0,
     coverX: 0,
     coverZ: 0,
     grenades: GRENADES,
@@ -280,13 +293,13 @@ const LEAN_DROP = 0.08;
 const rightOf = (yaw: number) => ({ x: Math.cos(yaw), y: 0, z: -Math.sin(yaw) });
 
 /** Eye position including lean and being knocked down. */
-export function eyePosition(b: Pick<Body, "x" | "y" | "z" | "yaw" | "stance" | "lean" | "knock">): Vec3 {
+export function eyePosition(b: Pick<Body, "x" | "y" | "z" | "yaw" | "stance" | "lean" | "rise" | "knock">): Vec3 {
   const side = rightOf(b.yaw);
   const reach = b.lean * LEAN_REACH[b.stance];
   const up = 1 - clamp(b.knock / RISE_TIME, 0, 1);
   return {
     x: b.x + side.x * reach,
-    y: b.y + 0.35 + (eyeHeight(b.stance) - 0.35) * up - Math.abs(b.lean) * LEAN_DROP,
+    y: b.y + 0.35 + (eyeHeight(b.stance) + b.rise - 0.35) * up - Math.abs(b.lean) * LEAN_DROP,
     z: b.z + side.z * reach,
   };
 }
@@ -296,14 +309,16 @@ export const gunDirection = (b: Body) => aimDirection(b.yaw + b.twist, b.pitch +
 
 function stepLean(map: GameMap, b: Body, input: Input): void {
   let want = has(input.buttons, Button.Lean) && !isSprinting(input) ? sideOf(input.buttons) : 0;
+  const full = b.cover === Cover.None ? 1 : COVER_LEAN;
+  if (b.cover !== Cover.None) want = b.peek === 2 ? 0 : b.peek;
   if (want !== 0) {
     // Don't put the head through a wall.
     const right = rightOf(b.yaw);
     const dir = { x: right.x * want, y: 0, z: right.z * want };
-    const reach = LEAN_REACH[b.stance];
-    const from = { x: b.x, y: b.y + eyeHeight(b.stance) - LEAN_DROP, z: b.z };
+    const reach = LEAN_REACH[b.stance] * full;
+    const from = { x: b.x, y: b.y + eyeHeight(b.stance) + b.rise - LEAN_DROP, z: b.z };
     const wall = raycastWorld(map, from, dir, reach + 0.2);
-    if (wall) want *= clamp((wall.t - 0.2) / reach, 0, 1);
+    want *= wall ? full * clamp((wall.t - 0.2) / reach, 0, 1) : full;
   }
   b.lean += (want - b.lean) * (1 - Math.exp(-12 * DT));
   if (want === 0 && Math.abs(b.lean) < 0.004) b.lean = 0;
@@ -361,14 +376,48 @@ function stepSlot(b: Body, role: Role, input: Input): void {
 
 const NO_CONTROL = ~(Button.Fire | Button.Aim | Button.Sprint | Button.Reload | Button.Use | Button.Lean | Button.Throw);
 
+/** A copy of the soldier as if they had come out of cover, for throwing grenades without showing themselves. */
+export function overCover(map: GameMap, b: Body, vehicles: readonly CoverSolid[] = []): Body {
+  const held = b.cover === Cover.None ? null : coverFor(map, b, vehicles);
+  if (!held) return b;
+  const peek = choosePeek(b, held.face, held.solids, { ...b, seq: 0, mx: 0, mz: 0 });
+  return { ...b, rise: riseFor(held.face.top, peek), lean: peek === 2 ? 0 : peek * COVER_LEAN };
+}
+
+/** Lock on to cover, or let go of it. Returns the input that is left to act on. */
+function stepLock(map: GameMap, b: Body, input: Input, vehicles: readonly CoverSolid[]) {
+  const free = b.dive === Dive.None && !isKnockedDown(b) && input.stance !== Stance.Prone;
+  const held = free && has(input.buttons, Button.Cover) ? coverFor(map, b, vehicles) : null;
+  b.cover = held ? kindOf(held.face.top) : Cover.None;
+  if (!held) {
+    b.peek = 0;
+    return { held, input: { ...input, buttons: input.buttons & ~Button.Cover } };
+  }
+  const { face, solids } = held;
+  const out = has(input.buttons, Button.Aim | Button.Fire | Button.Lean) && b.windup === 0 && !has(input.buttons, Button.Throw);
+  const stance = b.cover === Cover.Low ? Stance.Crouch : input.stance;
+  b.peek = out ? choosePeek(b, face, solids, input) : 0;
+  let buttons = input.buttons & ~Button.Sprint;
+  // The gun and the camera go to the shoulder they look out from.
+  if (b.peek === 1) buttons &= ~Button.LeftShoulder;
+  if (b.peek === -1) buttons |= Button.LeftShoulder;
+  // Hold fire until the cover is out of the way.
+  if (!isClear(solids, eyePosition({ ...b, yaw: input.yaw, stance }), input.yaw, input.pitch)) buttons &= ~Button.Fire;
+  return { held, input: { ...input, buttons, stance } };
+}
+
 /** Advance one soldier by one tick. Runs identically on the server and in client prediction. */
-export function stepBody(map: GameMap, b: Body, role: Role, raw: Input): { fired: boolean; thrown: number | null } {
+export function stepBody(map: GameMap, b: Body, role: Role, raw: Input, vehicles: readonly CoverSolid[] = []): { fired: boolean; thrown: number | null } {
   stepImpact(b);
   let input = raw;
   if (isKnockedDown(b)) input = { ...raw, mx: 0, mz: 0, buttons: raw.buttons & NO_CONTROL };
   else if (b.stagger > 0 || b.load === 1) input = { ...raw, buttons: raw.buttons & ~Button.Sprint };
   const depth = waterDepth(map, b.x, b.z);
-  stepDive(b, input.stance, depth);
+  const lock = stepLock(map, b, input, vehicles);
+  const face = lock.held?.face ?? null;
+  input = lock.input;
+  // Whoever arrives in cover at a run slides in instead of diving.
+  stepDive(b, face ? Stance.Stand : input.stance, depth);
   if (b.dive !== Dive.None) {
     // Momentum decides where they go, and both hands are busy.
     const stance = b.dive === Dive.Slide ? Stance.Prone : Stance.Crouch;
@@ -400,7 +449,9 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input): { fired
   const grip = 1 - Math.exp(-(b.stagger > 0 || isKnockedDown(b) ? 4 : 11) * DT);
   const moveX = mx * cos - mz * sin;
   const moveZ = -mx * sin - mz * cos;
-  if (b.dive === Dive.None) {
+  if (face) {
+    slideAlong(b, face, moveX, moveZ, speed, grip);
+  } else if (b.dive === Dive.None) {
     b.vx += (moveX * speed - b.vx) * grip;
     b.vz += (moveZ * speed - b.vz) * grip;
   } else {
@@ -408,14 +459,15 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input): { fired
     b.vx *= keep;
     b.vz *= keep;
   }
-  if (mx === 0 && mz === 0 && Math.hypot(b.vx, b.vz) < 0.05) {
+  if (!face && mx === 0 && mz === 0 && Math.hypot(b.vx, b.vz) < 0.05) {
     b.vx = 0;
     b.vz = 0;
   }
 
-  // A roll that ends beside cover finishes tucked in against it.
-  const settling = b.dive === Dive.None || b.diveTime > DIVE_TIME[b.dive] * 0.6;
-  stepCover(map, b, b.stance === Stance.Crouch && !isKnockedDown(b) && settling, moveX, moveZ);
+  settleCover(b, face);
+  const rise = face ? riseFor(face.top, b.peek) : 0;
+  b.rise += (rise - b.rise) * (1 - Math.exp(-13 * DT));
+  if (rise === 0 && Math.abs(b.rise) < 0.004) b.rise = 0;
   const [fromX, fromZ] = [b.x, b.z];
   moveAndCollide(map, b);
   if (b.dive !== Dive.None) {
@@ -569,6 +621,7 @@ export interface Target {
   stance: StanceId;
   life: LifeId;
   lean: number;
+  rise: number;
   knock: number;
   fall: number;
   dive: DiveKind;
@@ -631,17 +684,26 @@ export function bodyPoints(s: Omit<Target, "life">): { head: Vec3; chest: Vec3; 
   }
   const f = aimDirection(s.yaw, 0);
   const right = rightOf(s.yaw);
-  const reach = s.lean * LEAN_REACH[s.stance];
+  // Past a normal lean the whole upper body steps out.
+  const bend = clamp(s.lean, -1, 1);
+  const step = (s.lean - bend) * LEAN_REACH[s.stance];
+  const reach = bend * LEAN_REACH[s.stance];
   const at = (forward: number, up: number, lean = 0): Vec3 => ({
-    x: s.x + f.x * forward + right.x * reach * lean,
+    x: s.x + f.x * forward + right.x * (reach * lean + (lean > 0 ? step : 0)),
     y: s.y + up - Math.abs(s.lean) * LEAN_DROP * lean,
-    z: s.z + f.z * forward + right.z * reach * lean,
+    z: s.z + f.z * forward + right.z * (reach * lean + (lean > 0 ? step : 0)),
   });
   if (s.stance === Stance.Prone) {
     return { head: at(0.55, 0.32, 1), chest: at(0.25, 0.22, 0.7), hips: at(-0.35, 0.2), feet: at(-1.1, 0.12) };
   }
   if (s.stance === Stance.Crouch) {
-    return { head: at(0.1, 1.14, 1), chest: at(0.05, 0.85, 0.7), hips: at(0, 0.5, 0.2), feet: at(0, 0.15) };
+    const [chest, hips] = s.rise > 0 ? [0.95, 0.9] : [0.75, 0.45];
+    return {
+      head: at(0.1, 1.14 + s.rise, 1),
+      chest: at(0.05, 0.85 + s.rise * chest, 0.7),
+      hips: at(0, 0.5 + s.rise * hips, 0.2),
+      feet: at(0, 0.15),
+    };
   }
   return { head: at(0.03, 1.66, 1), chest: at(0, 1.35, 0.75), hips: at(0, 0.95, 0.25), feet: at(0, 0.12) };
 }

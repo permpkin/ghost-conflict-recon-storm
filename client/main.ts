@@ -26,6 +26,7 @@ import {
   gunIn,
   has,
   Life,
+  overCover,
   sideOf,
   RIDER_CAMERA_RISE,
   sightOrigin,
@@ -33,11 +34,12 @@ import {
   Stance,
 } from "../shared/soldier";
 import { headingOf } from "../shared/quat";
-import { countFlats, isOverturned, seatPoint, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
+import { countFlats, isOverturned, seatPoint, vehicleCover, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
 import { cellBox, Scenery } from "../shared/scenery";
 import { ArsenalView, gunOfRow } from "./arsenal-view";
 import { Board } from "./board";
 import { Controls } from "./controls";
+import { COVER_COLOR, CoverMove } from "./cover-move";
 import { Effects } from "./effects";
 import { GlassShards } from "./glass";
 import { Leaves } from "./leaves";
@@ -105,6 +107,9 @@ const controls = new Controls(canvas, {
   orderKey: (state) => orders.key(state),
   orderClick: () => orders.click(),
   scroll: (direction) => orders.scroll(direction),
+  coverKey() {
+    if (usesCover()) cover.press({ seq, ...controls.read() });
+  },
 });
 
 /** Everything that belongs to one map. */
@@ -122,6 +127,7 @@ interface Stage {
   predictor: Predictor;
   driver: DrivePredictor;
   paths: GroundPaths;
+  cover: CoverMove;
   orders: SquadOrders;
   signs: EnemySigns;
 }
@@ -139,7 +145,11 @@ function openStage(map: GameMap): Stage {
   });
   const effects = new Effects(scene);
   const paths = new GroundPaths(scene, map);
-  scenery.listen((area) => paths.mapChanged(area));
+  const cover = new CoverMove(scene, map, (low) => (controls.stance = low ? Stance.Crouch : Stance.Stand));
+  scenery.listen((area) => {
+    paths.mapChanged(area);
+    cover.mapChanged(area);
+  });
   return {
     map,
     scene,
@@ -157,6 +167,7 @@ function openStage(map: GameMap): Stage {
     predictor: new Predictor(map, (id) => roster(id)?.role ?? "assault"),
     driver: new DrivePredictor(scenery),
     paths,
+    cover,
     orders: new SquadOrders(scene, {
       map,
       net: () => net,
@@ -179,7 +190,7 @@ function openStage(map: GameMap): Stage {
 const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, orders, signs } = openStage(
+let { map, scene, sun, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(
   buildMap(BUILT_IN[firstMap]()),
 );
 
@@ -190,7 +201,7 @@ function changeMap(next: GameMap): void {
   signs.reset();
   sceneryView.physics.dispose();
   disposeScene(scene);
-  ({ map, scene, sun, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, orders, signs } = openStage(next));
+  ({ map, scene, sun, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next));
 }
 
 // -- Network events ------------------------------------------------------------
@@ -251,7 +262,9 @@ function onOwn(state: OwnState | null): void {
   const post = currentPost(state?.id);
   predictor.post = post;
   predictor.guns = (net?.latest?.k.guns ?? []).map(gunOfRow);
+  predictor.covers = predictor.obstacles.map((o) => vehicleCover(o.pose, o.kind));
   const switched = predictor.reconcile(state);
+  if (switched) cover.reset(state);
   if (!switched) followPost(post);
   if (!switched || !state) return;
   lastPost = post && { id: post.id, lobs: KITS[post.gun.kind].fires.lob !== undefined };
@@ -386,12 +399,18 @@ function playShot(id: number, at: THREE.Vector3, mounted = false): void {
 
 // -- Frame loop ------------------------------------------------------------------
 
+/** On foot, with the hands free to use cover. */
+const usesCover = () => predictor.body !== null && !predictor.ride && !predictor.post;
+
+/** Vehicles that stand still. */
+const parked = () => predictor.obstacles.flatMap((o, id) => (Math.abs(carViews[id]?.speed ?? 0) < 0.3 ? [{ ...o, cover: predictor.covers[id] }] : []));
+
 const carOk = (id: number | null) => id !== null && net?.latest?.v[id]?.[11] !== VehicleStatus.Wreck;
 
 function tick(): void {
   if (!net?.latest) return;
   if (predictor.post) Object.assign(controls, limitAim(predictor.post.gun, controls.yaw, controls.pitch));
-  const input = { seq: ++seq, ...controls.read() };
+  const input = cover.steer({ seq: ++seq, ...controls.read() }, usesCover() ? predictor.body : null, predictor.covers);
   const s = predictor.soldier;
   // The server applies Use as "stand still", so predict it the same way.
   const using = s !== null && has(input.buttons, Button.Use) && (net.latest.s[s]?.[12] ?? 0) > 0;
@@ -533,7 +552,7 @@ function frame(now: number): void {
       x: own.x,
       y: own.y,
       z: own.z,
-      yaw: controls.yaw,
+      yaw: controls.yaw + cover.facing,
       pitch: controls.pitch,
       stance: own.stance,
       buttons: own.buttons,
@@ -541,6 +560,7 @@ function frame(now: number): void {
       lean: own.lean,
       twist: own.twist,
       tilt: own.tilt,
+      rise: own.rise,
       stagger: own.stagger,
       knock: own.knock,
       coverX: own.coverX,
@@ -605,7 +625,7 @@ function frame(now: number): void {
   }
   const focus = alive ? own : camera.position;
   moveSun(sun, focus.x, focus.y, focus.z);
-  const throwing = alive && own.windup > 0 ? { ...own, yaw: controls.yaw, pitch: controls.pitch } : null;
+  const throwing = alive && own.windup > 0 ? overCover(map, { ...own, yaw: controls.yaw, pitch: controls.pitch }, predictor.covers) : null;
   const thrown = net?.grenades() ?? [];
   grenades.update(dt, thrown, throwing, cars);
   effects.update(dt);
@@ -615,8 +635,16 @@ function frame(now: number): void {
   updateEngine();
   updateHud(alive ? own : null, thrown);
   updateMeter(dt, alive ? own : null, car ? { driving: ride.seat === 0, speed: carViews[ride.id]?.speed ?? 0 } : null);
+  const onFoot = alive && usesCover();
+  if (onFoot) {
+    const still = parked();
+    cover.look(dt, own, sightLine(own), { cars: still, guns: predictor.guns, covers: still.map((c) => c.cover) });
+  } else {
+    cover.look(dt, null, null, { cars: [], guns: [], covers: [] });
+  }
   paths.begin(dt, predictor.obstacles.map((o, id) => ({ ...o, id })), predictor.guns);
   orders.update(camera, alive ? sightLine(own) : null, states);
+  if (own && cover.run) paths.draw("me", own, cover.run.spot, { color: COVER_COLOR, route: cover.run.path });
   paths.end();
   signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states);
   renderer.render(scene, camera);
@@ -774,8 +802,19 @@ function promptFor(own: Body | null, mine: number | null): string {
     if (near) continue;
     if (medic && r[7] === Life.Active && r[9] < 100) return `Hold G to heal ${label(r[0])}`;
   }
-  return near;
+  return near || coverPrompt(own);
 }
+
+function coverPrompt(own: Body): string {
+  if (cover.run) return "Space to stop";
+  if (cover.offer) return own.cover ? "Space to move to that cover" : "Space to take cover";
+  if (!own.cover) return "";
+  // Looking at the cover with no way past it.
+  if (own.peek === 0 && has(own.buttons, Button.Aim) && facesCover(own)) return "No clear shot from here";
+  return "Space to leave cover";
+}
+
+const facesCover = (b: Body) => -Math.sin(controls.yaw) * b.coverX - Math.cos(controls.yaw) * b.coverZ > 0.2;
 
 /** What G does with supply crates and guns here, by the same rules as the server. */
 function armsPrompt(own: Body, mine: number): string {

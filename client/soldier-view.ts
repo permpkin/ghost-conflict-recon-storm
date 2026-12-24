@@ -27,6 +27,8 @@ export interface SoldierState {
   lean: number;
   twist: number;
   tilt: number;
+  /** Head height in cover, compared with a normal crouch. */
+  rise: number;
   stagger: number;
   knock: number;
   /** Yaw toward the head after a fall, or the way a dive is going. */
@@ -106,6 +108,8 @@ export class SoldierView {
   private raised = 0;
   private raisedFor = 0;
   private sprinting = 0;
+  /** Turn of the body away from the aim, to put a shoulder against cover. */
+  private tucked = 0;
   private reload = 0;
   /** Arm drawn back for a throw, and time since letting go. */
   private windup = 0;
@@ -228,6 +232,7 @@ export class SoldierView {
     this.tossedFor += dt;
     this.breath += dt;
     this.easeShape(dt, s, speed, sprint);
+    this.tucked = damp(this.tucked, this.tuckOf(s), 9, dt);
 
     this.stepFeet(dt, s, speed);
     this.poseTorso(s);
@@ -323,7 +328,18 @@ export class SoldierView {
 
   /** The body points where a dive is going, whichever way the player looks. */
   private headingOf(s: SoldierState): number {
-    return s.yaw + angleDelta(s.yaw, s.fall) * this.dive.share;
+    return s.yaw + this.tucked + angleDelta(s.yaw + this.tucked, s.fall) * this.dive.share;
+  }
+
+  /** In cover with the gun down, stand side on to it, looking toward the end they would come out at. */
+  private tuckOf(s: SoldierState): number {
+    const held = Math.hypot(s.coverX, s.coverZ);
+    if (held < 0.5 || s.dive !== Dive.None || this.raised > 0.5 || s.life !== Life.Active || s.knock > 0) return 0;
+    const into = Math.atan2(-s.coverX, -s.coverZ);
+    const look = angleDelta(into, s.yaw);
+    // Looking away from it, their back is to the cover already.
+    if (Math.abs(look) > 1.9) return 0;
+    return angleDelta(s.yaw, into - sideOf(s.buttons) * 1.25);
   }
 
   private easeShape(dt: number, s: SoldierState, speed: number, sprint: boolean): void {
@@ -498,10 +514,17 @@ export class SoldierView {
 
     // The lean starts at the hips and ends with the head at the offset the server uses.
     // Settle against cover, but peel off it to lean out.
-    const settle = 1 - Math.abs(s.lean);
-    const coverX = (s.coverX * Math.cos(s.yaw) - s.coverZ * Math.sin(s.yaw)) * settle;
-    const coverZ = (s.coverX * Math.sin(s.yaw) + s.coverZ * Math.cos(s.yaw)) * settle;
-    hips.p.set(s.lean * 0.12 + coverX * 0.04, hipY + low * upright + bob, hipZ + coverZ * 0.04);
+    const bent = THREE.MathUtils.clamp(s.lean, -1, 1);
+    // Past a normal lean the whole upper body steps out, like the hit areas do.
+    const step = (s.lean - bent) * 0.44;
+    const settle = 1 - Math.abs(bent);
+    const heading = s.yaw + this.tucked;
+    const coverX = (s.coverX * Math.cos(heading) - s.coverZ * Math.sin(heading)) * settle;
+    const coverZ = (s.coverX * Math.sin(heading) + s.coverZ * Math.cos(heading)) * settle;
+    // Down behind the cover: sink at the hips as far as the legs allow, then bend over. Up over it: straighten.
+    const sink = s.rise < 0 ? Math.max(-0.18, s.rise * 0.5) : s.rise * 0.92;
+    const stoop = s.rise < 0 ? (sink - s.rise) * 2.1 : 0;
+    hips.p.set(bent * 0.12 + step + coverX * 0.04, hipY + sink + low * upright + bob, hipZ + coverZ * 0.04);
     hips.q.setFromAxisAngle(X, -lie).premultiply(new THREE.Quaternion().setFromAxisAngle(Y, sway));
 
     const pitch = s.pitch + s.tilt;
@@ -509,9 +532,9 @@ export class SoldierView {
     const bend = (share: number) =>
       new THREE.Quaternion().setFromEuler(
         new THREE.Euler(
-          -lie - lean * share + pitch * share * 0.55 + coverZ * 0.2 * share + breathe,
+          -lie - (lean + stoop) * share + pitch * share * 0.55 + coverZ * 0.2 * share + breathe,
           (twist + s.twist) * share,
-          -(s.lean * 0.62 + coverX * 0.26) * share,
+          -(bent * 0.62 + coverX * 0.26) * share,
           "YXZ",
         ),
       );
@@ -521,7 +544,7 @@ export class SoldierView {
     chest.q.copy(bend(1));
     head.p.copy(boneOffset("head")).applyQuaternion(chest.q).add(chest.p);
     const look = new THREE.Quaternion().setFromEuler(
-      new THREE.Euler(pitch * 0.9, s.twist * 0.6, -this.side * 0.13 * this.raised - s.lean * 0.3 - coverX * 0.12, "YXZ"),
+      new THREE.Euler(pitch * 0.9, s.twist * 0.6 - THREE.MathUtils.clamp(this.tucked, -1.2, 1.2), -this.side * 0.13 * this.raised - bent * 0.3 - coverX * 0.12, "YXZ"),
     );
     head.q.copy(look);
   }
@@ -533,7 +556,7 @@ export class SoldierView {
     const side = this.side;
 
     const aimQ = new THREE.Quaternion().setFromEuler(
-      new THREE.Euler(s.pitch + s.tilt + kick * 0.03, s.twist, -s.lean * 0.3, "YXZ"),
+      new THREE.Euler(s.pitch + s.tilt + kick * 0.03, s.twist - this.tucked, -THREE.MathUtils.clamp(s.lean, -1, 1) * 0.3, "YXZ"),
     );
     const aimP = new THREE.Vector3(side * (this.held === 1 ? 0.03 : 0.075), 0.03, this.gun.reach + kick * 0.05)
       .applyQuaternion(aimQ)

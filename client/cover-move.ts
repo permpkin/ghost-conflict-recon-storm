@@ -1,0 +1,233 @@
+import * as THREE from "three";
+import { Cover, coverSpot, type CoverSolid, type CoverSpot, GRAB } from "../shared/cover";
+import { closeForWalkers, type Traffic } from "../shared/driver";
+import { type GameMap, raycastWorld } from "../shared/map";
+import { angleDelta, clamp, distance2d, headingTo, pointAlong, type Vec3 } from "../shared/math";
+import { NavGrid, type Point } from "../shared/nav";
+import type { Area } from "../shared/scenery";
+import { type Body, Button, DT, has, type Input, isSprinting, Stance } from "../shared/soldier";
+
+/** How far away cover can be picked with the reticle, and the longest way there. */
+const RANGE = 24;
+const LONGEST = 45;
+/** Seconds between looks for cover, and between checks that it is still there on the way. */
+const LOOK_EVERY = 0.1;
+const CHECK_EVERY = 0.5;
+/** Pulling back from cover for this long lets go of it. */
+const PULL_AWAY = 0.45;
+/** Give up when this long goes by without getting anywhere. */
+const PATIENCE = 0.9;
+export const COVER_COLOR = "#ffa23e";
+
+const INTERRUPTS = Button.Aim | Button.Fire | Button.Throw | Button.Use;
+
+interface Offer {
+  spot: CoverSpot;
+  path: Point[];
+}
+
+interface Run {
+  spot: CoverSpot;
+  path: Point[];
+  checkAt: number;
+  /** What the player was holding when it started. Only something new interrupts. */
+  held: number;
+  keys: string;
+  still: number;
+  last: Point;
+}
+
+/** Picking cover with the reticle, running there without steering, and staying locked to it. */
+export class CoverMove {
+  /** Where pressing the key would lead. */
+  offer: Offer | null = null;
+  run: Run | null = null;
+  private locked = false;
+  private wanted = false;
+  private pulling = 0;
+  private clock = 0;
+  private lookAt = 0;
+  private turn = 0;
+  private readonly nav: NavGrid;
+  private readonly marker = new Marker();
+
+  constructor(
+    scene: THREE.Scene,
+    private readonly map: GameMap,
+    /** Told when cover is left behind, with the stance that suits the moment. */
+    private readonly onLeave: (low: boolean) => void,
+  ) {
+    this.nav = new NavGrid(map);
+    scene.add(this.marker.group);
+  }
+
+  mapChanged(area: Area): void {
+    this.nav.refresh(area);
+  }
+
+  /** Start over for another soldier, who may be in cover already. */
+  reset(body: Body | null): void {
+    this.offer = this.run = null;
+    this.locked = this.wanted = body !== null && body.cover !== Cover.None;
+    this.pulling = this.turn = 0;
+  }
+
+  /** Look for cover under the reticle, or right beside the player. `body` is null while they can't use any. */
+  look(dt: number, body: Body | null, sight: { from: Vec3; dir: Vec3 } | null, around: { cars: readonly Traffic[]; guns: readonly Point[]; covers: readonly CoverSolid[] }): void {
+    this.clock += dt;
+    const facing = this.run && body ? angleDelta(sight ? Math.atan2(-sight.dir.x, -sight.dir.z) : body.yaw, body.yaw) : 0;
+    this.turn += angleDelta(this.turn, facing) * (1 - Math.exp(-14 * dt));
+    if (!body || !sight || body.knock > 0) {
+      this.offer = null;
+    } else if (!this.run && this.clock >= this.lookAt) {
+      this.lookAt = this.clock + LOOK_EVERY;
+      this.pick(body, sight, around);
+    }
+    this.marker.show(this.run?.spot ?? this.offer?.spot ?? null, this.run !== null);
+  }
+
+  private pick(body: Body, sight: { from: Vec3; dir: Vec3 }, { cars, guns, covers }: { cars: readonly Traffic[]; guns: readonly Point[]; covers: readonly CoverSolid[] }): void {
+    const hit = raycastWorld(this.map, sight.from, sight.dir, RANGE);
+    const metal = Math.min(...covers.map((c) => c.ray(sight.from, sight.dir, RANGE)));
+    const t = Math.min(hit?.t ?? Infinity, metal);
+    const under = t < Infinity ? coverSpot(this.map, pointAlong(sight.from, sight.dir, t), body, 1.6, covers) : null;
+    // Out of cover, whatever is within arm's reach will do too.
+    const spot = under ?? (this.locked ? null : coverSpot(this.map, body, body, 1.4, covers));
+    if (!spot || (this.locked && distance2d(spot, body) < 1.3)) {
+      this.offer = null;
+      return;
+    }
+    if (this.offer && distance2d(this.offer.spot, spot) < 0.3) return;
+    closeForWalkers(this.nav, cars, guns);
+    const path = distance2d(spot, body) < 1.5 ? [] : this.nav.findPath(body, spot);
+    this.offer = path && lengthOf(body, path) < LONGEST ? { spot, path: [...path.slice(0, -1), spot] } : null;
+  }
+
+  /** The key: go to the marked cover, stop going there, or leave the cover we are in. */
+  press(input: Input): void {
+    if (this.run) {
+      this.run = null;
+    } else if (this.offer) {
+      const { spot, path } = this.offer;
+      this.run = {
+        spot, path: [...path], checkAt: this.clock + CHECK_EVERY, held: input.buttons & INTERRUPTS,
+        keys: `${input.mx},${input.mz}`, still: 0, last: { x: Infinity, z: 0 },
+      };
+      this.offer = null;
+      this.wanted = false;
+    } else if (this.locked) {
+      this.wanted = false;
+    }
+  }
+
+  /** What to send this tick, with the run and the lock worked in. */
+  steer(raw: Input, body: Body | null, covers: readonly CoverSolid[]): Input {
+    if (!body) return raw;
+    this.follow(raw, body);
+    const run = this.run;
+    if (run && this.interrupted(run, raw, body, covers)) this.run = null;
+    if (!this.run) return this.wanted ? { ...raw, buttons: raw.buttons | Button.Cover } : raw;
+    return this.advance(this.run, raw, body);
+  }
+
+  /** Way the body faces on screen, compared with the view. */
+  get facing(): number {
+    return this.turn;
+  }
+
+  private follow(raw: Input, body: Body): void {
+    const held = body.cover !== Cover.None;
+    if (held && !this.locked) {
+      this.run = null;
+      this.pulling = 0;
+    }
+    if (held && this.wanted) {
+      const [sin, cos] = [Math.sin(raw.yaw), Math.cos(raw.yaw)];
+      const len = Math.max(1, Math.hypot(raw.mx, raw.mz));
+      const into = ((raw.mx * cos - raw.mz * sin) * body.coverX + (-raw.mx * sin - raw.mz * cos) * body.coverZ) / len;
+      this.pulling = into < -0.85 ? this.pulling + DT : 0;
+      if (raw.stance === Stance.Prone || isSprinting({ ...raw, stance: Stance.Stand }) || this.pulling > PULL_AWAY) this.wanted = false;
+    }
+    if (this.locked && !this.run && (!held || !this.wanted)) {
+      // The cover broke, drove off or was left. Stay as low as it kept us, unless we ran.
+      if (raw.stance !== Stance.Prone && !has(raw.buttons, Button.Sprint)) this.onLeave(body.stance === Stance.Crouch);
+      this.wanted = false;
+    }
+    this.locked = held && this.wanted;
+  }
+
+  private interrupted(run: Run, raw: Input, body: Body, covers: readonly CoverSolid[]): boolean {
+    const keys = `${raw.mx},${raw.mz}`;
+    if (keys !== run.keys) {
+      if (raw.mx !== 0 || raw.mz !== 0) return true;
+      run.keys = keys;
+    }
+    const pressed = raw.buttons & INTERRUPTS;
+    if (pressed & ~run.held) return true;
+    run.held &= pressed;
+    if (body.knock > 0 || raw.stance === Stance.Prone) return true;
+    run.still = distance2d(body, run.last) > 0.25 ? 0 : run.still + DT;
+    if (run.still === 0) run.last = { x: body.x, z: body.z };
+    if (run.still > PATIENCE) return true;
+    if (this.clock < run.checkAt) return false;
+    run.checkAt = this.clock + CHECK_EVERY;
+    const { nx, nz } = run.spot;
+    const back = { x: run.spot.x - nx * 2, z: run.spot.z - nz * 2 };
+    const now = coverSpot(this.map, run.spot, back, 1, covers);
+    return !now || distance2d(now, run.spot) > 0.7;
+  }
+
+  private advance(run: Run, raw: Input, body: Body): Input {
+    while (run.path.length > 1 && distance2d(body, run.path[0]) < 0.6) run.path.shift();
+    const gap = distance2d(body, run.spot);
+    const next = run.path[0] ?? run.spot;
+    const yaw = headingTo(body, next);
+    const close = run.path.length <= 1 && gap < GRAB;
+    if (close) this.wanted = true;
+    const kept = raw.buttons & (Button.LeftShoulder | Button.Sidearm | Button.Reload);
+    return {
+      ...raw, yaw, pitch: 0, mx: 0, mz: close ? clamp(gap / 0.4, 0.2, 1) : 1, stance: Stance.Stand,
+      buttons: kept | (close ? Button.Cover : Button.Sprint),
+    };
+  }
+}
+
+function lengthOf(from: Point, path: readonly Point[]): number {
+  let total = 0;
+  for (const p of path) {
+    total += distance2d(from, p);
+    from = p;
+  }
+  return total;
+}
+
+/** A bracket standing against the cover, with the spot to stand on in front of it. */
+class Marker {
+  readonly group = new THREE.Group();
+  private readonly material = new THREE.MeshBasicMaterial({
+    color: COVER_COLOR, transparent: true, side: THREE.DoubleSide, fog: false, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8,
+  });
+  private readonly panel: THREE.Mesh;
+
+  constructor() {
+    const frame = new THREE.Shape([[-0.42, 0], [0.42, 0], [0.42, 0.62], [0, 0.86], [-0.42, 0.62]].map(([x, y]) => new THREE.Vector2(x, y)));
+    frame.holes.push(new THREE.Path([[-0.34, 0.08], [-0.34, 0.57], [0, 0.765], [0.34, 0.57], [0.34, 0.08]].map(([x, y]) => new THREE.Vector2(x, y))));
+    this.panel = new THREE.Mesh(new THREE.ShapeGeometry(frame), this.material);
+    const pad = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.38, 28).rotateX(-Math.PI / 2), this.material);
+    pad.position.y = 0.06;
+    this.group.add(this.panel, pad);
+    this.group.visible = false;
+  }
+
+  show(spot: CoverSpot | null, chosen: boolean): void {
+    this.group.visible = spot !== null;
+    if (!spot) return;
+    this.group.position.set(spot.x, spot.y, spot.z);
+    this.group.rotation.y = Math.atan2(-spot.nx, -spot.nz);
+    // Just in front of the surface. Behind low things it shrinks to fit.
+    this.panel.position.set(0, 0.06, -0.21);
+    this.panel.scale.setScalar(Math.min(1, spot.top / 0.95));
+    this.material.opacity = chosen ? 1 : 0.7;
+  }
+}

@@ -202,7 +202,7 @@ export function stepGunner(map: GameMap, b: Body, e: Emplacement, rounds: number
   const spot = gunnerSpot(e, aim.yaw);
   Object.assign(b, aim, spot, {
     y: standingHeight(map, spot.x, spot.z, e.y),
-    vx: 0, vy: 0, vz: 0, lean: 0, coverX: 0, coverZ: 0, windup: 0, reloading: 0, dive: 0, diveTime: 0,
+    vx: 0, vy: 0, vz: 0, lean: 0, cover: 0, peek: 0, rise: 0, coverX: 0, coverZ: 0, windup: 0, reloading: 0, dive: 0, diveTime: 0,
     stance: KITS[e.kind].stance,
     // The weapon they carry stays as it was.
     buttons: (input.buttons & ~Button.Sidearm) | (b.buttons & Button.Sidearm),

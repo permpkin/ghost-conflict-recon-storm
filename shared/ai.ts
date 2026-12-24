@@ -1,3 +1,4 @@
+import { COVER_LEAN, coverSpot, type CoverSolid, findFace, OVER_TOP, riseFor, solidsNear, STAND_TOP } from "./cover";
 import { closeForWalkers, DRIVE_ROOM, Driver } from "./driver";
 import { Dive, type DiveKind } from "./dive";
 import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
@@ -26,7 +27,7 @@ import { joinRoute, type Leg, nextLeg } from "./route";
 import type { Area } from "./scenery";
 import { foliageBetween, isHidden, lightAt, STEALTH, visibility } from "./stealth";
 import { bodyPoints, Button, eyePosition, type Input, Life, slotOf, Stance, type StanceId } from "./soldier";
-import { isOverturned, outline, type Pose, rayVehicle, VEHICLE_KINDS, type VehicleKind, VEHICLES } from "./vehicle";
+import { isOverturned, outline, type Pose, rayVehicle, VEHICLE_KINDS, vehicleCover, type VehicleKind, VEHICLES } from "./vehicle";
 
 /** The AI thinks ten times a second. The server repeats the last input in between. */
 export const AI_INTERVAL = 0.1;
@@ -48,6 +49,9 @@ interface Unit extends RosterEntry {
   /** Holding the pistol. */
   sidearm: boolean;
   lean: number;
+  rise: number;
+  /** Locked to cover. */
+  covered: boolean;
   knock: number;
   fall: number;
   /** Metres per second, smoothed over a few thoughts. */
@@ -83,9 +87,11 @@ interface Command {
 }
 const NO_ORDER: Command = { kind: "follow", by: 0, x: 0, z: 0, yaw: null };
 
-/** Somewhere to hide, and how to shoot from it: stand up, or lean left (-1) or right (1). */
-interface CoverSpot extends Point {
-  peek: "stand" | -1 | 1;
+/** A place in cover, and how to shoot from it: over the top, or round the left or right end. */
+interface Nook extends Point {
+  peek: "over" | -1 | 1;
+  /** High enough to stand behind. */
+  tall: boolean;
 }
 
 interface Look {
@@ -117,10 +123,12 @@ interface Brain {
   searching: Point | null;
   burstUntil: number;
   nextBurstAt: number;
-  cover: CoverSpot | null;
+  cover: Nook | null;
   /** In position at the cover spot. */
   settled: boolean;
   coverCheckAt: number;
+  /** Cover to wait in while under orders, and what it was picked for. */
+  rest: { key: string; until: number; nook: Nook | null } | null;
   duckUntil: number;
   /** Closing the distance until this time. */
   pushUntil: number;
@@ -135,7 +143,7 @@ interface Brain {
   /** Running at full speed since. */
   ranSince: number | null;
   /** Running for this cover, ending in a roll. */
-  dash: CoverSpot | null;
+  dash: Nook | null;
   dashUntil: number;
   /** Staying flat until this time. */
   proneUntil: number;
@@ -199,6 +207,9 @@ const ROLL_LENGTH = 3;
 const NEAR_MISS = 2.5;
 const NEARBY = 40;
 const LEAD_MEMORY = 14;
+/** Close enough to a place in cover to lock on to it, and how far from a marker to look for one. */
+const NOOK_REACH = 0.5;
+const NOOK_SEARCH = 1.5;
 /** How long to stay in cover, looking out now and then, after losing sight of the enemy. */
 const COVER_PATIENCE = 6;
 const FORMATION: readonly Point[] = [
@@ -231,6 +242,7 @@ export class AiDirector {
   private readonly looks = new Map<number, Look>();
   private now = 0;
   private plansLeft = 0;
+  private carCovers: CoverSolid[] | null = null;
 
   constructor(
     private readonly map: GameMap,
@@ -254,6 +266,7 @@ export class AiDirector {
     this.nav.refresh(area);
     this.driveNav?.refresh(area);
     for (const b of this.brains.values()) {
+      b.rest = null;
       const c = b.cover;
       if (!c || c.x < area.minX - 2 || c.x > area.maxX + 2 || c.z < area.minZ - 2 || c.z > area.maxZ + 2) continue;
       b.cover = null;
@@ -321,6 +334,8 @@ export class AiDirector {
       reloading: r[11] === 1,
       sidearm: slotOf(r[8]) === 1,
       lean: r[13],
+      rise: r[24],
+      covered: (r[8] & Button.Cover) !== 0,
       knock: r[17],
       fall: r[18],
       dive: r[22],
@@ -330,6 +345,7 @@ export class AiDirector {
     }));
     this.posts = arms.map(([, kind, x, y, z, yaw, , , , rounds, gunner]) => ({ kind: KIT_KINDS[kind], x, y, z, yaw, rounds, gunner }));
     this.trackCars(vehicles);
+    this.carCovers = null;
     this.grenades = grenades;
     this.given = new Map(orders.map(([id, kind, by, x, z, yaw]) => [id, { kind: ORDERS[kind], by, x, z, yaw }]));
     const known = new Map(alerts.map((a) => [a[0], a]));
@@ -392,6 +408,7 @@ export class AiDirector {
         cover: null,
         settled: false,
         coverCheckAt: 0,
+        rest: null,
         duckUntil: 0,
         pushUntil: 0,
         wanderAt: this.now + this.random() * 6,
@@ -511,12 +528,14 @@ export class AiDirector {
     b.settled = false;
     b.pushUntil = 0;
     // Take the last steps carefully, already looking the right way. After that only move when pushed off the spot.
-    const closing = distance2d(u, post) > (b.goal ? 0.3 : 0.9);
+    const nook = this.restNook(u, b, order, post, order.yaw);
+    const spot = nook ?? post;
+    const closing = distance2d(u, spot) > (nook ? NOOK_REACH : b.goal ? 0.3 : 0.9);
     if (!closing) {
       b.path = [];
       b.goal = null;
     }
-    const step = (facing: number) => (closing ? this.moveTo(u, b, post, facing) : STILL);
+    const step = (facing: number) => (closing ? this.moveTo(u, b, spot, facing) : STILL);
     // Look over low cover rather than at it.
     const seesPast = (y: number) =>
       hasLineOfSight(this.map, { x: u.x, y: u.y + y, z: u.z }, { x: u.x - Math.sin(yaw) * 4, y: u.y + y, z: u.z - Math.cos(yaw) * 4 });
@@ -527,8 +546,11 @@ export class AiDirector {
       b.coverCheckAt = Infinity;
       const act = this.fight(u, b, enemy, skill, order);
       b.coverCheckAt = this.now;
+      if (nook && !closing) return tuckIn(u, act, nook, this.ducks(u, b));
       return { ...act, ...step(act.yaw), stance };
     }
+    // Look out over the cover until somebody shoots back.
+    if (nook && !closing) return tuckIn(u, input(STILL, yaw, 0, stance, Button.Aim), nook, u.reloading || (alarmed && this.lookingDown(b)));
     return input(step(yaw), yaw, 0, stance, Button.Aim);
   }
 
@@ -538,7 +560,7 @@ export class AiDirector {
   }
 
   /** Sprint to cover and roll in behind it. */
-  private dashOn(u: Unit, b: Brain, cover: CoverSpot): Input {
+  private dashOn(u: Unit, b: Brain, cover: Nook): Input {
     const gap = distance2d(u, cover);
     const rolling = gap < ROLL_LENGTH && this.running(b);
     if (rolling || gap < 1 || this.now > b.dashUntil) {
@@ -961,7 +983,7 @@ export class AiDirector {
         b.pushUntil = this.now + 1.5 + this.random() * 2;
         b.cover = null;
       }
-      const leaves = order.kind === "go" && distance2d(u, this.postOf(u, order)) > 2;
+      const leaves = order.kind === "go" && distance2d(u, this.stationOf(u, b, order)) > 2;
       if (b.cover && !leaves && distance2d(u, b.cover) > DASH_RANGE) {
         b.dash = b.cover;
         b.dashUntil = this.now + 4;
@@ -970,8 +992,7 @@ export class AiDirector {
     }
     let move = { mx: 0, mz: 0 };
     let stance: StanceId = d > 18 ? Stance.Crouch : Stance.Stand;
-    let extra = 0;
-    const post = order.kind === "go" ? this.postOf(u, order) : null;
+    const post = order.kind === "go" ? this.stationOf(u, b, order) : null;
     if (post && distance2d(u, post) > 2) {
       // Keep moving to the marker, shooting on the way.
       move = this.moveTo(u, b, post, aim.yaw);
@@ -980,22 +1001,19 @@ export class AiDirector {
     } else if (this.now < b.pushUntil) {
       move = this.moveTo(u, b, enemy, aim.yaw);
       stance = Stance.Stand;
-    } else if (b.cover && distance2d(u, b.cover) > (b.settled ? 0.7 : 0.3)) {
+    } else if (b.cover && distance2d(u, b.cover) > (b.settled ? 0.8 : NOOK_REACH)) {
       b.settled = false;
       move = this.moveTo(u, b, b.cover, aim.yaw);
       stance = Stance.Stand;
     } else if (b.cover) {
       b.settled = true;
-      const hide = u.reloading || (this.now < b.duckUntil && this.now > b.burstUntil);
-      const pose = peekPose(b.cover, hide);
-      stance = pose.stance;
-      extra = pose.buttons;
+      return tuckIn(u, input(STILL, aim.yaw, aim.pitch, stance, (fire ? Button.Fire : 0) | Button.Aim), b.cover, this.ducks(u, b));
     } else {
       b.path = [];
       b.goal = null;
     }
     const moving = move.mx !== 0 || move.mz !== 0;
-    return input(move, aim.yaw, aim.pitch, stance, (fire ? Button.Fire : 0) | (moving ? 0 : Button.Aim) | extra);
+    return input(move, aim.yaw, aim.pitch, stance, (fire ? Button.Fire : 0) | (moving ? 0 : Button.Aim));
   }
 
   /** Long duels waste ammunition, so close in when out of effective range. */
@@ -1005,6 +1023,17 @@ export class AiDirector {
     const leader = this.leaderOf(u, order.by);
     if (leader && (order.kind !== "follow" || distance2d(u, leader) > 12)) return false;
     return this.random() < 0.6;
+  }
+
+  /** Whether someone fighting from cover is down behind it right now. */
+  private ducks(u: Unit, b: Brain): boolean {
+    return u.reloading || (this.now < b.duckUntil && this.now > b.burstUntil);
+  }
+
+  /** Take turns between staying down and looking out. */
+  private lookingDown(b: Brain): boolean {
+    if (this.now > b.duckUntil + 1.6) b.duckUntil = this.now + 0.5 + this.random() * 1.2;
+    return this.now < b.duckUntil;
   }
 
   /** The person who last gave this soldier an order, or else any person on the team. */
@@ -1022,26 +1051,74 @@ export class AiDirector {
     return this.nav.isOpen(spot.x, spot.z) ? spot : { x: order.x, z: order.z };
   }
 
-  /** Out of sight on purpose: stay down for a moment, then look out where the enemy was. */
-  private waitInCover(u: Unit, b: Brain, cover: CoverSpot, lead: Point): Input {
-    if (this.now > b.duckUntil + 1.6) b.duckUntil = this.now + 0.5 + this.random() * 1.2;
-    const { stance, buttons } = peekPose(cover, u.reloading || this.now < b.duckUntil);
-    return input(STILL, headingTo(u, lead), 0, stance, Button.Aim | buttons);
+  /** Where a soldier sent to a marker ends up: in cover when there is some beside it. */
+  private stationOf(u: Unit, b: Brain, order: Command): Point {
+    const post = this.postOf(u, order);
+    return this.restNook(u, b, order, post, order.yaw) ?? post;
   }
 
-  /** A nearby spot that hides a crouching soldier but lets them shoot by standing or leaning out. */
-  private findCover(u: Unit, enemy: Unit, reach: number): CoverSpot | null {
+  /** Cover beside a place to wait, on the side away from `yaw`. */
+  private restNook(u: Unit, b: Brain, order: Command, at: Point, yaw: number | null): Nook | null {
+    // Holding means here, wherever that was when the order came.
+    const key = `${order.kind} ${order.kind === "hold" ? "" : `${at.x.toFixed(0)} ${at.z.toFixed(0)} ${yaw?.toFixed(1)}`}`;
+    if (b.rest?.key === key && this.now < b.rest.until) return b.rest.nook;
+    const kept = b.rest?.key === key ? b.rest.nook : null;
+    b.rest = { key, until: this.now + 3, nook: this.nookNear(u, kept ?? at, yaw) };
+    return b.rest.nook;
+  }
+
+  private nookNear(u: Unit, at: Point, yaw: number | null): Nook | null {
+    const cars = this.parkedCovers();
+    const look = yaw === null ? null : { x: -Math.sin(yaw), z: -Math.cos(yaw) };
+    const from = look ? { x: at.x - look.x * 4, z: at.z - look.z * 4 } : { x: at.x, z: at.z };
+    const first = coverSpot(this.map, at, from, NOOK_SEARCH, cars);
+    if (!first) return null;
+    // Leave places that are taken, and settle beside them.
+    for (const step of [0, 1.1, -1.1]) {
+      const aim = { x: first.x - first.nz * step, z: first.z + first.nx * step };
+      const spot = step === 0 ? first : coverSpot(this.map, aim, from, 0.5, cars);
+      if (!spot || this.isTaken(u, spot) || !this.nav.nearestOpen(spot, 1)) continue;
+      if (look && look.x * spot.nx + look.z * spot.nz < 0.3) continue;
+      return { x: spot.x, z: spot.z, peek: spot.top < OVER_TOP ? "over" : 1, tall: spot.top >= STAND_TOP };
+    }
+    return null;
+  }
+
+  private isTaken(u: Unit, p: Point): boolean {
+    return this.units.some((o) => {
+      if (o.id === u.id || o.life !== Life.Active || !o.seen) return false;
+      const mate = o.team === u.team ? this.brains.get(o.id) : undefined;
+      const claims = [o, mate?.cover, mate?.rest?.nook];
+      return claims.some((c) => c && distance2d(c, p) < 0.7);
+    });
+  }
+
+  private parkedCovers(): CoverSolid[] {
+    return (this.carCovers ??= this.cars.filter((c) => c.moved < 0.1).map((c) => vehicleCover(c.pose, c.kind)));
+  }
+
+  /** Out of sight on purpose: stay down for a moment, then look out where the enemy was. */
+  private waitInCover(u: Unit, b: Brain, cover: Nook, lead: Point): Input {
+    const down = this.lookingDown(b) || u.reloading;
+    return tuckIn(u, input(STILL, headingTo(u, lead), 0, Stance.Crouch, Button.Aim), cover, down);
+  }
+
+  /** A nearby spot that hides a soldier but lets them shoot over it or round its end. */
+  private findCover(u: Unit, enemy: Unit, reach: number): Nook | null {
     const threat = headOf(enemy);
+    const cars = this.parkedCovers();
+    const exposed = (at: Vec3) =>
+      hasLineOfSight(this.map, threat, at) && !cars.some((c) => blocks(c, threat, at));
     const spots: (Point & { d: number })[] = [];
-    for (const box of this.map.boxes) {
-      if (Math.abs(box.x - u.x) > box.hx + reach || Math.abs(box.z - u.z) > box.hz + reach) continue;
-      if (box.y + box.hy < u.y + 0.8 || box.y - box.hy > u.y + 0.4) continue;
-      // Two places at each corner: one against either face, close enough to look round the edge.
+    for (const s of solidsNear(this.map, u, reach, cars)) {
+      if (s.low > u.y + 0.45) continue;
+      // Two places at each corner: one against either face, close enough to look round the end.
+      const [alongX, alongZ] = [Math.max(0, s.hx - 0.3), Math.max(0, s.hz - 0.3)];
+      const [offX, offZ] = [s.hx + s.room + 0.02, s.hz + s.room + 0.02];
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
-          const beside = { x: box.x + sx * (box.hx + 0.42), z: box.z + sz * Math.max(0, box.hz - 0.15) };
-          const behind = { x: box.x + sx * Math.max(0, box.hx - 0.15), z: box.z + sz * (box.hz + 0.42) };
-          for (const p of [beside, behind]) {
+          for (const [lx, lz] of [[sx * offX, sz * alongZ], [sx * alongX, sz * offZ]]) {
+            const p = { x: s.x + lx * s.cos + lz * s.sin, z: s.z - lx * s.sin + lz * s.cos };
             const d = distance2d(u, p);
             if (d < reach) spots.push({ ...p, d });
           }
@@ -1052,21 +1129,28 @@ export class AiDirector {
     let checks = 24;
     for (const { x, z } of spots) {
       if (checks-- === 0) break;
-      if (hasLineOfSight(this.map, threat, { x, y: u.y + 0.8, z }) || !this.nav.nearestOpen({ x, z }, 1)) continue;
-      const peek = this.findPeek({ x, z }, u, enemy, threat);
-      if (peek !== null) return { x, z, peek };
+      if (exposed({ x, y: u.y + 0.65, z }) || !this.nav.nearestOpen({ x, z }, 1) || this.isTaken(u, { x, z })) continue;
+      const nook = this.nookAt({ x, z }, u, enemy, cars, exposed);
+      if (nook) return nook;
     }
     return null;
   }
 
-  private findPeek(p: Point, u: Unit, enemy: Unit, threat: Vec3): CoverSpot["peek"] | null {
+  private nookAt(p: Point, u: Unit, enemy: Unit, cars: readonly CoverSolid[], exposed: (at: Vec3) => boolean): Nook | null {
+    const at = { ...p, y: u.y };
+    const face = findFace(solidsNear(this.map, at, 1.5, cars), at, 0.2);
     const yaw = headingTo(p, enemy);
-    // Leaning shows less of the body than standing, so try it first.
+    if (!face || -Math.sin(yaw) * face.nx - Math.cos(yaw) * face.nz < 0.3) return null;
+    const tall = face.top >= STAND_TOP;
+    const stance = tall ? Stance.Stand : Stance.Crouch;
+    if (tall && exposed({ ...p, y: u.y + 1.6 })) return null;
+    // Leaning shows less of the body than rising over the top, so try it first.
     for (const side of [1, -1] as const) {
-      const pose = { ...u, ...p, yaw, stance: Stance.Crouch, lean: side, knock: 0 };
-      if (hasLineOfSight(this.map, threat, eyePosition(pose))) return side;
+      if ((side === 1 ? face.right : face.left) > 0.6) continue;
+      if (exposed(eyePosition({ ...u, ...p, yaw, stance, lean: side * COVER_LEAN, rise: 0, knock: 0 }))) return { ...p, peek: side, tall };
     }
-    return hasLineOfSight(this.map, threat, { x: p.x, y: u.y + 1.6, z: p.z }) ? "stand" : null;
+    const over = { ...u, ...p, yaw, stance, lean: 0, rise: riseFor(face.top, 2), knock: 0 };
+    return face.top < OVER_TOP && exposed(eyePosition(over)) ? { ...p, peek: "over", tall } : null;
   }
 
   /** Where a placed enemy belongs while nothing is going on: their zone, or wherever they had got to on their route. */
@@ -1172,15 +1256,21 @@ export class AiDirector {
       return this.advance(u, b, patient, {});
     }
     if (stay) {
-      const post = order.kind === "go" ? this.postOf(u, order) : null;
+      const nook = this.restNook(u, b, order, order.kind === "go" ? this.postOf(u, order) : u, order.yaw);
+      const post = nook ?? (order.kind === "go" ? this.postOf(u, order) : null);
       const gap = post ? distance2d(u, post) : 0;
-      if (post && gap > (b.goal ? 0.8 : 1.6)) {
+      if (nook && gap < 1.5 && gap > NOOK_REACH) {
+        const yaw = b.lead ? headingTo(u, b.lead) : u.yaw;
+        return input(this.moveTo(u, b, nook, yaw), yaw, 0, Stance.Crouch, 0);
+      }
+      if (post && gap > (nook ? NOOK_REACH : b.goal ? 0.8 : 1.6)) {
         const quiet = this.isQuiet(u, order);
         const stance = quiet ? Stance.Crouch : Stance.Stand;
         return this.advance(u, b, post, { sprint: gap > 8 && !b.lead && !quiet, aim: b.lead !== null, stance });
       }
       b.goal = null;
       b.path = [];
+      if (nook) return this.restIn(u, b, nook);
       const yaw = b.lead ? headingTo(u, b.lead) : u.yaw;
       return input(STILL, yaw, 0, Stance.Crouch, b.lead ? Button.Aim : 0);
     }
@@ -1190,13 +1280,21 @@ export class AiDirector {
     const slot = FORMATION[mates.indexOf(u) % FORMATION.length];
     const sin = Math.sin(leader.yaw);
     const cos = Math.cos(leader.yaw);
-    const spot = {
+    const beside = {
       x: leader.x + slot.x * cos + slot.z * sin,
       z: leader.z - slot.x * sin + slot.z * cos,
     };
+    // Take cover along with the leader.
+    const nook = leader.covered && leader.speed < 0.5 ? this.restNook(u, b, order, beside, null) : null;
+    if (nook && distance2d(u, nook) < NOOK_REACH) {
+      b.goal = null;
+      b.path = [];
+      return this.restIn(u, b, nook);
+    }
+    const spot = nook ?? beside;
     const gap = distance2d(u, spot);
     const settled = b.goal === null;
-    if (gap > (settled ? 2.6 : 0.8)) {
+    if (gap > (nook ? NOOK_REACH : settled ? 2.6 : 0.8)) {
       // Creep along with a leader who is creeping.
       const quiet = this.isQuiet(u, order);
       const slow = gap < 2 || (quiet && gap < 9 && leader.speed <= STEALTH.creep);
@@ -1207,6 +1305,12 @@ export class AiDirector {
     // Cover different directions while waiting with the leader.
     const watch = b.lead ? headingTo(u, b.lead) : leader.yaw + slot.x * -0.22;
     return input(STILL, watch, 0, leader.stance, b.lead ? Button.Aim : 0);
+  }
+
+  /** Wait in cover. With an enemy about, look out for them now and then. */
+  private restIn(u: Unit, b: Brain, nook: Nook): Input {
+    if (b.lead) return this.waitInCover(u, b, nook, b.lead);
+    return tuckIn(u, input(STILL, u.yaw, 0, Stance.Crouch, 0), nook, true);
   }
 
   /** With no human leading, an AI squad pushes toward the nearest enemy. */
@@ -1314,10 +1418,27 @@ function paceOf(before: Unit | undefined, [, x, , z]: SoldierRow, dt: number): n
   return speed === 0 && before.speed < 0.3 ? 0 : (before.speed + speed) / 2;
 }
 
-function peekPose(cover: CoverSpot, hide: boolean): { stance: StanceId; buttons: number } {
-  if (cover.peek === "stand") return { stance: hide ? Stance.Crouch : Stance.Stand, buttons: 0 };
-  const side = cover.peek === -1 ? Button.LeftShoulder : 0;
-  return { stance: Stance.Crouch, buttons: side | (hide ? 0 : Button.Lean) };
+/** Do something from cover: out in the open to look and shoot, or down behind it. */
+function tuckIn(u: Unit, act: Input, nook: Nook, down: boolean): Input {
+  const side = nook.peek === "over" ? 0 : Button.Lean | (nook.peek === -1 ? Button.LeftShoulder : 0);
+  // Shuffle along to the exact spot.
+  const gap = distance2d(u, nook);
+  const off = angleDelta(act.yaw, headingTo(u, nook));
+  const pace = Math.min(1, gap / 0.5);
+  const kept = act.buttons & (down ? ~(Button.Aim | Button.Fire) : -1);
+  return {
+    ...act,
+    ...(gap > 0.12 ? { mx: -Math.sin(off) * pace, mz: Math.cos(off) * pace } : STILL),
+    stance: nook.tall ? Stance.Stand : Stance.Crouch,
+    buttons: kept | Button.Cover | (down ? side & ~Button.Lean : side),
+  };
+}
+
+/** Whether a solid stands between two points. */
+function blocks(s: CoverSolid, from: Vec3, to: Vec3): boolean {
+  const [dx, dy, dz] = [to.x - from.x, to.y - from.y, to.z - from.z];
+  const len = Math.hypot(dx, dy, dz) || 1e-9;
+  return s.ray(from, { x: dx / len, y: dy / len, z: dz / len }, len) < len;
 }
 
 /** How close a shot came to someone, seen from above. */

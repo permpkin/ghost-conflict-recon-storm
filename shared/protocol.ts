@@ -134,14 +134,14 @@ export interface Me {
 
 /**
  * [id, x, y, z, yaw, pitch, stance, life, buttons, hp, controller, reloading, useProgress,
- *  lean, twist, tilt, stagger, knock, fall, coverX, coverZ, seen, dive, seconds into the dive]
+ *  lean, twist, tilt, stagger, knock, fall, coverX, coverZ, seen, dive, seconds into the dive, rise]
  * When `seen` is 0 our side can't see this enemy, or they aren't on the map, and everything except id, life and controller is blank.
  */
 export type SoldierRow = [
   number, number, number, number, number, number,
   StanceId, LifeId, number, number, number, 0 | 1, number,
   number, number, number, number, number, number, number, number, 0 | 1,
-  DiveKind, number,
+  DiveKind, number, number,
 ];
 
 /** Rough direction in eighths of a turn and distance in metres of an enemy nearby but out of sight. */
