@@ -38,11 +38,11 @@ h2 { margin: 14px 0 8px; font-size: 14px; font-weight: 600; color: var(--glow); 
 
 main { grid-area: board; position: relative; min-width: 0; }
 #artboard { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+#legend { position: absolute; left: 12px; top: 8px; margin: 0; pointer-events: none; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
 #hint { position: absolute; left: 12px; right: 12px; bottom: 10px; margin: 0; pointer-events: none; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
 
 aside { grid-area: side; overflow-y: auto; border-left: 1px solid var(--line); }
 aside section { padding: 0 14px 6px; }
-#preview { display: block; width: 100%; aspect-ratio: 4 / 3; cursor: grab; }
 #problems { background: #3a1d17; padding-bottom: 10px; }
 #problems h2 { padding-top: 10px; margin-top: 0; color: var(--bad); }
 #problems ul { margin: 0; padding-left: 18px; }
@@ -51,10 +51,17 @@ aside section { padding: 0 14px 6px; }
 .field input[type="range"] { width: 100%; padding: 0; accent-color: var(--warn); }
 .field select { grid-column: 2 / -1; padding: 4px 8px; }
 .field output { text-align: right; font-variant-numeric: tabular-nums; }
+.field span { grid-column: 2 / -1; display: flex; align-items: center; gap: 8px; }
+.field input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var(--warn); }
+.note { margin: 2px 0 8px 106px; color: var(--glow); }
 .row { display: flex; gap: 8px; margin: 8px 0; }
 
 dialog { width: min(520px, 92vw); max-height: 80vh; background: var(--panel); color: inherit; border: 1px solid var(--line); padding: 6px 20px 18px; }
 dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+#view { width: 94vw; max-width: none; height: 92vh; max-height: none; padding: 0; }
+#view[open] { display: flex; flex-direction: column; }
+#scene { flex: 1; min-height: 0; width: 100%; display: block; cursor: grab; }
+#view form { display: flex; align-items: center; gap: 14px; padding: 8px 14px; }
 dialog ul { list-style: none; margin: 0; padding: 0; }
 dialog li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 dialog li button:first-child { flex: 1; text-align: left; }

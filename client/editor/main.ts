@@ -2,8 +2,8 @@ import {
   isFoliage, ITEM_KINDS, type ItemKind, ITEMS, type ItemSpec, type MapItem, usualItem,
 } from "../../shared/items";
 import { KIT_KINDS, KITS } from "../../shared/kits";
-import { type Biome, BIOMES, type EnemyZone, type Route, type Spawn, type VehicleSpawn, type WaveEntry } from "../../shared/map";
-import { buildMap, mapProblems } from "../../shared/map-build";
+import { type Biome, BIOMES, type EnemyZone, type Route, type Spawn, type VehicleSpawn, type WaveEntry, terrainHeight } from "../../shared/map";
+import { buildMap } from "../../shared/map-build";
 import { cleanMapName, LIMITS, MAP_SIZES, type MapFile, type MapSize, MAX_ENEMIES, parseMapFile, WHITE } from "../../shared/map-file";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../../shared/maps";
 import { ApiError } from "../api";
@@ -12,7 +12,8 @@ import { Artboard } from "./artboard";
 import { VEHICLES } from "../../shared/vehicle";
 import { type Brush, dab } from "./brush";
 import { blankMap, MapDocument, type Ref, round, type Traveller } from "./document";
-import { Preview } from "./preview";
+import { contourGap } from "./topo";
+import type { Viewer } from "./viewer";
 
 type Tool =
   | { type: "select" }
@@ -33,7 +34,7 @@ function find<T extends HTMLElement>(id: string): T {
 
 const DRAFT = "mapDraft";
 const BRUSH_LABELS: Record<Brush, string> = {
-  raise: "Raise", lower: "Lower", smooth: "Smooth", level: "Level", paint: "Paint grey", roughen: "Roughen",
+  raise: "Raise", lower: "Lower", smooth: "Smooth", level: "Level", paint: "Set height", roughen: "Roughen",
 };
 const BIOME_LABELS: Record<Biome, string> = { desert: "Desert", forest: "Forest", swamp: "Swamp", city: "City" };
 
@@ -41,7 +42,7 @@ const BIOME_LABELS: Record<Biome, string> = { desert: "Desert", forest: "Forest"
 
 let tool: Tool = { type: "brush", brush: "raise" };
 let selected: Ref | null = null;
-const brush = { radius: 14, strength: 40, grey: 40 };
+const brush = { radius: 14, strength: 40, height: 40 };
 /** What the next placed object looks like. Remembers the last settings for each kind. */
 const nextItem = new Map<ItemKind, MapItem>();
 const nextZone: EnemyZone = { x: 0, z: 0, radius: 12, count: 4 };
@@ -57,7 +58,6 @@ const itemFor = (kind: ItemKind): MapItem => {
   return o;
 };
 
-const preview = new Preview(find("preview"));
 let refreshTimer = 0;
 const status = find("status");
 
@@ -79,27 +79,53 @@ function refresh(): void {
   if (drawing && (drawing.index === null || !doc.body.routes[drawing.index])) drawing = null;
   // The last complaint may no longer be true.
   if (status.classList.contains("bad")) say("");
-  board.refreshTerrain();
-  draw();
+  redraw();
   drawSettings();
   drawMapSettings();
   find<HTMLButtonElement>("undo").disabled = !doc.canUndo;
   find<HTMLButtonElement>("redo").disabled = !doc.canRedo;
-  scheduleRebuild();
+  scheduleCheck();
 }
 
-function scheduleRebuild(): void {
+function scheduleCheck(): void {
   clearTimeout(refreshTimer);
-  refreshTimer = window.setTimeout(rebuild, 300);
+  refreshTimer = window.setTimeout(keepAndCheck, 300);
 }
 
-function rebuild(): void {
+function keepAndCheck(): void {
   const file = doc.toFile();
   localStorage.setItem(DRAFT, JSON.stringify({ file, id: doc.id }));
-  const problems = mapProblems(file);
-  showProblems(problems);
-  // Too many overlapping walls could freeze the page, just as they would the server.
-  if (!problems.some((p) => p.startsWith("There are too many"))) preview.show(buildMap(file));
+  const answer = findProblems(file);
+  const id = checks;
+  answer.then((problems) => {
+    // Only the newest answer still fits the map.
+    if (id === checks) showProblems(problems);
+  }, checkFailed);
+}
+
+const checker = new Worker(new URL("./check.ts", import.meta.url), { type: "module" });
+let checks = 0;
+
+/** What makes a map unplayable. */
+const findProblems = (file: MapFile) =>
+  new Promise<string[]>((resolve, reject) => {
+    const id = ++checks;
+    const done = new AbortController();
+    checker.addEventListener("message", ({ data }: MessageEvent<{ id: number; problems: string[] }>) => {
+      if (data.id !== id) return;
+      done.abort();
+      resolve(data.problems);
+    }, done);
+    checker.addEventListener("error", (e) => {
+      done.abort();
+      reject(new Error(e.message));
+    }, done);
+    checker.postMessage({ id, file });
+  });
+
+function checkFailed(error: unknown): void {
+  console.error("Map check failed", error);
+  say("Couldn't check this map for problems", true);
 }
 
 function showProblems(problems: string[]): void {
@@ -116,7 +142,24 @@ function showProblems(problems: string[]): void {
 
 // -- Artboard ---------------------------------------------------------------------
 
+let drawQueued = false;
+
+/** Update the picture once before the next frame, however often this is called. */
 function draw(): void {
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(drawNow);
+}
+
+/** Like `draw`, after the map itself changed. */
+function redraw(): void {
+  board.groundChanged();
+  board.thingsChanged();
+  draw();
+}
+
+function drawNow(): void {
+  drawQueued = false;
   board.draw(selected, pointer && { ...pointer, brush: tool.type === "brush" ? brush.radius : null, ghost: ghost(pointer) });
   find("hint").textContent = hint();
 }
@@ -277,7 +320,7 @@ board.canvas.addEventListener("pointerdown", (e) => {
   }
   if (tool.type === "brush") {
     doc.begin();
-    drag = { kind: "stroke", from: p, target: tool.brush === "paint" ? (brush.grey / 100) * WHITE : doc.levelAt(p.x, p.z) };
+    drag = { kind: "stroke", from: p, target: tool.brush === "paint" ? (brush.height / 100) * WHITE : doc.levelAt(p.x, p.z) };
     lastDab = performance.now();
     requestAnimationFrame(stroke);
     return;
@@ -307,12 +350,14 @@ board.canvas.addEventListener("pointermove", (e) => {
       drag.moved = true;
     }
     doc.moveTo(selected, p.x + drag.grip.x, p.z + drag.grip.z);
+    board.thingsChanged();
   } else if (drag?.kind === "scatter" && Math.hypot(p.x - drag.from.x, p.z - drag.from.z) > 4.5 && inside(p)) {
     drag.from = p;
     const loose = () => (Math.random() - 0.5) * 3;
     const edge = doc.body.size / 2;
     const clampIn = (v: number) => Math.min(edge, Math.max(-edge, v));
     if (!place(clampIn(p.x + loose()), clampIn(p.z + loose()))) drag = null;
+    board.thingsChanged();
   }
   draw();
 });
@@ -348,16 +393,22 @@ function stroke(now: number): void {
   const dt = Math.min(0.05, Math.max(0, (now - lastDab) / 1000));
   lastDab = now;
   const half = doc.body.size / 2;
-  dab(doc.levels, doc.samples, {
-    brush: tool.brush,
-    x: (pointer.x + half) / 2,
-    z: (pointer.z + half) / 2,
-    radius: brush.radius / 2,
-    // Full strength moves the ground by about 25 metres per second.
-    amount: (dt * 25 * (brush.strength / 100)) / doc.body.relief,
-    target: drag.target ?? 0,
-  });
-  board.refreshTerrain();
+  // Fill the gap since the last frame, so quick strokes stay in one piece.
+  const { from } = drag;
+  const steps = Math.max(1, Math.ceil(Math.hypot(pointer.x - from.x, pointer.z - from.z) / (brush.radius / 3)));
+  for (let i = 1; i <= steps; i++) {
+    dab(doc.levels, doc.samples, {
+      brush: tool.brush,
+      x: (from.x + ((pointer.x - from.x) * i) / steps + half) / 2,
+      z: (from.z + ((pointer.z - from.z) * i) / steps + half) / 2,
+      radius: brush.radius / 2,
+      // Full strength moves the ground by about 25 metres per second.
+      amount: (dt * 25 * (brush.strength / 100)) / doc.body.relief / steps,
+      target: drag.target ?? 0,
+    });
+  }
+  drag.from = pointer;
+  board.groundChanged();
   draw();
   requestAnimationFrame(stroke);
 }
@@ -366,7 +417,8 @@ new ResizeObserver(() => {
   const { clientWidth: w, clientHeight: h } = board.canvas;
   board.canvas.width = Math.round(w * devicePixelRatio);
   board.canvas.height = Math.round(h * devicePixelRatio);
-  draw();
+  // Setting the size cleared the canvas, so don't wait for the next frame.
+  drawNow();
 }).observe(board.canvas);
 
 // -- Tools -------------------------------------------------------------------------
@@ -438,9 +490,9 @@ function slider({ label, value, min, max, step, show = String, set }: Slider, ed
     started = true;
     set(Number(input.value));
     out.textContent = show(Number(input.value));
-    board.refreshTerrain();
-    draw();
-    if (edits) scheduleRebuild();
+    if (!edits) return draw();
+    redraw();
+    scheduleCheck();
   });
   input.addEventListener("change", () => {
     started = false;
@@ -464,6 +516,21 @@ function picker<T extends string | number | undefined>(
     else draw();
   });
   root.append(label, input);
+  return root;
+}
+
+function checkbox(label: string, text: string, value: boolean, set: (v: boolean) => void): HTMLElement {
+  const root = document.createElement("label");
+  root.className = "field";
+  const input = Object.assign(document.createElement("input"), { type: "checkbox", checked: value });
+  input.addEventListener("change", () => {
+    doc.begin();
+    set(input.checked);
+    doc.changed();
+  });
+  const choice = document.createElement("span");
+  choice.append(input, text);
+  root.append(label, choice);
   return root;
 }
 
@@ -551,7 +618,7 @@ function drawSettings(): void {
     }
     if ("turn" in o || "yaw" in o) row.append(button("Turn", turnIt));
     if (selected.list !== "spawns") row.append(button("Remove", removeIt));
-    row.append(button("Show in 3D", () => preview.lookAt(o.x, doc.metresAt(o.x, o.z), o.z)));
+    row.append(button("Show in 3D", () => void show3d(o)));
     const travels = selected.list === "zones" || selected.list === "guards" || ("crew" in o && (o.crew ?? 0) > 0);
     const extra = travels ? [routeField(o as Traveller)] : [];
     if (travels) row.append(button("Draw a route", () => drawRouteFrom(o as Traveller)));
@@ -573,7 +640,7 @@ function drawSettings(): void {
       ];
       if (tool.brush === "paint") {
         const show = (v: number) => `${((v / 100) * doc.body.relief).toFixed(1)} m`;
-        fields.push(slider({ label: "Grey", value: brush.grey, min: 0, max: 100, step: 1, show, set: (v) => (brush.grey = v) }, false));
+        fields.push(slider({ label: "Height", value: brush.height, min: 0, max: 100, step: 1, show, set: (v) => (brush.height = v) }, false));
       }
       return title(`${BRUSH_LABELS[tool.brush]} brush`, ...fields);
     }
@@ -605,12 +672,24 @@ function drawMapSettings(): void {
     picker("Landscape", body.biome, BIOMES.map((b) => [b, BIOME_LABELS[b]] as const), (v) => (body.biome = v), true),
     slider({ label: "Time of day", value: body.hour, min: 0, max: 24, step: 0.5, show: clock, set: (v) => (body.hour = v) }, true),
     picker<MapSize>("Size", body.size, MAP_SIZES.map((s) => [s, `${s} × ${s} m`] as const), (v) => doc.resize(v), true),
-    slider({ label: "White is", value: body.relief, min: LIMITS.relief[0], max: LIMITS.relief[1], step: 1, show: metres, set: setRelief }, true),
-    picker("Water", wet ? 1 : 0, [[0, "None"], [1, "Flood the low ground"]], (v) => (body.water = v ? round(body.relief * 0.2, 1) : null), true),
+    slider({ label: "Highest", value: body.relief, min: LIMITS.relief[0], max: LIMITS.relief[1], step: 1, show: metres, set: setRelief }, true),
+    checkbox("Water", "Enable water", wet, (on) => (body.water = on ? doc.lowGround() : null)),
   ];
   if (wet) {
-    fields.push(slider({ label: "Water level", value: body.water!, min: 0, max: body.relief, step: 0.1, show: metres, set: (v) => (body.water = v) }, true));
+    const note = document.createElement("p");
+    note.className = "note";
+    const cover = () => (note.textContent = `${Math.round(doc.flooded() * 100)}% of the map is under water`);
+    cover();
+    fields.push(slider({
+      label: "Water level", value: body.water!, min: 0, max: body.relief, step: 0.1, show: metres,
+      set: (v) => {
+        body.water = v;
+        cover();
+      },
+    }, true), note);
   }
+  const gap = contourGap(body.relief);
+  find("legend").textContent = `Contour lines every ${gap} m, bold every ${gap * 5} m`;
   fill(find("map-settings"), fields);
 }
 
@@ -651,7 +730,7 @@ function removeIt(): void {
 }
 
 addEventListener("keydown", (e) => {
-  if (find<HTMLDialogElement>("library").open) return;
+  if (document.querySelector("dialog[open]")) return;
   const key = e.key.toLowerCase();
   const typing = e.target instanceof HTMLInputElement && e.target.type !== "range";
   if (typing) return;
@@ -693,10 +772,50 @@ function openFile(file: MapFile, id: string | null): void {
   board.resetView();
 }
 
+/** Check the map right away and list what is wrong. Null if the check itself failed. */
+async function checked(file: MapFile): Promise<string[] | null> {
+  clearTimeout(refreshTimer);
+  try {
+    const problems = await findProblems(file);
+    showProblems(problems);
+    return problems;
+  } catch (error) {
+    checkFailed(error);
+    return null;
+  }
+}
+
+let viewer: Viewer | null = null;
+
+/** Build the map as the game draws it and open it on top, optionally close to one spot. */
+async function show3d(at?: { x: number; z: number }): Promise<void> {
+  say("Building the 3D view…");
+  const file = doc.toFile();
+  const problems = await checked(file);
+  if (!problems) return;
+  // Too many overlapping walls could freeze the page, just as they would the server.
+  if (problems.some((p) => p.startsWith("There are too many"))) return say("This map is too crowded to show in 3D", true);
+  const dialog = find<HTMLDialogElement>("view");
+  try {
+    viewer ??= new (await import("./viewer")).Viewer(find("scene"));
+    const map = buildMap(file);
+    dialog.showModal();
+    viewer.show(map);
+    if (at) viewer.lookAt(at.x, terrainHeight(map, at.x, at.z), at.z);
+    say("");
+  } catch (error) {
+    dialog.close();
+    console.error("3D view failed", error);
+    say("Couldn't open the 3D view", true);
+  }
+}
+find("view").addEventListener("close", () => viewer?.clear());
+find("view-3d").addEventListener("click", () => void show3d());
+
 async function save(): Promise<string | null> {
   const file = doc.toFile();
-  const problems = mapProblems(file);
-  showProblems(problems);
+  const problems = await checked(file);
+  if (!problems) return null;
   if (problems.length > 0) {
     say("Not saved yet. See the list on the right", true);
     return null;

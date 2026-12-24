@@ -143,6 +143,10 @@ export function mapProblems(file: MapFile): string[] {
     if (file.vehicles.slice(0, i).some((o) => Math.hypot(o.x - v.x, o.z - v.z) < 4)) out.push(`${name} is too close to another vehicle`);
   });
 
+  map.crates.forEach((c, i) => {
+    if (waterDepth(map, c.x, c.z) > MAX_WADE / 2) out.push(`Supply crate ${i + 1} is in deep water`);
+  });
+
   if (starts[0]) {
     const reachable = new NavGrid(map).reachable(file.spawns[0]);
     const cutOff = "can't be reached on foot from the team 1 start";

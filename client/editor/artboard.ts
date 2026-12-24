@@ -1,10 +1,10 @@
 import { footprint, isBuilding, isFoliage, isTree, type MapItem } from "../../shared/items";
 import type { Route, WaveEntry } from "../../shared/map";
-import { WHITE } from "../../shared/map-file";
 import { clamp, headingTo } from "../../shared/math";
 import { SQUAD_SPACING } from "../../shared/soldier";
 import { joinRoute } from "../../shared/route";
 import type { MapDocument, Ref } from "./document";
+import { Topo } from "./topo";
 
 const TEAM = ["#6fb7e0", "#e08a5b"];
 const ENEMY = "#e2543a";
@@ -29,10 +29,19 @@ export interface Cursor {
   ghost: ((g: CanvasRenderingContext2D) => void) | null;
 }
 
-/** The greyscale map seen from above, with everything placed on it. North is up. */
+const layer = () => document.createElement("canvas").getContext("2d")!;
+
+/**
+ * The map seen from above, with everything placed on it. North is up. The ground and the placed things are each
+ * kept as a picture, so following the pointer costs next to nothing.
+ */
 export class Artboard {
   private readonly g: CanvasRenderingContext2D;
-  private readonly grey = document.createElement("canvas");
+  private readonly topo = new Topo();
+  private readonly ground = layer();
+  private readonly things = layer();
+  private readonly stale = { survey: true, ground: true, things: true };
+  private view = "";
   private zoom = 1;
   private readonly centre = { x: 0, z: 0 };
 
@@ -80,33 +89,54 @@ export class Artboard {
     this.centre.x = this.centre.z = 0;
   }
 
-  /** Redraw the greyscale picture after the terrain or water changed. */
-  refreshTerrain(): void {
-    const { samples: n, levels, body } = this.doc;
-    this.grey.width = this.grey.height = n;
-    const g = this.grey.getContext("2d")!;
-    const image = g.createImageData(n, n);
-    const wet = body.water === null ? -1 : (body.water / body.relief) * WHITE;
-    levels.forEach((v, i) => {
-      const grey = v >> 8;
-      image.data.set(v < wet ? [grey * 0.45, grey * 0.6 + 30, grey * 0.6 + 75, 255] : [grey, grey, grey, 255], i * 4);
-    });
-    g.putImageData(image, 0, 0);
+  /** The terrain or water changed. */
+  groundChanged(): void {
+    this.stale.survey = this.stale.ground = true;
+  }
+
+  /** Something placed on the map changed. */
+  thingsChanged(): void {
+    this.stale.things = true;
+  }
+
+  /** Clear a canvas and make one unit on it one metre. Returns metres per screen pixel. */
+  private aim(g: CanvasRenderingContext2D): number {
+    const { width, height } = this.canvas;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, width, height);
+    const { scale, centre } = this;
+    g.setTransform(scale, 0, 0, scale, width / 2 - centre.x * scale, height / 2 - centre.z * scale);
+    return devicePixelRatio / scale;
   }
 
   draw(selected: Ref | null, cursor: Cursor | null): void {
-    const { g, canvas, doc, scale } = this;
-    const { size, items, zones, guards, spawns, vehicles, routes, stands, entries } = doc.body;
+    const { g, canvas, stale, topo, ground, things } = this;
+    const { width, height } = canvas;
+    if (width === 0 || height === 0) return;
+    const view = [width, height, this.scale, this.centre.x, this.centre.z].join();
+    if (view !== this.view) {
+      this.view = view;
+      stale.ground = stale.things = true;
+      for (const { canvas: c } of [ground, things]) if (c.width !== width || c.height !== height) Object.assign(c, { width, height });
+    }
+    if (stale.survey) topo.update(this.doc);
+    if (stale.ground) topo.draw(ground, this.doc.body.size, this.aim(ground));
+    if (stale.things) this.drawThings(things, this.aim(things));
+    stale.survey = stale.ground = stale.things = false;
+
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.fillStyle = "#0b151c";
-    g.fillRect(0, 0, canvas.width, canvas.height);
-    // From here on, one unit is one metre.
-    g.setTransform(scale, 0, 0, scale, canvas.width / 2 - this.centre.x * scale, canvas.height / 2 - this.centre.z * scale);
-    const px = devicePixelRatio / scale;
-    g.imageSmoothingQuality = "high";
-    // Each sample is the middle of a two-metre pixel.
-    g.drawImage(this.grey, -size / 2 - 1, -size / 2 - 1, size + 2, size + 2);
+    g.fillRect(0, 0, width, height);
+    g.drawImage(ground.canvas, 0, 0);
+    g.drawImage(things.canvas, 0, 0);
+    const { scale, centre } = this;
+    g.setTransform(scale, 0, 0, scale, width / 2 - centre.x * scale, height / 2 - centre.z * scale);
+    this.drawMarks(g, selected, cursor, devicePixelRatio / scale);
+  }
 
+  private drawThings(g: CanvasRenderingContext2D, px: number): void {
+    const { doc } = this;
+    const { items, zones, guards, spawns, vehicles, routes, stands, entries } = doc.body;
     for (const o of items) if (o.kind === "road") drawItem(g, o, px);
     for (const o of items) if (o.kind !== "road") drawItem(g, o, px);
     vehicles.forEach((v) => drawVehicle(g, v.kind, v.x, v.z, v.yaw, v.crew ? ENEMY : TEAM[v.team], px));
@@ -134,7 +164,11 @@ export class Artboard {
     }
     g.setLineDash([]);
     routes.forEach((r, i) => drawRoute(g, r, `Route ${i + 1}`, px));
+  }
 
+  /** The selection, the brush and what a click would place. */
+  private drawMarks(g: CanvasRenderingContext2D, selected: Ref | null, cursor: Cursor | null, px: number): void {
+    const { doc } = this;
     const o = selected && doc.get(selected);
     if (o) {
       g.strokeStyle = PICKED;

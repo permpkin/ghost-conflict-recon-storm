@@ -8,8 +8,8 @@ import { buildScene, disposeScene, moveSun } from "../scene";
 import { SceneryView } from "../scenery-view";
 import { VehicleView } from "../vehicle-view";
 
-/** The map as the game draws it, seen from a camera you can swing around. */
-export class Preview {
+/** The map as the game draws it, seen from a camera you can swing around. Built only when asked for. */
+export class Viewer {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly camera = new THREE.PerspectiveCamera(50, 1, 0.5, 900);
   private readonly controls: OrbitControls;
@@ -29,11 +29,16 @@ export class Preview {
     new ResizeObserver(() => this.draw()).observe(canvas);
   }
 
+  /** Free everything that was built. */
+  clear(): void {
+    if (!this.stage) return;
+    this.stage.view.physics.dispose();
+    disposeScene(this.stage.scene);
+    this.stage = null;
+  }
+
   show(map: GameMap): void {
-    if (this.stage) {
-      this.stage.view.physics.dispose();
-      disposeScene(this.stage.scene);
-    }
+    this.clear();
     const { scene, sun } = buildScene(map);
     const view = new SceneryView(scene, new Scenery(map));
     // The game's fog would hide the ground from up here.
