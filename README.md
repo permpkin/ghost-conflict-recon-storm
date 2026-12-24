@@ -148,6 +148,20 @@ crashes, damage and explosions.
   explosions break windows too. Nothing is repaired until the next round.
 - Hulls call `world.ram()` on contact. The driver's browser predicts the same crash with `scenery.wouldBreak()`.
 
+## Supply crates and guns
+
+Green crates with hazard stripes sit in enemy areas and hold two kits each. G takes a kit, G again sets it up where
+the yellow outline shows, and whoever sets it up is on the gun. G leaves it, and holding R packs it up again.
+
+- **Kits:** `shared/kits.ts` lists them and all their numbers. The machine gun covers an arc behind a shield. The
+  mortar needs open sky, and looking up or down sets how far it fires.
+- **Guns are manned, not automatic.** Anyone can use, take over or destroy one, enemies included. `shared/ai.ts`
+  picks posts for AI soldiers, who only man guns that are already set up.
+- **On the server:** `shared/arsenal.ts` owns crates, kits and guns. Every snapshot carries them all in `k`, so
+  late joiners need nothing extra. `world.arsenal.restock()` refills the crates during a round.
+- **A new kind of kit** needs an entry in `KITS`, a model in `client/kit-models.ts` and a sound in
+  `client/sound.ts`. The editor, prompts and AI read the rest from `KITS`.
+
 ## Destruction
 
 - **What breaks:** `shared/scenery.ts` divides walls, roofs, fences, sandbags and trees into cells. The
