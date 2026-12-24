@@ -142,9 +142,12 @@ draws it. Work in progress is kept in the browser until you save.
   animation. The dead stop being simulated once still, until a blast, a vehicle or a breaking wall disturbs them.
 - **Grenades:** `shared/grenade.ts` holds the fuse, blast, throw strength and bounces. The server flies each
   grenade, and the client draws its aiming arc with the same function.
-- **Orders:** `client/orders.ts` handles follow, hold and "Go here!" markers. Each AI
+- **Orders:** `client/orders.ts` handles them. Tapping F sends teammates to a "Go here!" marker, and holding it
+  toggles follow and hold. B or a wheel click then adds which way to watch, or picks the next seat. Each AI
   teammate keeps their own marker until their order changes. People only see markers, for 20 seconds.
-  A marker can also say which way to watch. AI then turns away only for someone nearby who shoots at it.
+  Players who go down stay with that soldier, on a "You died" screen, until they switch or are brought back.
+  Orders outlast switching soldiers. The one a player leaves goes back to the order they had, or else holds their
+  position, gun or seat. Moving them for half a second ends the old order. AI told to watch one way turns away only for someone nearby who shoots at it.
   Pointed at a mounted gun or a vehicle, it sends them to man it or to take a seat (`client/stations.ts` finds what is
   under the reticle, `shared/world.ts` decides who goes). "Go here!" makes a teammate at the wheel drive there, with
   everyone aboard. Mortar crews shell enemies that anyone on the squad can see.

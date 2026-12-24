@@ -288,6 +288,8 @@ export type ClientMessage =
   | { t: "switch"; id: number }
   | { t: "order"; order: "follow" | "hold"; to: number | null }
   | { t: "mark"; x: number; y: number; z: number; to: number | null; yaw: number | null; station: Station | null }
+  /** Which way soldiers sent somewhere should watch from there: toward this point. */
+  | { t: "face"; x: number; z: number; to: number | null }
   | { t: "team"; team: Team }
   /** Vote to remove a player. */
   | { t: "remove"; id: number }
@@ -404,6 +406,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         ? { t: "mark", x: m.x, y: m.y, z: m.z, to: m.to, yaw: m.yaw, station }
         : null;
     }
+    case "face":
+      return isPosition(m.x) && isPosition(m.z) && isRecipient(m.to) ? { t: "face", x: m.x, z: m.z, to: m.to } : null;
     case "team":
       return m.team === 0 || m.team === 1 ? { t: "team", team: m.team } : null;
     case "remove":

@@ -263,6 +263,10 @@ export class Connection {
     this.send({ t: "order", order, to });
   }
 
+  setFacing(at: { x: number; z: number }, to: number | null): void {
+    this.send({ t: "face", x: round(at.x, 2), z: round(at.z, 2), to });
+  }
+
   placeMark(at: { x: number; y: number; z: number }, to: number | null, yaw: number | null, station: Station | null): void {
     this.send({ t: "mark", x: round(at.x, 2), y: round(at.y, 2), z: round(at.z, 2), to, yaw: yaw && round(yaw, 2), station });
   }

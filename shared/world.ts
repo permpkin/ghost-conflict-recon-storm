@@ -112,6 +112,10 @@ const MARK_TICKS = 20 * TICK_RATE;
 const MARK_MARGIN = 6;
 /** A whole team told to man one gun also takes others this close to it. */
 const GUN_GROUP = 12;
+/** Points nearer than this to a marker say nothing about a direction. */
+const MIN_FACING = 0.7;
+/** Moving a soldier for longer than this ends the order they had. Less happens while switching through the squad. */
+const STEER_TICKS = TICK_RATE / 2;
 
 const SQUAD_NAMES = [
   ["Mercer", "Boone", "Reyes", "Hale"],
@@ -147,6 +151,10 @@ export interface Soldier {
   useProgress: number;
   /** Standing order, used while AI steers this soldier. */
   order: Command;
+  /** The order they had when a player took over. It goes on when that player leaves without having moved them. */
+  paused: Command | null;
+  /** Ticks the player steering them has been moving them for. */
+  steered: number;
   aiInput: Input | null;
   aiInputTick: number;
   /** Tick of the last shot, which gives a hiding soldier away. */
@@ -372,12 +380,33 @@ export class World {
     const p = this.players.get(playerId);
     const s = this.soldiers[soldierId];
     if (!p || !s || s.team !== p.team || s.controller !== NOBODY || s.life !== Life.Active) return false;
+    if (p.soldier !== null) this.leaveBehind(this.soldiers[p.soldier], p, s);
     this.release(p);
     s.controller = p.id;
     s.aiInput = null;
+    s.paused = s.order;
+    s.steered = 0;
     s.order = followOrder(p.id);
     p.soldier = s.id;
     return true;
+  }
+
+  /** The soldier a player switches away from carries on with the order they had, or else stays put. */
+  private leaveBehind(s: Soldier, p: Player, next: Soldier): void {
+    // Whoever goes down catches up with the squad once revived.
+    if (s.life !== Life.Active) return;
+    const ride = this.fleet.rideOf(s.id);
+    const gun = this.arsenal.gunOf(s.id);
+    if (s.paused) return;
+    if (gun) s.order = { ...followOrder(p.id), kind: "man", on: gun.id };
+    else if (ride) this.fleet.keepAboard(s, p.id);
+    else s.order = { ...followOrder(p.id), kind: "hold" };
+    if (!ride || ride.vehicle.seats.includes(next.id)) return;
+    // Those who got in with the player wait in the vehicle too.
+    for (const id of ride.vehicle.seats) {
+      const mate = id === null || id === s.id ? null : this.soldiers[id];
+      if (mate?.controller === NOBODY && mate.order.kind === "follow") this.fleet.keepAboard(mate, p.id);
+    }
   }
 
   /** AI teammates an order from this player reaches. */
@@ -429,6 +458,18 @@ export class World {
     this.marks = this.marks.filter((m) => m.by !== p.id || (to !== null && (person === null || m.person !== person)));
     this.addMark(p, { to: sent.map((s) => s.id), x, y, z, yaw, station: null, order, person, all: to === null });
     this.dropFinishedMarks();
+  }
+
+  /** Have soldiers who were sent to a spot or a gun watch toward a point from there. */
+  setFacing(playerId: number, at: { x: number; z: number }, to: number | null): void {
+    const p = this.players.get(playerId);
+    if (!p) return;
+    for (const s of this.recipients(p, to)) {
+      const { order } = s;
+      if ((order.kind !== "go" && order.kind !== "man") || distance2d(order, at) < MIN_FACING || this.fleet.rideOf(s.id)) continue;
+      order.yaw = round(headingTo(order, at), 2);
+      for (const m of this.marks) if (m.order === order) m.yaw = order.yaw;
+    }
   }
 
   private addMark(p: Player, mark: Omit<PlacedMark, "id" | "by" | "team" | "until">): void {
@@ -529,7 +570,10 @@ export class World {
   private dropFinishedMarks(): void {
     this.marks = this.marks.filter((m) => {
       if (!this.players.has(m.by)) return false;
-      m.to = m.to.filter((id) => this.soldiers[id].order === m.order && this.soldiers[id].life !== Life.Dead);
+      m.to = m.to.filter((id) => {
+        const { order, paused, life } = this.soldiers[id];
+        return (order === m.order || paused === m.order) && life !== Life.Dead;
+      });
       return m.to.length > 0 || this.showsPeople(m);
     });
   }
@@ -544,16 +588,21 @@ export class World {
     if (p.soldier !== null) {
       const s = this.soldiers[p.soldier];
       s.controller = NOBODY;
+      if (s.paused) s.order = s.paused;
+      s.paused = null;
       s.useProgress = 0;
     }
     p.soldier = null;
   }
 
   private assignFreeSoldier(p: Player): void {
-    const free = this.soldiers.find(
-      (s) => s.team === p.team && s.life === Life.Active && s.controller === NOBODY,
-    );
-    if (free) this.switchSoldier(p.id, free.id);
+    const free = this.soldiers.filter((s) => s.team === p.team && s.life === Life.Active && s.controller === NOBODY);
+    // Leave those with something to do to it.
+    const next = free.find((s) => s.order.kind === "follow") ?? free[0];
+    if (!next) return;
+    this.switchSoldier(p.id, next.id);
+    // Nobody told this one to follow, so there is nothing to go back to.
+    if (next.paused?.kind === "follow") next.paused = null;
   }
 
   // -- AI host ---------------------------------------------------------------
@@ -681,6 +730,8 @@ export class World {
       controller: NOBODY,
       useProgress: 0,
       order: followOrder(NOBODY),
+      paused: null,
+      steered: 0,
       aiInput: null,
       aiInputTick: 0,
       firedAt: -Infinity,
@@ -772,6 +823,7 @@ export class World {
         const { x, z } = this.openSpot(start.x, start.z, 3);
         Object.assign(s.body, { x, z, y: terrainHeight(this.map, x, z) });
         s.order = followOrder(NOBODY);
+        s.paused = null;
         this.recruits.push(rosterEntry(s));
       } else if (s.life === Life.Downed) {
         s.body.stance = Stance.Crouch;
@@ -829,8 +881,8 @@ export class World {
     this.checkHost();
 
     for (const p of this.players.values()) {
-      const current = p.soldier === null ? null : this.soldiers[p.soldier];
-      if (!current || current.life !== Life.Active) this.assignFreeSoldier(p);
+      // Whoever goes down stays with that soldier until they choose another or are brought back.
+      if (p.soldier === null) this.assignFreeSoldier(p);
       this.stepPlayer(p);
     }
     for (const s of this.soldiers) {
@@ -895,7 +947,10 @@ export class World {
       p.ack = input.seq;
       const s = p.soldier === null ? null : this.soldiers[p.soldier];
       // Inputs still on their way from the last round would turn the soldier away from where the new one starts.
-      if (s?.life === Life.Active && view >= this.roundStartTick) this.applyInput(s, input, view);
+      if (s?.life !== Life.Active || view < this.roundStartTick) continue;
+      this.applyInput(s, input, view);
+      if (input.mx !== 0 || input.mz !== 0) s.steered++;
+      if (s.steered > STEER_TICKS || has(input.buttons, Button.Ride) || has(input.buttons, Button.Handbrake)) s.paused = null;
     }
   }
 
@@ -1373,9 +1428,10 @@ export class World {
   /** Markers meant for this player, plus their own. */
   marksFor(playerId: number): Mark[] {
     const p = this.players.get(playerId);
+    const waiting = (id: number) => this.soldiers[id].controller === NOBODY;
     return this.marks
-      .filter((m) => m.by === playerId || (m.team === p?.team && this.showsPeople(m) && (m.all || m.person === p.soldier)))
-      .map(({ id, by, to, person, x, y, z, yaw, station }) => ({ id, by, to: person === null ? to : [person], x, y, z, yaw, station }));
+      .filter((m) => (m.by === playerId && (m.to.length === 0 || m.to.some(waiting))) || (m.team === p?.team && this.showsPeople(m) && (m.all || m.person === p.soldier)))
+      .map(({ id, by, to, person, x, y, z, yaw, station }) => ({ id, by, to: person === null ? to.filter(waiting) : [person], x, y, z, yaw, station }));
   }
 
   ownState(playerId: number): OwnState | null {

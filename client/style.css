@@ -33,6 +33,14 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 #score { white-space: pre; text-align: center; font-variant-numeric: tabular-nums; }
 #link { text-align: right; color: var(--glow); }
 #feed { position: absolute; top: 40px; right: 18px; margin: 0; padding: 0; list-style: none; text-align: right; font-size: 14px; }
+#death {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: radial-gradient(rgb(60 6 4 / 0.55), rgb(24 2 2 / 0.88)); font-size: 22px; animation: death 0.8s ease-out;
+}
+#death b { font-size: 56px; font-weight: 600; color: #e8604a; }
+#death small { font-size: 16px; color: #d8b8b0; }
+#death:not([hidden]) ~ #orders { display: none; }
+@keyframes death { from { opacity: 0; } }
 #banner { position: absolute; top: 24%; width: 100%; text-align: center; font-size: 32px; }
 #orders { position: absolute; left: 16px; bottom: 116px; font-size: 14px; color: var(--order); }
 .tag { position: absolute; left: 0; top: 0; text-align: center; white-space: nowrap; font-size: 13px; color: var(--order); }

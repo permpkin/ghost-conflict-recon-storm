@@ -105,7 +105,7 @@ const controls = new Controls(canvas, {
     if (next && next[0] !== predictor.soldier) net.switchTo(next[0]);
   },
   orderKey: (state) => orders.key(state),
-  orderClick: () => orders.click(),
+  refineOrder: () => orders.refine(),
   scroll: (direction) => orders.scroll(direction),
   coverKey() {
     if (usesCover()) cover.press({ seq, ...controls.read() });
@@ -402,15 +402,18 @@ function playShot(id: number, at: THREE.Vector3, mounted = false): void {
 // -- Frame loop ------------------------------------------------------------------
 
 /** On foot, with the hands free to use cover. */
-const usesCover = () => predictor.body !== null && !predictor.ride && !predictor.post;
+const usesCover = () => predictor.body !== null && !isDown() && !predictor.ride && !predictor.post;
 
 /** Vehicles that stand still. */
 const parked = () => predictor.obstacles.filter((_, id) => speedOf(id) < 0.3).map((o) => ({ ...o, cover: vehicleCover(o.pose, o.kind) }));
 
 const carOk = (id: number | null) => id !== null && net?.latest?.v[id]?.[11] !== VehicleStatus.Wreck;
 
+/** Our soldier can't act. The player stays with them until they switch. */
+const isDown = () => predictor.soldier !== null && (net?.latest?.s[predictor.soldier]?.[7] ?? Life.Active) !== Life.Active;
+
 function tick(): void {
-  if (!net?.latest) return;
+  if (!net?.latest || isDown()) return;
   if (predictor.post) Object.assign(controls, limitAim(predictor.post.gun, controls.yaw, controls.pitch));
   const input = cover.steer({ seq: ++seq, ...controls.read() }, usesCover() ? predictor.body : null, predictor.covers);
   const s = predictor.soldier;
@@ -526,7 +529,11 @@ const sightLine = (body: Body) => ({
 /** Slow orbit for the menu and for players waiting on a revive. */
 function orbitCamera(x: number, y: number, z: number, now: number): void {
   const a = now / 9000;
-  camera.position.set(x + Math.sin(a) * 9, y + 4.5, z + Math.cos(a) * 9);
+  const from = { x, y: y + 1, z };
+  const out = { x: Math.sin(a) * 0.93, y: 0.36, z: Math.cos(a) * 0.93 };
+  const wall = raycastWorld(map, from, out, 9.75);
+  const p = pointAlong(from, out, wall ? Math.max(0.5, wall.t - 0.25) : 9.5);
+  camera.position.set(p.x, p.y, p.z);
   camera.lookAt(x, y + 1, z);
   cam.fov = BASE_FOV;
 }
@@ -541,7 +548,7 @@ function frame(now: number): void {
     tick();
   }
 
-  const own = predictor.view(owed / DT, dt);
+  const own = isDown() ? null : predictor.view(owed / DT, dt);
   const seen = net?.sample();
   states = seen?.soldiers ?? [];
   cars = seen?.cars ?? [];
@@ -613,7 +620,8 @@ function frame(now: number): void {
   } else if (alive) {
     placeCamera(own, gunIn(roster(mine)?.role ?? "assault", own.slot).aimFov, dt);
   } else {
-    const focus = states.find((s, i) => roster(i)?.team === myTeam() && s.life !== Life.Dead);
+    const mate = states.find((s, i) => roster(i)?.team === myTeam() && s.life !== Life.Dead);
+    const focus = mine === null ? mate : (states[mine] ?? mate);
     orbitCamera(focus?.x ?? 0, focus?.y ?? 6, focus?.z ?? 8, now);
   }
   if (camera.fov !== cam.fov) {
@@ -690,9 +698,8 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   const heard = own ? net.heard.map(([turn, d]) => heardSpot(own, turn, d)) : [];
   hud.drawThreat(own && { ...own, yaw: controls.yaw }, [...foes, ...heard]);
   hud.setStatus(waveLine() ?? `Enemies left: ${enemies}`, scoreLine(), `Room ${net.room}, ${net.players.length} online`);
-  hud.setBanner(
-    phase === "playing" ? (own ? waveBanner() : "You're down. Waiting for a revive") : roundBanner(team),
-  );
+  hud.setBanner(phase !== "playing" ? roundBanner(team) : own ? waveBanner() : "");
+  hud.setDeath(phase === "playing" && isDown() ? deathNotes() : null);
   board.update({ free: !controls.captured, held: controls.scoreboard });
   const danger = own && thrown.some(([, x, , z]) => Math.hypot(x - own.x, z - own.z) < GRENADE_BLAST.radius + 1);
   hud.setPrompt(danger ? "Grenade!" : promptFor(own, mine));
@@ -776,6 +783,16 @@ function roundBanner(team: Team): string {
   if (over && score[0] === score[1]) return "Match drawn";
   if (over) return score[team] > score[team === 0 ? 1 : 0] ? "Match won" : "Match lost";
   return phase === "draw" ? "Round drawn" : phase === `won${team}` ? "Round won" : "Round lost";
+}
+
+/** What someone whose soldier fell can do, and what might bring that soldier back. */
+function deathNotes(): { hint: string; note: string } {
+  const { s } = net!.latest!;
+  const standing = s.filter((r) => roster(r[0])?.team === myTeam() && r[7] === Life.Active);
+  const hint = standing.some((r) => r[10] === 0) ? "Tab to switch" : "Nobody left to switch to";
+  if (s[predictor.soldier!][7] === Life.Downed) return { hint, note: standing.length > 0 ? "A teammate can still revive you" : "" };
+  if (net!.mode === "coop") return { hint, note: "" };
+  return { hint, note: net!.mode === "waves" ? "Back up after this wave" : "Back up next round" };
 }
 
 function promptFor(own: Body | null, mine: number | null): string {

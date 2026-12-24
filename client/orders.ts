@@ -11,9 +11,11 @@ import type { SoldierState } from "./soldier-view";
 import { instruction, isManned, lobs, type Offer, offerInSight, placeOf, type Surroundings } from "./stations";
 import type { CarState } from "./vehicle-view";
 
-/** Shorter presses toggle follow and hold. Longer ones place a marker. */
-const HOLD_MS = 220;
+/** A longer press toggles follow and hold. Shorter ones send the squad to what is under the reticle. */
+const HOLD_MS = 300;
 const MARK_RANGE = 160;
+/** How long a new marker explains what else can be set. */
+const HINT_MS = 5000;
 /** How long the highlight stays over teammates after scrolling. */
 const SHOW_MS = 2500;
 /** A line to somewhere this close says nothing new. */
@@ -23,6 +25,11 @@ const PARKED_WITHIN = 5;
 /** One color per place in the squad, shared by names, markers and squad cards. */
 const MATE_COLORS = ["#6ec6ff", "#ff9ac1", "#c9a2ff", "#f2f5f7"];
 export const mateColor = (id: number) => MATE_COLORS[id % MATE_COLORS.length];
+
+interface Sight {
+  from: Vec3;
+  dir: Vec3;
+}
 
 interface Links {
   map: GameMap;
@@ -40,14 +47,11 @@ export class SquadOrders {
   private pick: number | null = null;
   private pressedAt: number | null = null;
   private pickedAt = -Infinity;
-  private aim: Vec3 | null = null;
-  /** The spot once it is clicked down. From then on the mouse picks which way to watch. */
-  private spot: Vec3 | null = null;
-  private facing: number | null = null;
-  /** The gun or vehicle under the reticle, or the gun that was clicked. */
+  /** The gun or vehicle under the reticle, and the spot on the ground when there is neither. */
   private offer: Offer | null = null;
-  /** How often the player clicked through the seats of the vehicle they point at. */
-  private seatPick = { car: -1, clicks: 0 };
+  private spot: Vec3 | null = null;
+  private sight: Sight | null = null;
+  private sentAt = -Infinity;
   private around: Surroundings = { cars: [], guns: [] };
   private readonly pins = new Map<string, Pin>();
   private readonly known = new Set<number>();
@@ -91,48 +95,88 @@ export class SquadOrders {
   key(state: "down" | "up" | "cancel"): void {
     if (state === "down") {
       this.pressedAt = performance.now();
-      this.spot = null;
-      this.offer = null;
-      this.seatPick = { car: -1, clicks: 0 };
       return;
     }
-    const net = this.links.net();
-    const held = this.marking;
-    const pressed = this.pressedAt !== null;
+    if (state === "up" && this.pressedAt !== null && !this.toggleIfHeld()) this.send();
     this.pressedAt = null;
-    if (state === "cancel" || !pressed || !net) return;
-    if (held) {
-      if (this.aim) net.placeMark(this.aim, this.pick, this.facing, this.station);
-      return;
-    }
-    const targets = this.pick === null ? this.mates() : [this.pick];
-    const ai = targets.filter((id) => net.latest?.s[id]?.[10] === 0);
-    net.setOrder(ai.some((id) => net.orderOf(id) === "follow") ? "hold" : "follow", this.pick);
-    this.pickedAt = performance.now();
   }
 
-  /** Fix the spot and go on to choose the direction, or pick the spot up again. On a vehicle, go to the next seat. */
-  click(): boolean {
-    if (this.pressedAt === null) return false;
-    if (this.offer?.kind === "ride") {
-      this.seatPick.clicks++;
-      return true;
-    }
-    // Nobody watches from behind a mortar.
-    if (this.offer && lobs(this.offer.on, this.around)) return true;
-    this.spot = this.spot ? null : this.aim;
+  /** Acts while the key is still down, and uses the press up so that letting go does nothing more. */
+  private toggleIfHeld(): boolean {
+    if (this.pressedAt === null || performance.now() - this.pressedAt < HOLD_MS) return false;
+    this.pressedAt = null;
+    const net = this.links.net();
+    if (!net) return true;
+    const ai = this.targets(net);
+    net.setOrder(ai.some((id) => net.orderOf(id) === "follow") ? "hold" : "follow", this.pick);
+    this.pickedAt = performance.now();
     return true;
   }
 
-  private get marking(): boolean {
-    return this.pressedAt !== null && performance.now() - this.pressedAt >= HOLD_MS;
+  /** The AI teammates an order goes to now. */
+  private targets(net: Connection): number[] {
+    return (this.pick === null ? this.mates() : [this.pick]).filter((id) => net.latest?.s[id]?.[10] === 0);
   }
 
-  /** What the marker being placed is on. Seats are only chosen for one soldier at a time. */
+  private send(): void {
+    const { station } = this;
+    const at = station ? placeOf(station, this.around) : this.spot;
+    if (!at) return;
+    this.links.net()?.placeMark(at, this.pick, null, station);
+    this.pickedAt = this.sentAt = performance.now();
+  }
+
+  /** Add to the orders already given: the next seat for someone sent to a vehicle, or else which way to watch. */
+  refine(): void {
+    const net = this.links.net();
+    if (!net) return;
+    if (this.pick !== null) {
+      const ride = this.seatOf(net, this.pick);
+      if (ride) {
+        const { on, seat } = ride;
+        const next = this.openSeats(on).find((s) => s > seat) ?? this.openSeats(on)[0];
+        const station: Station = { kind: "ride", on, seat: next };
+        const at = placeOf(station, this.around);
+        if (next === undefined || next === seat || !at) return;
+        net.placeMark(at, this.pick, null, station);
+        this.sentAt = performance.now();
+        return;
+      }
+    }
+    const { sight } = this;
+    if (sight) net.setFacing(this.spotOn(sight) ?? pointAlong(sight.from, sight.dir, MARK_RANGE), this.pick);
+  }
+
+  /** The vehicle and seat this soldier was sent to, or sits in. */
+  private seatOf(net: Connection, id: number): { on: number; seat: number } | null {
+    const row = net.orderRow(id);
+    if (!row || ORDERS[row[1]] !== "ride" || row[6] === null) return null;
+    const on = row[6];
+    const aboard = this.around.cars[on]?.seats.indexOf(id) ?? -1;
+    return { on, seat: aboard >= 0 ? aboard : (row[7] ?? -1) };
+  }
+
+  /** Seats that are empty or that AI teammates can be moved from. */
+  private openSeats(on: number): number[] {
+    return (this.around.cars[on]?.seats ?? []).flatMap((id, seat) => (id === null || this.isMate(id) ? [seat] : []));
+  }
+
+  private isFriend(id: number): boolean {
+    return this.links.net()?.roster[id]?.team === this.links.team();
+  }
+
+  private isMate(id: number): boolean {
+    return this.isFriend(id) && this.links.net()?.latest?.s[id]?.[10] === 0;
+  }
+
+  /** What a tap would send them to. Seats are only chosen for one soldier at a time. */
   private get station(): Station | null {
     const { offer } = this;
     if (offer?.kind !== "ride") return offer;
-    return { kind: "ride", on: offer.on, seat: this.pick === null ? null : offer.seats[this.seatPick.clicks % offer.seats.length] };
+    if (this.pick === null) return { kind: "ride", on: offer.on, seat: null };
+    const net = this.links.net();
+    const now = net && this.seatOf(net, this.pick);
+    return { kind: "ride", on: offer.on, seat: now && now.on === offer.on && now.seat >= 0 ? now.seat : offer.seats[0] };
   }
 
   /** The vehicle this soldier is driving. */
@@ -146,21 +190,21 @@ export class SquadOrders {
   }
 
   /** `sight` is the player's aim line, or null while they can't act. */
-  update(camera: THREE.PerspectiveCamera, sight: { from: Vec3; dir: Vec3 } | null, states: SoldierState[], cars: CarState[]): void {
+  update(camera: THREE.PerspectiveCamera, sight: Sight | null, states: SoldierState[], cars: CarState[]): void {
     const net = this.links.net();
     if (!net?.latest) return;
     this.around = { cars, guns: net.latest.k.guns };
     if (this.pick !== null && !this.mates().includes(this.pick)) this.pick = null;
     if (!sight) this.pressedAt = null;
-    if (!this.spot) this.offer = sight && this.marking ? this.offerOn(sight) : null;
-    if (this.offer?.kind === "ride" && this.offer.on !== this.seatPick.car) this.seatPick = { car: this.offer.on, clicks: 0 };
-    this.aim = sight && this.marking ? (this.spot ?? (this.station ? placeOf(this.station, this.around) : this.spotOn(sight))) : null;
-    this.facing = this.spot && sight ? this.facingFrom(this.spot, sight) : null;
-    const text = `Orders to: ${this.pickName()}`;
+    this.toggleIfHeld();
+    this.sight = sight;
+    this.offer = sight && this.offerOn(sight);
+    this.spot = sight && !this.offer ? this.spotOn(sight) : null;
+    const text = `Orders to: ${this.pickName()}${this.tapHint()}`;
     if (this.status.textContent !== text) this.status.textContent = text;
 
     const tags: Tag[] = [];
-    if (this.marking || performance.now() - this.pickedAt < SHOW_MS) {
+    if (performance.now() - this.pickedAt < SHOW_MS) {
       for (const id of this.mates()) {
         const s = states[id];
         if (!s || !this.isPicked(id)) continue;
@@ -182,13 +226,6 @@ export class SquadOrders {
       const metres = Math.round(camera.position.distanceTo(pin.group.position));
       tags.push({ key, at: { x: at.x, y: at.y + 1.75, z: at.z }, names, text: station ? instruction(station, this.around) : text, note: hint ?? `${metres} m`, kind });
     };
-    if (this.aim) {
-      const names = [this.pick === null ? { text: "All team" } : this.nameTag(this.pick)];
-      const drives = this.pick !== null && this.drivenBy(this.pick) !== undefined;
-      const { station } = this;
-      const text = drives ? "Drive here!" : undefined;
-      place("draft", this.aim, "draft", names, { yaw: drives ? null : this.facing, station, text, hint: this.hint(drives) });
-    }
     for (const mark of net.marks) this.showMark(mark, net.you, place);
     this.drawPaths(net, states);
     for (const [key, pin] of this.pins) {
@@ -199,58 +236,47 @@ export class SquadOrders {
     this.tags.show(tags, camera);
   }
 
-  private hint(drives: boolean): string | undefined {
-    if (this.offer?.kind === "ride") {
-      if (this.pick !== null) return this.offer.seats.length > 1 ? "Click for another seat" : undefined;
-      const free = this.around.cars[this.offer.on].seats.filter((id) => id === null).length;
-      return `${free} free ${free === 1 ? "seat" : "seats"}`;
-    }
-    if (drives) return undefined;
-    if (this.offer && lobs(this.offer.on, this.around)) return "Fires at enemies the squad can see";
-    if (!this.spot) return "Click to set which way to watch";
-    return this.facing === null ? "Point where to watch" : "Watch this way";
+  private tapHint(): string {
+    const { station } = this;
+    if (station) return `. F: ${instruction(station, this.around)}`;
+    if (!this.spot) return "";
+    return this.pick !== null && this.drivenBy(this.pick) !== undefined ? ". F: Drive here" : ". F: Go here";
   }
 
-  private offerOn(sight: { from: Vec3; dir: Vec3 }): Offer | null {
-    const net = this.links.net()!;
+  /** What else can be set, right after sending someone. */
+  private refineHint(station: Station | null, to: number[]): string | undefined {
+    if (performance.now() - this.sentAt > HINT_MS || to.length === 0 || !to.every((id) => this.isPicked(id))) return undefined;
+    if (station?.kind === "ride") return this.pick !== null && this.openSeats(station.on).length > 1 ? "B: another seat" : undefined;
+    if (station) return lobs(station.on, this.around) ? "Fires at enemies the squad can see" : "B: watch where you point";
+    return to.every((id) => this.drivenBy(id) !== undefined) ? undefined : "B: watch where you point";
+  }
+
+  private offerOn(sight: Sight): Offer | null {
     const reach = raycastWorld(this.links.map, sight.from, sight.dir, MARK_RANGE)?.t ?? MARK_RANGE;
-    const friend = (id: number) => net.roster[id]?.team === this.links.team();
-    return offerInSight(sight, reach, this.around, this.links.mine(), (id) => friend(id) && net.latest!.s[id][10] === 0, (id) => !friend(id));
+    return offerInSight(sight, reach, this.around, this.links.mine(), (id) => this.isMate(id), (id) => !this.isFriend(id));
   }
 
-  /** Where a teammate is on their way to, going by the marker being placed or else by their orders. */
-  private destination(net: Connection, id: number): { at: { x: number; z: number }; draft: boolean } | null {
-    // For a whole team the server decides who takes which seat or gun.
-    if (this.aim && this.isPicked(id) && (this.pick !== null || !this.offer)) return { at: this.aim, draft: true };
+  /** Where a teammate is on their way to, going by their orders. */
+  private destination(net: Connection, id: number): { x: number; z: number } | null {
     const row = net.orderRow(id);
     if (!row || row[2] !== net.you) return null;
     const [, kind, , x, z, , on, seat] = row;
-    if (ORDERS[kind] === "go") return { at: { x, z }, draft: false };
+    if (ORDERS[kind] === "go") return { x, z };
     if (on === null) return null;
     const station: Station = ORDERS[kind] === "man" ? { kind: "man", on } : { kind: "ride", on, seat };
-    const at = isManned(station, id, this.around) ? null : placeOf(station, this.around);
-    return at && { at, draft: false };
+    return isManned(station, id, this.around) ? null : placeOf(station, this.around);
   }
 
-  /** Lines from each teammate to where they are going, and to where the new marker would send them. */
+  /** Lines from each teammate to where they are going. */
   private drawPaths(net: Connection, states: SoldierState[]): void {
     for (const id of this.mates()) {
       const s = states[id];
       if (!s || net.latest?.s[id]?.[10] !== 0) continue;
       const to = this.destination(net, id);
       const drive = this.drivenBy(id);
-      if (!to || distance2d(s, to.at) < (drive === undefined ? ARRIVED : PARKED_WITHIN)) continue;
-      // Passengers go where their driver goes.
-      const car = this.around.cars.find((c) => c.seats.includes(id));
-      if (car && drive === undefined && to.draft && this.pick === null && car.seats[0] !== null) continue;
-      this.links.paths.draw(`mate${id}`, s, to.at, { color: mateColor(id), drive, faint: to.draft });
+      if (!to || distance2d(s, to) < (drive === undefined ? ARRIVED : PARKED_WITHIN)) continue;
+      this.links.paths.draw(`mate${id}`, s, to, { color: mateColor(id), drive });
     }
-  }
-
-  /** From the spot toward whatever is under the reticle. */
-  private facingFrom(spot: Vec3, sight: { from: Vec3; dir: Vec3 }): number | null {
-    const to = this.spotOn(sight) ?? pointAlong(sight.from, sight.dir, MARK_RANGE);
-    return distance2d(spot, to) < 0.7 ? null : Math.atan2(spot.x - to.x, spot.z - to.z);
   }
 
   private nameTag(id: number): Name {
@@ -265,7 +291,7 @@ export class SquadOrders {
     const at = station ? placeOf(station, this.around) : mark;
     if (!at || (station && mark.to.every((id) => isManned(station, id, this.around)))) return;
     const text = mark.to.length > 0 && mark.to.every((id) => this.drivenBy(id) !== undefined) ? "Drive here!" : undefined;
-    const say = { yaw: mark.yaw, station, text };
+    const say = { yaw: mark.yaw, station, text, hint: own ? this.refineHint(station, mark.to) : undefined };
     if (own) {
       // Everyone it was sent to may have new orders by now, while other people can still see it.
       const names = mark.to.length > 0 ? mark.to.map((id) => this.nameTag(id)) : [{ text: "Players" }];
@@ -276,7 +302,7 @@ export class SquadOrders {
     }
   }
 
-  private spotOn({ from, dir }: { from: Vec3; dir: Vec3 }): Vec3 | null {
+  private spotOn({ from, dir }: Sight): Vec3 | null {
     const hit = raycastWorld(this.links.map, from, dir, MARK_RANGE);
     if (!hit) return null;
     // On a wall, mark the ground in front of it.
@@ -285,7 +311,7 @@ export class SquadOrders {
   }
 }
 
-type Kind = "draft" | "sent" | "alert";
+type Kind = "sent" | "alert";
 interface Say {
   yaw: number | null;
   station: Station | null;
@@ -310,11 +336,12 @@ class Pin {
   private static readonly ring = new THREE.RingGeometry(0.5, 0.64, 28).rotateX(-Math.PI / 2);
   private static readonly pole = new THREE.CylinderGeometry(0.025, 0.025, 1.6, 5).translate(0, 0.8, 0);
   private static readonly pointer = arrow();
-  private static readonly colors = { draft: "#74e0a4", sent: "#74e0a4", alert: "#e8c530" };
+  private static readonly colors = { sent: "#74e0a4", alert: "#e8c530" };
   readonly group = new THREE.Group();
 
   private readonly material = new THREE.MeshBasicMaterial({
     transparent: true,
+    opacity: 0.95,
     side: THREE.DoubleSide,
     fog: false,
     // Slopes would otherwise swallow part of the ring.
@@ -337,7 +364,6 @@ class Pin {
     this.ring.visible = onGround;
     this.arrow.visible = yaw !== null;
     this.arrow.rotation.y = yaw ?? 0;
-    this.material.opacity = kind === "draft" ? 0.55 : 0.95;
     this.group.position.set(p.x, p.y + 0.06, p.z);
   }
 }

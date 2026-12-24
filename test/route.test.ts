@@ -201,6 +201,9 @@ describe("enemy crews", () => {
       // The moving jeep may have knocked the last one down. The same key would revive them.
       for (const s of w.soldiers) if (s.life === Life.Downed) s.life = Life.Dead;
       w.step();
+      if (w.soldiers[w.players.get(1)!.soldier!].life !== Life.Active) {
+        w.switchSoldier(1, w.soldiers.find((s) => s.team === 0 && s.life === Life.Active)!.id);
+      }
       const player = w.soldiers[w.players.get(1)!.soldier!];
       Object.assign(player.body, { x: car.state.x + 1.6, y: car.state.y, z: car.state.z, buttons: 0, knock: 0 });
       const input: Input = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, stance: 0, buttons: Button.Ride };

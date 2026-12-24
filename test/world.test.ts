@@ -358,15 +358,15 @@ describe("squads", () => {
     expect(body).toMatchObject({ slot: 0, ammo: left, stowedAmmo: pistol, reloading: 0 });
   });
 
-  it("downs squad members, moves the player on, and lets the medic revive", () => {
+  it("downs squad members, lets the player switch, and lets the medic revive", () => {
     const w = world();
     w.addPlayer(1, "A");
     const hurt = w.soldiers[0];
     hurt.life = Life.Downed;
     hurt.bleedOut = 9999;
     w.step();
-    expect(w.players.get(1)!.soldier).not.toBe(0);
-    w.switchSoldier(1, 3);
+    expect(w.players.get(1)!.soldier).toBe(0);
+    expect(w.switchSoldier(1, 3)).toBe(true);
     w.soldiers[3].body.x = hurt.body.x + 1;
     w.soldiers[3].body.z = hurt.body.z;
     for (let i = 1; i < 90; i++) {

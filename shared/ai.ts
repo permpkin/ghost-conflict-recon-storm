@@ -973,13 +973,13 @@ export class AiDirector {
   private isQuiet(u: Unit, order: Command): boolean {
     if (u.zone || this.now - this.foughtAt[u.team] < CALM_DOWN) return false;
     const leader = this.leaderOf(u, order.by);
-    return leader !== undefined && leader.stance !== Stance.Stand && !this.cars.some((c) => c.seats.includes(leader.id));
+    return leader?.life === Life.Active && leader.stance !== Stance.Stand && !this.cars.some((c) => c.seats.includes(leader.id));
   }
 
   /** Squad mates don't start the first fight of a round over a player's head, unless a placed enemy comes close. Waves are already on the attack. */
   private waitsForLeader(u: Unit, enemy: Unit, order: Command): boolean {
     if (!enemy.zone || enemy.wave || this.foughtAt[u.team] > -Infinity || distance2d(u, enemy) < FIRST_SHOT_RANGE) return false;
-    return this.leaderOf(u, order.by) !== undefined;
+    return this.leaderOf(u, order.by)?.life === Life.Active;
   }
 
   // -- Grenades --------------------------------------------------------------
@@ -1133,10 +1133,12 @@ export class AiDirector {
     return this.now < b.duckUntil;
   }
 
-  /** The person who last gave this soldier an order, or else any person on the team. */
+  /** The person who last gave this soldier an order, or else anyone on the team. Those still up come first. */
   private leaderOf(u: Unit, by: number): Unit | undefined {
-    const people = this.units.filter((o) => o.team === u.team && o.human !== 0 && o.life === Life.Active);
-    return people.find((o) => o.human === by) ?? people[0];
+    const people = this.units.filter((o) => o.team === u.team && o.human !== 0);
+    const up = people.filter((o) => o.life === Life.Active);
+    const pool = up.length > 0 ? up : people;
+    return pool.find((o) => o.human === by) ?? pool[0];
   }
 
   /** The marker itself, or each soldier's own spot around one they share, so they don't stand on each other. */

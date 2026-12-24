@@ -217,6 +217,132 @@ describe("orders to drive", () => {
   });
 });
 
+describe("switching soldiers", () => {
+  const kinds = (w: World) => w.soldiers.slice(0, 4).map((s) => s.order.kind);
+
+  it("keeps everyone's orders while the player goes through the whole squad", () => {
+    const { w, guns, jeep, run, send } = setup({ kits: ["turret"] });
+    send({ kind: "man", on: guns[0].id }, 1);
+    send({ kind: "ride", on: 0, seat: 2 }, 2);
+    w.placeMark(1, { x: 20, y: 5, z: 50 }, 3);
+    w.setFacing(1, { x: 60, z: 50 }, 3);
+    run(10);
+    const before = w.soldiers.slice(1, 4).map((s) => ({ ...s.order }));
+    expect(before[2].yaw).toBeCloseTo(-Math.PI / 2, 1);
+    for (const id of [1, 2, 3, 0, 1, 2, 3]) {
+      expect(w.switchSoldier(1, id)).toBe(true);
+      run(0.3);
+    }
+    // The marker isn't lost either, but the player steering that soldier doesn't need it.
+    expect(w.marksFor(1).flatMap((m) => m.to)).not.toContain(3);
+    w.switchSoldier(1, 0);
+    run(5);
+    expect(w.soldiers.slice(1, 4).map((s) => s.order)).toEqual(before);
+    expect(guns[0].gunner).toBe(1);
+    expect(jeep.seats[2]).toBe(2);
+    expect(distance2d(w.soldiers[3].body, { x: 20, z: 50 })).toBeLessThan(2);
+    expect(w.marksFor(1).flatMap((m) => m.to)).toContain(3);
+  });
+
+  it("leaves the player's soldier where they are, and ends an order once the player moves someone", () => {
+    const { w, me, run, act } = setup();
+    w.placeMark(1, { x: 20, y: 5, z: 50 }, 1);
+    w.switchSoldier(1, 1);
+    expect(kinds(w)[0]).toBe("hold");
+    for (let i = 0; i < 40; i++) act({ mz: 1, yaw: Math.PI });
+    w.switchSoldier(1, 2);
+    expect(kinds(w)).toEqual(["hold", "hold", "follow", "follow"]);
+    const spot = { ...me.body };
+    Object.assign(w.soldiers[2].body, { x: 50, z: 80 });
+    run(6);
+    expect(distance2d(me.body, spot)).toBeLessThan(2.5);
+    // Whoever was following still does.
+    expect(distance2d(w.soldiers[3].body, { x: 50, z: 80 })).toBeLessThan(40);
+  });
+
+  it("leaves a player's gun manned, and their vehicle with everyone in it", () => {
+    const { w, me, guns, jeep, run, press } = setup({ kits: ["turret"] });
+    Object.assign(me.body, { x: guns[0].x, z: guns[0].z + 1 });
+    press(Button.Ride);
+    w.switchSoldier(1, 1);
+    run(10);
+    expect(guns[0].gunner).toBe(0);
+    Object.assign(w.soldiers[1].body, { x: 8.5, z: 30 });
+    press(Button.Ride);
+    run(8);
+    const crew = [...jeep.seats];
+    expect(crew.filter((id) => id !== null)).toHaveLength(3);
+    w.switchSoldier(1, 0);
+    run(8);
+    expect(jeep.seats).toEqual(crew);
+    w.setOrder(1, "follow", null);
+    run(4);
+    expect(jeep.seats).toEqual([null, null, null, null]);
+  });
+
+  it("keeps orders when the player goes down, is revived, or others join, leave and take over the AI", () => {
+    const { w, me, run } = setup();
+    w.setOrder(1, "hold", 1);
+    w.placeMark(1, { x: 20, y: 5, z: 50 }, 2);
+    const orders = () => [w.soldiers[1].order, w.soldiers[2].order];
+    const before = orders();
+    me.life = Life.Downed;
+    me.bleedOut = 1e6;
+    run(0.2);
+    // The player stays with the fallen soldier, who gets up again under their control.
+    expect(w.players.get(1)!.soldier).toBe(0);
+    expect(orders()).toEqual(before);
+    me.life = Life.Active;
+    run(0.2);
+    expect(me.controller).toBe(1);
+    me.life = Life.Downed;
+    expect(w.switchSoldier(1, 3)).toBe(true);
+    me.life = Life.Active;
+    run(0.2);
+    expect(orders()).toEqual(before);
+    // Nobody left this one behind on purpose, so they catch up. Someone new gets them, as they have no orders.
+    expect(me.order.kind).toBe("follow");
+    w.addPlayer(2, "B");
+    expect(w.players.get(2)!.soldier).toBe(0);
+    w.removePlayer(1);
+    expect(w.hosts).toEqual([2, 2]);
+    expect(orders()).toEqual(before);
+    w.step();
+    expect(orders()).toEqual(before);
+  });
+});
+
+describe("while the player's soldier is down", () => {
+  it("has the squad revive them, and keep their orders meanwhile", () => {
+    const { w, me, run } = setup();
+    w.setOrder(1, "hold", 1);
+    const spot = { ...w.soldiers[1].body };
+    Object.assign(me.body, { x: 30, z: 50 });
+    run(0.2);
+    me.life = Life.Downed;
+    me.bleedOut = 1e6;
+    run(25, () => me.life === Life.Active);
+    expect(me.life).toBe(Life.Active);
+    expect(me.controller).toBe(1);
+    expect(distance2d(w.soldiers[1].body, spot)).toBeLessThan(2.5);
+  });
+
+  it("keeps the squad together when the player is dead, and ends the round once nobody stands", () => {
+    const { w, me, run } = setup();
+    w.setOrder(1, "hold", 1);
+    const spot = { ...w.soldiers[1].body };
+    me.life = Life.Dead;
+    run(10);
+    expect(w.players.get(1)!.soldier).toBe(0);
+    expect(distance2d(w.soldiers[1].body, spot)).toBeLessThan(2.5);
+    expect(distance2d(w.soldiers[2].body, me.body)).toBeLessThan(10);
+    for (const s of w.soldiers) if (s.team === 0) s.life = Life.Dead;
+    expect(w.switchSoldier(1, 1)).toBe(false);
+    run(0.2);
+    expect(w.phase).toBe("won1");
+  });
+});
+
 describe("finding a way", () => {
   it("goes around a thin fence that lies between two rows of cells", () => {
     const { w } = setup({ items: [{ ...usualItem("fence", 0, 0), w: 12 }] });
@@ -251,6 +377,12 @@ describe("order messages", () => {
     for (const bad of [undefined, 3, {}, { kind: "ride", on: 0 }, { kind: "man", on: -1 }, { kind: "ride", on: 0, seat: 0.5 }, { kind: "go", on: 1 }]) {
       expect(mark(bad)).toBeNull();
     }
+  });
+
+  it("refuses malformed directions", () => {
+    const face = (m: object) => parseClientMessage(JSON.stringify({ t: "face", x: 1, z: 2, to: null, ...m }));
+    expect(face({})).toEqual({ t: "face", x: 1, z: 2, to: null });
+    for (const bad of [{ x: "1" }, { z: 1e9 }, { to: -1 }]) expect(face(bad)).toBeNull();
   });
 
   it("ignores vehicles, seats and guns that don't exist", () => {

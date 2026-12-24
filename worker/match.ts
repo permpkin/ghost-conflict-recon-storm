@@ -195,6 +195,9 @@ export class Match extends DurableObject<Env> {
       case "mark":
         this.world.placeMark(c.id, m, m.to, m.yaw, m.station);
         break;
+      case "face":
+        this.world.setFacing(c.id, m, m.to);
+        break;
       case "team":
         if (!this.world.chooseTeam(c.id, m.team)) {
           this.send(ws, { t: "notice", text: "That side has no room for you right now" });

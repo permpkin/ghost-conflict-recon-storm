@@ -168,6 +168,17 @@ describe("wave mode", () => {
     expect(foe.firedAt).toBeLessThanOrEqual(0);
   }, 20_000);
 
+  it("gives a dead player their soldier back after the wave", () => {
+    const { w, run, beat, squad } = play(field());
+    run(WAVES.firstBreak + 1);
+    squad[0].life = Life.Dead;
+    run(1);
+    expect(w.players.get(1)!.soldier).toBe(0);
+    beat();
+    expect(squad[0]).toMatchObject({ life: Life.Active, controller: 1 });
+    expect(w.players.get(1)!.soldier).toBe(0);
+  }, 20_000);
+
   it("brings the squad back between waves and clears the bodies away", () => {
     const { w, run, beat, squad, enemies } = play(field(), { immortal: false });
     run(WAVES.firstBreak + 1);

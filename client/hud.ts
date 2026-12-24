@@ -23,6 +23,9 @@ export class Hud {
   private readonly root = find("hud");
   private readonly reticle = find("reticle");
   private readonly hitmark = find("hitmark");
+  private readonly death = find("death");
+  private readonly deathHint = find("death-hint");
+  private readonly deathNote = find("death-note");
   private readonly objective = find("objective");
   private readonly score = find("score");
   private readonly link = find("link");
@@ -156,6 +159,14 @@ export class Hud {
 
   setBanner(text: string): void {
     setText(this.banner, text);
+  }
+
+  /** Darken the screen for a player whose soldier fell. */
+  setDeath(notes: { hint: string; note: string } | null): void {
+    this.death.hidden = notes === null;
+    if (!notes) return;
+    setText(this.deathHint, notes.hint);
+    setText(this.deathNote, notes.note);
   }
 
   setPrompt(text: string): void {

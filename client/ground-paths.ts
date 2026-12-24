@@ -17,8 +17,6 @@ export interface PathStyle {
   color: string;
   /** Leave room for a vehicle, whose id this is, rather than for someone on foot. */
   drive?: number;
-  /** For a route that isn't decided yet. */
-  faint?: boolean;
   /** The way to go, for callers who know it. It is searched for otherwise. */
   route?: readonly Waypoint[];
 }
@@ -88,7 +86,7 @@ export class GroundPaths {
     while (line.reached + 1 < line.steps.length && near(line.reached + 1) <= near(line.reached)) line.reached++;
     line.mesh.geometry.setDrawRange(line.reached * 6, Infinity);
     line.mesh.material.color.set(style.color);
-    line.mesh.material.opacity = style.faint ? 0.4 : 0.85;
+    line.mesh.material.opacity = 0.85;
   }
 
   /** Take away every line that wasn't drawn this frame. */
