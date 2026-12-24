@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { Cover, coverSpot, type CoverSolid, type CoverSpot, GRAB } from "../shared/cover";
+import { catches, Cover, coverSpot, type CoverSolid, type CoverSpot, GRAB } from "../shared/cover";
 import { closeForWalkers, type Traffic } from "../shared/driver";
 import { type GameMap, raycastWorld } from "../shared/map";
 import { angleDelta, clamp, distance2d, headingTo, pointAlong, type Vec3 } from "../shared/math";
@@ -43,6 +43,8 @@ export class CoverMove {
   offer: Offer | null = null;
   run: Run | null = null;
   private locked = false;
+  /** Crouched when last seen in cover. */
+  private low = false;
   private wanted = false;
   private pulling = 0;
   private clock = 0;
@@ -127,7 +129,7 @@ export class CoverMove {
     const run = this.run;
     if (run && this.interrupted(run, raw, body, covers)) this.run = null;
     if (!this.run) return this.wanted ? { ...raw, buttons: raw.buttons | Button.Cover } : raw;
-    return this.advance(this.run, raw, body);
+    return this.advance(this.run, raw, body, covers);
   }
 
   /** Way the body faces on screen, compared with the view. */
@@ -137,6 +139,7 @@ export class CoverMove {
 
   private follow(raw: Input, body: Body): void {
     const held = body.cover !== Cover.None;
+    if (held) this.low = body.stance === Stance.Crouch;
     if (held && !this.locked) {
       this.run = null;
       this.pulling = 0;
@@ -153,7 +156,7 @@ export class CoverMove {
     }
     if (this.locked && !this.run && (!held || !this.wanted)) {
       // The cover broke, drove off or was left. Stay as low as it kept us, unless we ran.
-      if (raw.stance !== Stance.Prone && !has(raw.buttons, Button.Sprint)) this.onLeave(body.stance === Stance.Crouch);
+      if (raw.stance !== Stance.Prone && !has(raw.buttons, Button.Sprint)) this.onLeave(this.low);
       this.wanted = false;
     }
     this.locked = held && this.wanted;
@@ -180,12 +183,13 @@ export class CoverMove {
     return !now || distance2d(now, run.spot) > 0.7;
   }
 
-  private advance(run: Run, raw: Input, body: Body): Input {
+  private advance(run: Run, raw: Input, body: Body, covers: readonly CoverSolid[]): Input {
     while (run.path.length > 1 && distance2d(body, run.path[0]) < 0.6) run.path.shift();
     const gap = distance2d(body, run.spot);
     const next = run.path[0] ?? run.spot;
     const yaw = headingTo(body, next);
-    const close = run.path.length <= 1 && gap < GRAB;
+    // Don't grab something else that is closer on the way.
+    const close = run.path.length <= 1 && gap < GRAB && catches(this.map, body, run.spot, covers);
     if (close) this.wanted = true;
     const kept = raw.buttons & (Button.LeftShoulder | Button.Sidearm | Button.Reload);
     return {

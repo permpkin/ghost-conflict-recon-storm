@@ -178,6 +178,12 @@ export function findFace(solids: readonly CoverSolid[], at: Spot, reach: number,
   return best;
 }
 
+/** Whether a soldier here would catch hold of the cover in direction (`nx`, `nz`), and not of something closer to them. */
+export function catches(map: GameMap, at: Spot, { nx, nz }: { nx: number; nz: number }, vehicles: readonly CoverSolid[], reach = GRAB): boolean {
+  const face = findFace(solidsNear(map, at, 1.8, vehicles), at, reach);
+  return face !== null && face.nx * nx + face.nz * nz > 0.7;
+}
+
 /** How far to shuffle to the right to be hidden behind the cover and not stick out at its end. */
 function shuffle({ left, right }: Face): number {
   if (left + right < 2 * INSET) return (right - left) / 2;
@@ -289,6 +295,13 @@ export function coverSpot(map: GameMap, aim: { x: number; z: number }, from: { x
   return spot;
 }
 
+/** Whether someone still on their feet can get to a place in cover, without squeezing past something beside it. */
+export function hasRoom(solids: readonly CoverSolid[], at: Spot, { nx, nz }: { nx: number; nz: number }): boolean {
+  const back = BODY_RADIUS - TUCKED_RADIUS;
+  const [x, z] = [at.x - nx * back, at.z - nz * back];
+  return !solids.some((s) => s.low < at.y + 1.6 && contains(s, x, z, BODY_RADIUS - 0.04));
+}
+
 /** Move a spot to where the soldier would come to rest, or null when there is no room for them. */
 function tidy(map: GameMap, solids: readonly CoverSolid[], s: CoverSolid, p: Spot): CoverSpot | null {
   if (!standsAt(s, p.y)) return null;
@@ -302,7 +315,7 @@ function tidy(map: GameMap, solids: readonly CoverSolid[], s: CoverSolid, p: Spo
   if (Math.abs(x) > edge || Math.abs(z) > edge || waterDepth(map, x, z) > 0.6) return null;
   const y = standingHeight(map, x, z, p.y);
   if (Math.abs(y - p.y) > 0.5) return null;
-  if (solids.some((o) => o.low < y + 1.1 && contains(o, x, z, o.room - 0.04))) return null;
+  if (solids.some((o) => o.low < y + 1.1 && contains(o, x, z, o.room - 0.04)) || !hasRoom(solids, { x, y, z }, face)) return null;
   const { top } = faceOf(solids, s, { x, y, z }, null) ?? face;
   return top < MIN_TOP ? null : { x, y, z, nx: face.nx, nz: face.nz, top };
 }

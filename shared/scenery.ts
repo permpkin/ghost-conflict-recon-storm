@@ -486,7 +486,10 @@ export const hasFooting = (p: Piece) => p.grounded && !RESTING.has(p.whole.kind)
 /** Extend the bottom of a solid downward. */
 export const withFooting = (b: Box): Box => ({ ...b, y: b.y - FOOTING / 2, hy: b.hy + FOOTING / 2 });
 
-/** Cover the remaining cells with few boxes by growing each one as far as it goes. */
+/**
+ * Cover the remaining cells with few boxes by growing each one as far as it goes. Upward comes first, so whatever
+ * still reaches the ground is one solid that a soldier can take cover behind.
+ */
 function remainingBoxes(p: Piece): Box[] {
   if (!p.broken.includes(1)) return [hasFooting(p) ? withFooting(p.whole) : p.whole];
   const { nx, ny, nz } = p;
@@ -501,8 +504,8 @@ function remainingBoxes(p: Piece): Box[] {
     if (used[i]) continue;
     const [x, y, z] = cellIndex(p, i);
     let [x1, y1, z1] = [x + 1, y + 1, z + 1];
-    while (x1 < nx && free(x1, x1 + 1, y, y1, z, z1)) x1++;
     while (y1 < ny && free(x, x1, y1, y1 + 1, z, z1)) y1++;
+    while (x1 < nx && free(x1, x1 + 1, y, y1, z, z1)) x1++;
     while (z1 < nz && free(x, x1, y, y1, z1, z1 + 1)) z1++;
     for (let c = z; c < z1; c++)
       for (let b = y; b < y1; b++) for (let a = x; a < x1; a++) used[a + nx * (b + ny * c)] = 1;

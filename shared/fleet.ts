@@ -10,6 +10,7 @@ import {
   applyImpulse,
   cloneVehicle,
   collideVehicles,
+  COVER_SPEED,
   createVehicle,
   type Drive,
   isFlat,
@@ -24,7 +25,7 @@ import {
   rayWindows,
   seatPoint,
   stepVehicle,
-  vehicleCover,
+ vehicleCover,
   velocityAt,
   VEHICLE_KINDS,
   type VehicleKind,
@@ -375,12 +376,14 @@ export class Fleet {
     if (knock > 7) this.damage(v, (knock - 7) * 45, null);
   }
 
-  /** Run after every soldier has moved. */
   /** Vehicles as cover for people on foot. */
   get covers(): readonly CoverSolid[] {
-    return (this.coverList ??= this.vehicles.map((v) => vehicleCover(v.state, v.kind)));
+    return (this.coverList ??= this.vehicles
+      .filter(({ state: { v } }) => Math.hypot(v.x, v.z) < COVER_SPEED)
+      .map((v) => vehicleCover(v.state, v.kind)));
   }
 
+  /** Run after every soldier has moved. */
   step(): void {
     this.tick++;
     this.coverList = null;

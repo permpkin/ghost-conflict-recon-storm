@@ -636,6 +636,9 @@ export function outline(p: Pose, kind: VehicleKind, x: number, z: number, margin
   };
 }
 
+/** Faster than this, a vehicle leaves whoever was behind it instead of dragging them along. */
+export const COVER_SPEED = 1;
+
 /** The vehicle as something to take cover behind. */
 export function vehicleCover(p: Pose, kind: VehicleKind): CoverSolid {
   const { at, half } = VEHICLES[kind].hull;
@@ -647,7 +650,8 @@ export function vehicleCover(p: Pose, kind: VehicleKind): CoverSolid {
   return {
     x: c.x, z: c.z, sin: Math.sin(yaw), cos: Math.cos(yaw),
     hx: half.x * upright + half.y * slope, hz: half.z,
-    low: c.y - tall, high: c.y + tall,
+    // The wheels and axles count as well, or a truck would be too high off the ground.
+    low: c.y - tall - 0.3 * upright, high: c.y + tall,
     room: BODY_RADIUS,
     ray: (o, d, max) => rayVehicle(o, d, p, kind, max),
   };

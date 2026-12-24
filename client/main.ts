@@ -34,7 +34,7 @@ import {
   Stance,
 } from "../shared/soldier";
 import { headingOf } from "../shared/quat";
-import { countFlats, isOverturned, seatPoint, vehicleCover, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
+import { countFlats, COVER_SPEED, isOverturned, seatPoint, vehicleCover, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
 import { cellBox, Scenery } from "../shared/scenery";
 import { ArsenalView, gunOfRow } from "./arsenal-view";
 import { Board } from "./board";
@@ -254,15 +254,17 @@ function onRecruits(soldiers: RosterEntry[]): void {
   }
 }
 
+const speedOf = (car: number) => Math.abs(carViews[car]?.speed ?? 0);
+
 function onOwn(state: OwnState | null): void {
   const ride = currentRide(state?.id);
-  predictor.ride = ride && { driving: ride.seat === 0, speed: Math.abs(carViews[ride.id]?.speed ?? 0) };
+  predictor.ride = ride && { driving: ride.seat === 0, speed: speedOf(ride.id) };
   predictor.obstacles = (net?.latest?.v ?? []).map((v) => ({ pose: poseOf(v), kind: VEHICLE_KINDS[v[1]] }));
   driver.reconcile(ride?.seat === 0 ? ride.id : null, ride?.kind ?? "jeep", net?.latest?.car ?? null, state?.ack ?? 0);
   const post = currentPost(state?.id);
   predictor.post = post;
   predictor.guns = (net?.latest?.k.guns ?? []).map(gunOfRow);
-  predictor.covers = predictor.obstacles.map((o) => vehicleCover(o.pose, o.kind));
+  predictor.covers = predictor.obstacles.filter((_, id) => speedOf(id) < COVER_SPEED).map((o) => vehicleCover(o.pose, o.kind));
   const switched = predictor.reconcile(state);
   if (switched) cover.reset(state);
   if (!switched) followPost(post);
@@ -403,7 +405,7 @@ function playShot(id: number, at: THREE.Vector3, mounted = false): void {
 const usesCover = () => predictor.body !== null && !predictor.ride && !predictor.post;
 
 /** Vehicles that stand still. */
-const parked = () => predictor.obstacles.flatMap((o, id) => (Math.abs(carViews[id]?.speed ?? 0) < 0.3 ? [{ ...o, cover: predictor.covers[id] }] : []));
+const parked = () => predictor.obstacles.filter((_, id) => speedOf(id) < 0.3).map((o) => ({ ...o, cover: vehicleCover(o.pose, o.kind) }));
 
 const carOk = (id: number | null) => id !== null && net?.latest?.v[id]?.[11] !== VehicleStatus.Wreck;
 

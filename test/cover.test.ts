@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { AiDirector } from "../shared/ai";
-import { Cover, coverSpot } from "../shared/cover";
+import { catches, Cover, coverSpot } from "../shared/cover";
 import { throwGrenade } from "../shared/grenade";
 import type { Box, GameMap } from "../shared/map";
 import { buildMap } from "../shared/map-build";
 import { BUILT_IN } from "../shared/maps";
 import { seededRandom } from "../shared/math";
+import { Scenery } from "../shared/scenery";
 import { type Body, bodyPoints, Button, createBody, DT, eyePosition, type Input, Life, overCover, raySoldier, Stance, stepBody } from "../shared/soldier";
 import { createVehicle, vehicleCover } from "../shared/vehicle";
 import { World } from "../shared/world";
@@ -139,6 +140,38 @@ describe("locking to cover", () => {
     expect(c.z).toBeCloseTo(0.44, 1);
   });
 
+  it("holds on beside a hole in the same wall", () => {
+    // On a slope, the bottom of the wall is above the soldier's feet.
+    const scenery = new Scenery(place({ ...block(0, 0, 2.5, 0.1, 1.1), y: 0.7, kind: "brick" }));
+    const b = soldier(-1.8, 0.6);
+    run(scenery.map, b, 1, press());
+    expect(b.cover).toBe(Cover.Low);
+    for (const y of [0.7, 1.1]) {
+      const at = { x: 0.4, y, z: 0.1 };
+      const box = scenery.map.boxes.find((q) => Math.abs(q.x - at.x) < q.hx && Math.abs(q.y - y) < q.hy);
+      if (box) scenery.hit(box, at, { x: 0, y: 0, z: -1 }, 200);
+    }
+    expect(scenery.map.boxes.length).toBeGreaterThan(1);
+    run(scenery.map, b, 1, press());
+    expect(b.cover).toBe(Cover.Low);
+    expect(b.x).toBeCloseTo(-1.8, 1);
+  });
+
+  it("isn't caught by something closer than the place it is going to", () => {
+    const wall = place(block(0, 0, 2, 0.2, 1), block(0, 1.6, 2, 0.2, 1));
+    const far = { nx: 0, nz: -1 };
+    expect(catches(wall, { x: 0, y: 0, z: 0.95 }, far, [])).toBe(false);
+    expect(catches(wall, { x: 0, y: 0, z: 0.55 }, far, [])).toBe(true);
+  });
+
+  it("offers no place that is too tight to walk into", () => {
+    const wall = block(0, 0, 3, 0.2, 1);
+    const spot = coverSpot(place(wall), { x: 0, z: 0.2 }, { x: 0, z: 4 }, 0.5)!;
+    expect(spot).not.toBeNull();
+    const beside = block(0, spot.z + 0.55, 3, 0.2, 1);
+    expect(coverSpot(place(wall, beside), { x: 0, z: 0.2 }, { x: 0, z: 4 }, 0.5)).toBeNull();
+  });
+
   it("works behind a parked jeep, and ends when it drives off", () => {
     const map = place();
     const jeep = createVehicle(map, "jeep", 0, 0, 0.6);
@@ -147,6 +180,20 @@ describe("locking to cover", () => {
     expect(b.cover).toBe(Cover.Low);
     for (let i = 0; i < 30; i++) stepBody(map, b, "assault", press(), [vehicleCover({ ...jeep, x: 6 }, "jeep")]);
     expect(b.cover).toBe(Cover.None);
+  });
+});
+
+describe("every parked vehicle", () => {
+  it.each(["jeep", "truck"] as const)("a %s offers cover on both sides", (kind) => {
+    const map = place();
+    const car = vehicleCover(createVehicle(map, kind, 0, 0, 0), kind);
+    for (const side of [-1, 1]) {
+      const spot = coverSpot(map, { x: side * car.hx, z: 0 }, { x: side * 5, z: 0 }, 1.6, [car])!;
+      expect(spot.nx).toBeCloseTo(-side, 1);
+      const b = createBody("assault", spot.x, 0, spot.z, 0);
+      for (let i = 0; i < 30; i++) stepBody(map, b, "assault", press(), [car]);
+      expect(b.cover).toBe(Cover.Low);
+    }
   });
 });
 
@@ -266,5 +313,35 @@ describe("teammates and cover", () => {
       expect(s.body.peek).not.toBe(0);
       expect(Math.abs(Math.sin(s.body.yaw))).toBeLessThan(0.1);
     }
+  });
+});
+
+describe("enemies in a firefight", () => {
+  it("lock on to the cover they picked, on the side they can shoot from", () => {
+    const w = new World("coop", seededRandom(5), desert);
+    w.addPlayer(1, "A");
+    const ai = new AiDirector(w.map, seededRandom(10));
+    w.scenery.listen((area) => ai.mapChanged(area));
+    const post = w.soldiers.filter((s) => s.team === 1)[3].body;
+    w.soldiers.filter((s) => s.team === 0).forEach(({ body }, i) => Object.assign(body, { x: post.x + (i - 1.5) * 3, z: post.z + 30, y: 20 }));
+    let [locked, looking, stuck] = [0, 0, 0];
+    for (let i = 0; i < 30 * 40; i++) {
+      if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], undefined, w.awareness.rows()));
+      if (i === 30) w.placeMark(1, { x: post.x, y: post.y, z: post.z + 14 }, null, 0);
+      w.step();
+      ai.hear(w.takeEvents());
+      for (const s of w.soldiers) {
+        // Keep the fight going.
+        if (s.life === Life.Active) s.hp = 100;
+        if (s.team !== 1 || s.body.cover === Cover.None) continue;
+        locked++;
+        if ((s.body.buttons & Button.Aim) === 0) continue;
+        looking++;
+        if (s.body.peek === 0) stuck++;
+      }
+    }
+    expect(locked).toBeGreaterThan(600);
+    expect(looking).toBeGreaterThan(300);
+    expect(stuck / looking).toBeLessThan(0.05);
   });
 });
