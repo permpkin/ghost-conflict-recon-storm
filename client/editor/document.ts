@@ -93,6 +93,18 @@ export class MapDocument {
     return this.levels[at(z) * n + at(x)];
   }
 
+  /** A water level that floods about a fifth of the map, or up to the brim of flat ground. */
+  lowGround(): number {
+    const sorted = this.levels.slice().sort();
+    return round((sorted[Math.floor(sorted.length / 5)] / WHITE) * this.body.relief, 1);
+  }
+
+  /** Share of the map under water. */
+  flooded(): number {
+    const level = ((this.body.water ?? 0) / this.body.relief) * WHITE;
+    return this.levels.reduce((sum, v) => sum + (v < level ? 1 : 0), 0) / this.levels.length;
+  }
+
   metresAt = (x: number, z: number) => (this.levelAt(x, z) / WHITE) * this.body.relief;
 
   resize(size: MapSize): void {

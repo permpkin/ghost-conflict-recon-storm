@@ -16,16 +16,17 @@
       <button type="button" id="undo" title="Ctrl+Z">Undo</button>
       <button type="button" id="redo" title="Ctrl+Shift+Z">Redo</button>
       <p id="status" role="status"></p>
+      <button type="button" id="view-3d">View in 3D</button>
       <button type="button" id="save">Save</button>
       <button type="button" id="play" class="primary">Save and play</button>
     </header>
     <nav id="tools" aria-label="Tools"></nav>
     <main>
       <canvas id="artboard" aria-label="Map from above"></canvas>
+      <p id="legend"></p>
       <p id="hint"></p>
     </main>
     <aside>
-      <canvas id="preview" aria-label="3D preview"></canvas>
       <section id="problems" hidden>
         <h2>Fix before saving</h2>
         <ul></ul>
@@ -39,6 +40,10 @@
         <div id="map-settings"></div>
       </section>
     </aside>
+    <dialog id="view" aria-label="3D view">
+      <canvas id="scene"></canvas>
+      <form method="dialog"><button class="primary">Close</button><span>Drag to turn, right-drag to move, scroll to zoom</span></form>
+    </dialog>
     <dialog id="library">
       <h2>Open a map</h2>
       <ul></ul>

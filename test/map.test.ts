@@ -106,6 +106,8 @@ describe("map files", () => {
     expect(with_({ items: [usualItem("rock", 0.5, 40)] })).toMatch(/team 1 start is blocked/);
     expect(with_({ spawns: [{ x: 0, z: 58, yaw: 0 }, { x: 0, z: -40, yaw: 0 }] })).toMatch(/too close to the edge/);
     expect(with_({ water: 6 })).toMatch(/deep water/);
+    const pond = sketch({ ...plain(), water: 5, height: (x) => (x > 20 ? 4 : 6) });
+    expect(mapProblems({ ...pond, items: [{ ...usualItem("supply", 30, 0) }] })).toEqual(["Supply crate 1 is in deep water"]);
     const moat = sketch({ ...plain(), water: 5, height: (_x, z) => (Math.abs(z + 20) < 5 ? 2 : 6) });
     expect(mapProblems(moat).join()).toMatch(/team 2 start can't be reached/);
   });

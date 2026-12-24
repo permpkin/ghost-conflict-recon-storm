@@ -98,8 +98,9 @@ The squad holds out against wave after wave until everyone is down. The result i
 
 ## Maps
 
-Open `/editor.html` to make one: paint the heightmap in greyscale, then place trees, buildings, enemies and
-vehicles, and draw routes for them. Work in progress is kept in the browser until you save.
+Open `/editor.html` to make one: shape the ground on a topographic map, switch on water and set its level, then
+place trees, buildings, enemies and vehicles, and draw routes for them. "View in 3D" shows the map as the game
+draws it. Work in progress is kept in the browser until you save.
 
 - **Format:** `shared/map-file.ts` defines a saved map and checks every value in it. `shared/items.ts` lists what
   can be placed and which solids each item is made of. `shared/map-build.ts` turns a file into the world, levels
