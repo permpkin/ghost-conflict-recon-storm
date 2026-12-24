@@ -1,0 +1,141 @@
+import * as THREE from "three";
+import { beforeAll, describe, expect, it } from "vitest";
+import { Physics } from "../client/physics";
+import { SoldierView } from "../client/soldier-view";
+import { applyImpact } from "../shared/impact";
+import { type GameMap, terrainHeight } from "../shared/map";
+import { createDesertMap } from "../shared/maps";
+import type { HitZone, Input, LifeId } from "../shared/soldier";
+import { bodyPoints, createBody, Life, Stance, stepBody } from "../shared/soldier";
+
+const map: GameMap = createDesertMap();
+
+beforeAll(() => {
+  // Textures are painted on a canvas, which isn't needed to check movement.
+  const image = (w: number, h: number) => ({ data: new Uint8ClampedArray((w || 1) * (h || 1) * 4) });
+  const paint = new Proxy({}, { get: (_, key) => (String(key).endsWith("ImageData") ? image : () => undefined), set: () => true });
+  Object.assign(globalThis, { document: { createElement: () => ({ getContext: () => paint, width: 1, height: 1 }) } });
+});
+
+interface Blow {
+  zone: HitZone;
+  /** Sideways offset and height. */
+  at: [number, number];
+  dir: [number, number, number];
+  force: number;
+  life?: LifeId;
+}
+
+const still: Input = { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, stance: Stance.Stand };
+
+/** One soldier on open ground, run by the real server rules and drawn by the real view. */
+async function stage(x = 0, z = 64) {
+  const physics = new Physics(map);
+  await physics.start();
+  physics.eye.set(x, 2, z);
+  const body = createBody("assault", x, terrainHeight(map, x, z), z, 0);
+  const view = new SoldierView({ id: 0, role: "assault", team: 0, name: "A" }, map, physics, false);
+  let life: LifeId = Life.Active;
+  let frame = 0;
+  const bone = (n: "head" | "chest" | "hips" | "handR" | "handL") => view.group.localToWorld(view.bone(n));
+  const step = () => {
+    if (frame++ % 2 === 0 && life === Life.Active) stepBody(map, body, "assault", still);
+    view.update(1 / 60, { ...body, life, hp: life === Life.Active ? 0.6 : 0, hidden: false, reloading: false });
+    physics.update(1 / 60, [], [], false);
+    view.settle();
+  };
+  const hit = ({ zone, at, dir, force, life: then = Life.Active }: Blow) => {
+    const push = { at: { x: body.x + at[0], y: body.y + at[1], z: body.z - dir[2] * 0.1 }, dir: new THREE.Vector3(...dir), force };
+    view.struck({ zone, at: new THREE.Vector3().copy(push.at), dir: push.dir, force });
+    applyImpact(body, zone, push, 0.07);
+    life = then;
+    if (life !== Life.Active) Object.assign(body, { vx: 0, vz: 0, knock: 0, stagger: 0, twist: 0, tilt: 0 });
+  };
+  for (let i = 0; i < 20; i++) step();
+  const height = (n: Parameters<typeof bone>[0]) => bone(n).y - terrainHeight(map, bone(n).x, bone(n).z);
+  return { physics, body, view, step, hit, bone, height };
+}
+
+const sniper = (dir: Blow["dir"]): Blow => ({ zone: "body", at: [0.05, 1.3], dir, force: 2.8 });
+
+describe("falling bodies", () => {
+  it("fall the way they were hit, and lie where the server can hit them", async () => {
+    for (const dir of [[0, 0, 1], [0, 0, -1], [1, 0, 0]] as Blow["dir"][]) {
+      const s = await stage();
+      s.hit(sniper(dir));
+      for (let i = 0; i < 84; i++) s.step();
+      expect(s.height("head")).toBeLessThan(0.5);
+      const along = s.bone("head").sub(s.bone("hips")).dot(new THREE.Vector3(...dir));
+      expect(along).toBeGreaterThan(0.25);
+      const { chest, hips } = bodyPoints({ ...s.body });
+      expect(s.bone("chest").distanceTo(new THREE.Vector3().copy(chest))).toBeLessThan(0.5);
+      expect(s.bone("hips").distanceTo(new THREE.Vector3().copy(hips))).toBeLessThan(0.45);
+      s.physics.dispose();
+    }
+  });
+
+  it("put a hand down before the chest when falling forward", async () => {
+    const s = await stage();
+    s.hit(sniper([0, 0, -1]));
+    let [hand, chest] = [Infinity, Infinity];
+    for (let i = 0; i < 100; i++) {
+      s.step();
+      if (Math.min(s.height("handR"), s.height("handL")) < 0.15) hand = Math.min(hand, i);
+      if (s.height("chest") < 0.28) chest = Math.min(chest, i);
+    }
+    expect(hand).toBeLessThan(chest);
+  });
+
+  it("get back up into the animated pose without a jump", async () => {
+    const s = await stage();
+    s.hit(sniper([0, 0, 1]));
+    let last = s.bone("chest");
+    let most = 0;
+    for (let i = 0; i < 260; i++) {
+      s.step();
+      const now = s.bone("chest");
+      most = Math.max(most, now.distanceTo(last));
+      last = now;
+    }
+    expect(s.height("head")).toBeGreaterThan(1.4);
+    expect(most).toBeLessThan(0.16);
+    expect(s.physics.actors.size).toBe(0);
+  });
+
+  it("stay on their feet after one rifle round", async () => {
+    const s = await stage();
+    s.hit({ zone: "body", at: [0.17, 1.35], dir: [0, 0, 1], force: 1 });
+    let lowest = Infinity;
+    for (let i = 0; i < 120; i++) {
+      s.step();
+      lowest = Math.min(lowest, s.height("head"));
+    }
+    expect(lowest).toBeGreaterThan(1.2);
+  });
+
+  it("stop costing anything once dead and still, until something explodes beside them", async () => {
+    const s = await stage();
+    s.hit({ ...sniper([0, 0, 1]), life: Life.Dead });
+    for (let i = 0; i < 780; i++) s.step();
+    const bodies = s.physics.world!.bodies.len();
+    expect(bodies).toBeLessThan(5);
+    const before = s.bone("hips");
+    s.view.blast(before.clone().add(new THREE.Vector3(0.8, 0, 0)), 5);
+    for (let i = 0; i < 60; i++) s.step();
+    expect(s.bone("hips").distanceTo(before)).toBeGreaterThan(0.5);
+  });
+
+  it("knock down someone who drops too far, but not off a step", async () => {
+    const [high, low] = [createBody("assault", 0, 0, 64, 0), createBody("assault", 0, 0, 64, 0)];
+    high.y = terrainHeight(map, 0, 64) + 3;
+    low.y = terrainHeight(map, 0, 64) + 1;
+    let [highest, lowest] = [0, 0];
+    for (let i = 0; i < 40; i++) {
+      for (const b of [high, low]) stepBody(map, b, "assault", still);
+      highest = Math.max(highest, high.knock);
+      lowest = Math.max(lowest, low.knock);
+    }
+    expect(highest).toBeGreaterThan(2);
+    expect(lowest).toBe(0);
+  });
+});

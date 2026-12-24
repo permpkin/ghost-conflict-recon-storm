@@ -108,8 +108,14 @@ vehicles, and draw routes for them. Work in progress is kept in the browser unti
   `Button.Sidearm` stays on while that is the pistol. AI draws it when caught close up with an empty weapon.
 - **Dives:** going down while sprinting starts a slide into prone or a roll into a crouch. `shared/dive.ts` gives
   the body's shape at each moment, which both the hit areas and the drawn soldier follow.
-- **Ragdoll:** `client/ragdoll.ts` shows the stumble, fall and get-up. It is visual only; the server
-  decides who is down and for how long.
+- **Falling bodies:** anyone who is hit, blown up, run over, killed or drops more than about 2 m becomes
+  14 jointed rigid bodies (`client/skeleton.ts`) in the same physics world as the rubble (`client/physics.ts`).
+  `client/ragdoll.ts` drives their muscles: step to keep balance, reach for the wound, put the hands out before
+  landing, go limp when dying, push up off the ground. Nothing is a recorded fall.
+- **Who decides:** the server decides who goes down, for how long and where. `bodyPoints()` moves the hitboxes
+  down over the length of an average fall, and living bodies are steered to end up on them. The dead go anywhere.
+- **Cost:** at most 14 bodies move at once and only within 90 m (`MOST_AWAKE`, `FAR`). Others use a plain
+  animation. The dead stop being simulated once still, until a blast, a vehicle or a breaking wall disturbs them.
 - **Grenades:** `shared/grenade.ts` holds the fuse, blast, throw strength and bounces. The server flies each
   grenade, and the client draws its aiming arc with the same function.
 - **Orders:** `client/orders.ts` handles follow, hold and "Go here!" markers. Each AI
@@ -195,7 +201,7 @@ the yellow outline shows, and whoever sets it up is on the gun. G leaves it, and
   drums stays put, so nothing is left hanging. Each match has its own heights, and a new round restores them.
 - **Joining late:** a `scenery` message with all damage and craters so far follows every roster.
 - **Vehicles and explosives:** call `world.ram()` and `world.explode()`. `scenery.wouldBreak()` predicts a ram.
-- **Loose pieces:** `client/debris.ts` simulates bricks, planks and felled trunks with Rapier. They are
+- **Loose pieces:** `client/debris.ts` throws bricks, planks and felled trunks into the Rapier world of `client/physics.ts`. They are
   visual only, so each player's rubble settles a little differently. `client/sway.ts` bends trees and rocks
   props that are hit or bumped.
 

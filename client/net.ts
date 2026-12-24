@@ -27,7 +27,7 @@ import {
 } from "../shared/protocol";
 import type { MapFile } from "../shared/map-file";
 import type { Scenery } from "../shared/scenery";
-import { type Input, TICK_RATE } from "../shared/soldier";
+import { type Input, MAX_HP, TICK_RATE } from "../shared/soldier";
 import { VEHICLE_KINDS } from "../shared/vehicle";
 import type { SoldierState } from "./soldier-view";
 import type { CarState } from "./vehicle-view";
@@ -311,6 +311,7 @@ function blend(a: SoldierRow, b: SoldierRow, t: number): SoldierState {
     stagger: b[16],
     coverX: lerp(a[19], b[19], t),
     coverZ: lerp(a[20], b[20], t),
+    hp: b[9] / MAX_HP,
     knock: a[17] > b[17] ? lerp(a[17], b[17], t) : b[17],
     fall: b[22] === 0 && a[22] !== 0 ? a[18] : b[18],
     ...blendDive(a, b, t),

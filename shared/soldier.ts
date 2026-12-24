@@ -1,8 +1,8 @@
 import { bodyRadius, stepCover } from "./cover";
 import { Dive, DIVE_SPEED, DIVE_TIME, diveDrag, type DiveKind, divePoints } from "./dive";
-import { isKnockedDown, RISE_TIME, stepImpact } from "./impact";
+import { isKnockedDown, land, lyingShare, RISE_TIME, stepImpact } from "./impact";
 import { type GameMap, MAX_WADE, raycastWorld, standingHeight, STEP_HEIGHT, waterDepth } from "./map";
-import { aimDirection, clamp, pointAlong, type Vec3 } from "./math";
+import { aimDirection, clamp, lerp, pointAlong, type Vec3 } from "./math";
 
 export const TICK_RATE = 30;
 export const DT = 1 / TICK_RATE;
@@ -484,6 +484,7 @@ function moveAndCollide(map: GameMap, b: Body): void {
   b.y += b.vy * DT;
   // Stick to slopes instead of hopping down them.
   if (b.y <= floor || b.y - floor < 0.25) {
+    land(b, -b.vy);
     b.y = floor;
     b.vy = 0;
   }
@@ -616,16 +617,26 @@ export function bodyPoints(s: Omit<Target, "life">): { head: Vec3; chest: Vec3; 
     const { head, chest, hips, feet } = divePoints(s.dive, s.diveTime / DIVE_TIME[s.dive]);
     return { head: at(head), chest: at(chest), hips: at(hips), feet: at(feet) };
   }
-  const lying = s.knock > RISE_TIME * 0.5;
-  const f = aimDirection(lying ? s.fall : s.yaw, 0);
+  if (s.knock > 0) {
+    // Partway between their stance and lying along the fall, as the body goes down and gets up again.
+    const up = bodyPoints({ ...s, knock: 0 });
+    const f = aimDirection(s.fall, 0);
+    const down = lyingShare(s.knock);
+    const at = (from: Vec3, forward: number, height: number): Vec3 => ({
+      x: lerp(from.x, s.x + f.x * forward, down),
+      y: lerp(from.y, s.y + height, down),
+      z: lerp(from.z, s.z + f.z * forward, down),
+    });
+    return { head: at(up.head, 0.75, 0.16), chest: at(up.chest, 0.45, 0.18), hips: at(up.hips, 0, 0.16), feet: at(up.feet, -0.8, 0.1) };
+  }
+  const f = aimDirection(s.yaw, 0);
   const right = rightOf(s.yaw);
-  const reach = lying ? 0 : s.lean * LEAN_REACH[s.stance];
+  const reach = s.lean * LEAN_REACH[s.stance];
   const at = (forward: number, up: number, lean = 0): Vec3 => ({
     x: s.x + f.x * forward + right.x * reach * lean,
     y: s.y + up - Math.abs(s.lean) * LEAN_DROP * lean,
     z: s.z + f.z * forward + right.z * reach * lean,
   });
-  if (lying) return { head: at(0.75, 0.16), chest: at(0.45, 0.18), hips: at(0, 0.16), feet: at(-0.8, 0.1) };
   if (s.stance === Stance.Prone) {
     return { head: at(0.55, 0.32, 1), chest: at(0.25, 0.22, 0.7), hips: at(-0.35, 0.2), feet: at(-1.1, 0.12) };
   }

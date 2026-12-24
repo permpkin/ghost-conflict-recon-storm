@@ -6,6 +6,7 @@ import type { GameEvent } from "../shared/protocol";
 import { type Break, cellBox, cellIndex, FOOTING, gapTo, hasFooting, type Piece, type Scenery, withFooting } from "../shared/scenery";
 import { Life } from "../shared/soldier";
 import { Debris } from "./debris";
+import { Physics } from "./physics";
 import { glassMaterial } from "./glass";
 import type { SoldierState } from "./soldier-view";
 import type { CarState } from "./vehicle-view";
@@ -74,6 +75,7 @@ interface Slice {
 
 /** Draws everything breakable and gives hits, bumps and explosions their physical reaction. */
 export class SceneryView {
+  readonly physics: Physics;
   readonly debris: Debris;
   private readonly materials: Record<Drawn | "timber" | "concrete", THREE.Material>;
   /** Untouched objects share one mesh per material. This is where each one sits in it. */
@@ -106,14 +108,15 @@ export class SceneryView {
       glass: glassMaterial(),
     };
     const { brick, fence, metal, sandbag, barrel, trunk, rock } = this.materials;
-    this.debris = new Debris(scene, scenery.map, { brick, fence, metal, sandbag, barrel, trunk, rock });
+    this.physics = new Physics(scenery.map);
+    this.debris = new Debris(scene, this.physics, { brick, fence, metal, sandbag, barrel, trunk, rock });
 
     this.buildStatic();
     for (const p of scenery.pieces) if (LOOSE.has(p.whole.kind)) this.addLoose(p);
     this.refreshAll();
     scenery.listen((_area, change) => {
       if (typeof change === "object") this.onBreak(change);
-      else this.debris.groundMoved();
+      else this.physics.groundMoved();
       if (change === "reload") this.refreshAll();
     });
   }
@@ -170,7 +173,7 @@ export class SceneryView {
 
   /** Redraw one object after damage. */
   private refresh(p: Piece): void {
-    this.debris.setSolid(p.id, p.boxes);
+    this.physics.setSolid(p.id, p.boxes);
     const thing = this.loose.get(p.id);
     if (thing) {
       this.refreshLoose(thing);
@@ -445,7 +448,8 @@ export class SceneryView {
         t.root.position.y = b.y - b.hy + t.motion.lift;
       }
     }
-    this.debris.update(dt, states, cars);
+    this.physics.update(dt, states, cars, this.debris.busy);
+    this.debris.update(dt);
   }
 
   private bendTree(t: LooseThing, sway: TreeSway): void {

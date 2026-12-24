@@ -31,7 +31,7 @@ export class Preview {
 
   show(map: GameMap): void {
     if (this.stage) {
-      this.stage.view.debris.dispose();
+      this.stage.view.physics.dispose();
       disposeScene(this.stage.scene);
     }
     const { scene, sun } = buildScene(map);

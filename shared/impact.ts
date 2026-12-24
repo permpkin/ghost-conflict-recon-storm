@@ -16,6 +16,16 @@ const BALANCE_COST: Record<HitZone, number> = { head: 0.45, body: 0.4, legs: 0.6
 
 export const isKnockedDown = (b: { knock: number }) => b.knock > 0;
 
+/** Seconds a fall takes, on average. The bodies people see are simulated, so each one differs a little. */
+const FALL_TIME = 0.65;
+
+/** How far down a knocked-down soldier is, from 0 on their feet to 1 lying flat. */
+export function lyingShare(knock: number): number {
+  if (knock < RISE_TIME) return clamp(knock / (RISE_TIME * 0.9), 0, 1);
+  const t = clamp((LIE_TIME + RISE_TIME - knock) / FALL_TIME, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
 export interface Push {
   /** Where the hit landed. */
   at: Vec3;
@@ -54,12 +64,27 @@ export function applyImpact(b: Body, zone: HitZone, { at: point, dir, force }: P
   if (b.stance === Stance.Prone && b.dive === Dive.None) return;
   b.poise -= force * BALANCE_COST[zone] * (b.stance === Stance.Crouch ? 0.7 : 1);
   if (b.poise > 0) return;
+  knockDown(b, fx, fz);
+}
+
+/** Off their feet, with the head toward the given direction. */
+function knockDown(b: Body, x: number, z: number): void {
   b.knock = LIE_TIME + RISE_TIME;
-  b.fall = Math.atan2(-fx, -fz);
+  b.fall = Math.atan2(-x, -z);
   b.poise = 1;
   b.reloading = 0;
   b.dive = Dive.None;
   b.diveTime = 0;
+}
+
+/** Speed of a drop of about two metres. Soldiers fall faster than real ones. */
+const HARD_LANDING = 8.5;
+
+/** Touch the ground at `speed` metres per second. Too fast and the legs give way. */
+export function land(b: Body, speed: number): void {
+  if (speed < HARD_LANDING || isKnockedDown(b)) return;
+  const moving = Math.hypot(b.vx, b.vz) > 0.5;
+  knockDown(b, moving ? b.vx : -Math.sin(b.yaw), moving ? b.vz : -Math.cos(b.yaw));
 }
 
 /** Advance the springs and timers. Part of the predicted step, so it must stay deterministic. */

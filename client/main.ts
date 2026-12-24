@@ -127,9 +127,9 @@ function openStage(map: GameMap): Stage {
     if (typeof change === "string") reshape(area);
   });
   const sceneryView = new SceneryView(scene, scenery);
-  sceneryView.debris.start().catch((error: unknown) => {
-    // The match still works: damage is decided by the server, only the loose pieces are missing.
-    console.error("Debris physics didn't load", error);
+  sceneryView.physics.start().catch((error: unknown) => {
+    // The match still works: damage is decided by the server, only loose pieces and physical falls are missing.
+    console.error("Physics didn't load", error);
   });
   const effects = new Effects(scene);
   return {
@@ -176,7 +176,7 @@ function changeMap(next: GameMap): void {
   clearViews();
   orders.reset();
   signs.reset();
-  sceneryView.debris.dispose();
+  sceneryView.physics.dispose();
   disposeScene(scene);
   ({ map, scene, sun, scenery, sceneryView, effects, glass, grenades, arsenal, predictor, driver, orders, signs } = openStage(next));
 }
@@ -185,6 +185,7 @@ function changeMap(next: GameMap): void {
 
 function clearViews(): void {
   for (const v of [...views, ...carViews]) scene.remove(v.group);
+  for (const v of views) v.dispose();
   views = [];
   carViews = [];
 }
@@ -213,7 +214,7 @@ function followPost(post: ReturnType<typeof currentPost>): void {
 
 function onRoster(soldiers: RosterEntry[]): void {
   clearViews();
-  views = soldiers.map((r) => new SoldierView(r, map, net?.mode === "versus"));
+  views = soldiers.map((r) => new SoldierView(r, map, sceneryView.physics, net?.mode === "versus"));
   scene.add(...views.map((v) => v.group));
   hud.buildSquad(soldiers, myTeam());
   predictor.reconcile(null);
@@ -310,6 +311,7 @@ function onEvents(events: GameEvent[]): void {
         const at = new THREE.Vector3(e.at.x, e.at.y, e.at.z);
         const { distance, pan } = heardAt(at);
         sceneryView.blast(at, e.radius);
+        for (const v of views) v.blast(at, e.radius);
         effects.explosion(at, distance);
         sound.explosion(distance, pan);
         break;
@@ -543,9 +545,11 @@ function frame(now: number): void {
   } else {
     chase.id = -1;
   }
+  sceneryView.physics.eye.copy(camera.position);
   if (net?.latest) arsenal.pose(dt, net.latest.k, states, views);
   views.forEach((v, i) => states[i] && v.update(dt, states[i]));
   sceneryView.update(dt, states, cars);
+  views.forEach((v, i) => states[i] && v.settle());
 
   const alive = own && mine !== null && states[mine]?.life === Life.Active;
   const post = alive ? predictor.post : null;
@@ -910,6 +914,7 @@ if (import.meta.env.DEV) {
     debug: {
       get net() { return net; },
       get cars() { return carViews; },
+      get soldiers() { return views; },
       get predictor() { return predictor; },
       get scene() { return scene; },
       get scenery() { return scenery; },

@@ -7,8 +7,9 @@ import type { KitKind } from "../shared/kits";
 import type { RosterEntry } from "../shared/protocol";
 import { Button, gunIn, has, Life, type LifeId, type Slot, sideOf, slotOf, Stance, type StanceId } from "../shared/soldier";
 import { pointBone, solveLimb } from "./limb";
+import type { Physics } from "./physics";
 import { type Mood, Ragdoll, type Wound } from "./ragdoll";
-import { ARM, boneOffset, createPose, createRig, createWeapon, type GunModel, type Joint, LEG, type Pose, type Rig } from "./rig";
+import { ARM, boneOffset, type BoneName, createPose, createRig, createWeapon, type GunModel, type Joint, LEG, type Pose, type Rig } from "./rig";
 import { STEERING_WHEEL } from "./vehicle-view";
 
 export interface SoldierState {
@@ -28,8 +29,10 @@ export interface SoldierState {
   tilt: number;
   stagger: number;
   knock: number;
-  /** The way a dive is going, while there is one. */
+  /** Yaw toward the head after a fall, or the way a dive is going. */
   fall: number;
+  /** Health left, from 0 to 1. */
+  hp: number;
   dive: DiveKind;
   diveTime: number;
   coverX: number;
@@ -115,6 +118,7 @@ export class SoldierView {
   constructor(
     readonly info: RosterEntry,
     private readonly map: GameMap,
+    physics: Physics,
     versus: boolean,
   ) {
     const hostile = info.team === 1 && !versus;
@@ -128,7 +132,7 @@ export class SoldierView {
     });
     this.guns = [createWeapon(info.role, hostile), createWeapon("pistol", hostile)];
     this.backZ = hostile ? (info.radio ? 0.36 : 0.19) : { assault: 0.29, gunner: 0.38, sniper: 0.27, medic: 0.36 }[info.role];
-    this.ragdoll = new Ragdoll(map);
+    this.ragdoll = new Ragdoll(map, physics, this.backZ > 0.25);
     this.group.add(this.rig.mesh, ...this.guns.map((g) => g.model));
     const foot = (): Foot => ({
       planted: new THREE.Vector3(),
@@ -168,6 +172,20 @@ export class SoldierView {
     this.ragdoll.hit(wound);
   }
 
+  /** An explosion throws bodies about. */
+  blast(at: THREE.Vector3, radius: number): void {
+    this.ragdoll.blast(at, radius);
+  }
+
+  /** Where a bone is drawn, in the soldier's own space. */
+  bone(name: BoneName): THREE.Vector3 {
+    return this.pose[name].p.clone();
+  }
+
+  dispose(): void {
+    this.ragdoll.reset();
+  }
+
   muzzleWorld(out = new THREE.Vector3()): THREE.Vector3 {
     out.set(0, 0.065, this.gun.muzzle).applyQuaternion(this.weapon.quaternion).add(this.weapon.position);
     return this.group.localToWorld(out);
@@ -179,6 +197,7 @@ export class SoldierView {
       // Appear in the right place next time, without gliding there.
       this.started = false;
       this.velocity.set(0, 0, 0);
+      this.ragdoll.reset();
       return;
     }
     this.ride = state.ride;
@@ -210,9 +229,26 @@ export class SoldierView {
     this.poseLegs(s);
     this.poseWeapon(s);
     this.poseArms();
-    if (!s.ride) this.ragdoll.update(dt, moodOf(s), 1 - s.knock / RISE_TIME, this.pose, this.weapon, this.gun.muzzle, this.group);
+    if (s.ride) {
+      this.ragdoll.sit(dt, this.pose, this.weapon, this.group);
+      return;
+    }
+    const condition = {
+      mood: moodOf(s),
+      rise: 1 - s.knock / RISE_TIME,
+      health: s.hp,
+      fall: s.fall,
+      hand: this.side > 0 ? "R" : "L",
+    } as const;
+    this.ragdoll.update(dt, condition, this.pose, this.weapon, this.gun.muzzle, this.group);
+  }
+
+  /** Draw the pose, after the physics has had its say. */
+  settle(): void {
+    if (!this.group.visible) return;
+    this.ragdoll.apply(this.pose, this.weapon, this.group);
     this.stow(this.held === 0 ? 1 : 0);
-    if (s.hands) this.stow(this.held);
+    if (this.hands) this.stow(this.held);
     if (this.pack) {
       const { chest } = this.pose;
       this.pack.model.position.set(0, 0.02, this.backZ).applyQuaternion(chest.q).add(chest.p);
@@ -257,6 +293,7 @@ export class SoldierView {
       g.position.copy(this.last);
       g.rotation.y = this.headingOf(s);
       g.updateMatrixWorld();
+      if (s.life !== Life.Active) Object.assign(this.shape, SHAPES.fallen);
       for (const k of ["R", "L"] as const) {
         this.feet[k].planted.copy(this.home(k)).applyMatrix4(g.matrixWorld);
         this.feet[k].now.copy(this.home(k));
