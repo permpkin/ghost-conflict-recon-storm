@@ -1,3 +1,4 @@
+import { Dive } from "../shared/dive";
 import { describe, expect, it } from "vitest";
 import { AiDirector } from "../shared/ai";
 import { applyImpact, stepImpact } from "../shared/impact";
@@ -8,6 +9,7 @@ import { NavGrid } from "../shared/nav";
 import { type GameEvent, MAX_ROUNDS, packInput, parseClientMessage, ROUND_SECONDS } from "../shared/protocol";
 import {
   Button,
+  bodyPoints,
   createBody,
   DT,
   eyePosition,
@@ -235,8 +237,63 @@ describe("combat", () => {
     expect(w.takeEvents().some((e) => e.k === "hit" && e.id === foe.id)).toBe(true);
   });
 
+  const open = { ...map, heights: new Float32Array(map.heights.length), boxes: [] as typeof map.boxes };
+  const sprint = (b: ReturnType<typeof createBody>, on = open) => {
+    for (let i = 0; i < 30; i++) stepBody(on, b, "assault", still(i, { mz: 1, buttons: Button.Sprint }));
+  };
+
+  it.each([[Stance.Prone, Dive.Slide, 2.5, 4.5], [Stance.Crouch, Dive.Roll, 2.2, 4]] as const)(
+    "dives when going down to stance %i at a sprint, and only then",
+    (stance, kind, least, most) => {
+      const b = createBody("assault", 0, 0, 40, 0);
+      sprint(b);
+      const from = b.z;
+      const down = (more: Partial<Input> = {}) => stepBody(open, b, "assault", still(99, { stance, ...more }));
+      down();
+      expect(b.dive).toBe(kind);
+      // Hands are busy, and changing your mind doesn't stop it.
+      expect(down({ stance: Stance.Stand, buttons: Button.Fire }).fired).toBe(false);
+      for (let i = 0; i < 40; i++) down();
+      expect(b).toMatchObject({ dive: Dive.None, stance });
+      expect(from - b.z).toBeGreaterThan(least);
+      expect(from - b.z).toBeLessThan(most);
+
+      const walker = createBody("assault", 0, 0, 40, 0);
+      for (let i = 0; i < 30; i++) stepBody(open, walker, "assault", still(i, { mz: 1 }));
+      stepBody(open, walker, "assault", still(31, { mz: 1, stance }));
+      expect(walker.dive).toBe(Dive.None);
+    },
+  );
+
+  it("rolls into cover and stays tucked against it", () => {
+    const wall = { x: 0, y: 1, z: 30, hx: 3, hy: 1, hz: 0.3, kind: "wall" as const };
+    const near = { ...open, boxes: [wall] };
+    const b = createBody("assault", 0, 0, 40, 0);
+    sprint(b, near);
+    while (b.z > 32.6) stepBody(near, b, "assault", still(1, { mz: 1, buttons: Button.Sprint }));
+    for (let i = 0; i < 45; i++) stepBody(near, b, "assault", still(2, { stance: Stance.Crouch }));
+    expect(b.z).toBeGreaterThan(30.5);
+    expect(b.z).toBeLessThan(30.6);
+    expect(b.coverZ).toBeLessThan(-0.9);
+  });
+
+  it("moves the hit areas with a dive, and a hard hit ends it", () => {
+    const b = createBody("assault", 0, 0, 40, 0);
+    sprint(b);
+    const top = () => Math.max(...Object.values(bodyPoints(b)).map((p) => p.y));
+    const roll = () => stepBody(open, b, "assault", still(1, { stance: Stance.Crouch }));
+    for (let i = 0; i < 11; i++) roll();
+    expect(top()).toBeLessThan(0.95);
+    // Halfway round, the head is lower than the hips.
+    const { head, hips } = bodyPoints(b);
+    expect(head.y).toBeLessThan(hips.y);
+    applyImpact(b, "body", { at: { x: b.x, y: 0.5, z: b.z }, dir: { x: 0, y: 0, z: 1 }, force: 4 }, 0.07);
+    expect(b.dive).toBe(Dive.None);
+    expect(b.knock).toBeGreaterThan(0);
+  });
+
   it("scores head hits separately", () => {
-    const t = { x: 0, y: 0, z: 0, yaw: 0, stance: Stance.Stand, life: Life.Active, lean: 0, knock: 0, fall: 0 };
+    const t = { x: 0, y: 0, z: 0, yaw: 0, stance: Stance.Stand, life: Life.Active, lean: 0, knock: 0, fall: 0, dive: Dive.None, diveTime: 0 };
     const from = (y: number) => raySoldier({ x: 0, y, z: 5 }, { x: 0, y: 0, z: -1 }, t)?.zone;
     expect([from(1.7), from(1.2), from(0.4), from(2)]).toEqual(["head", "body", "legs", undefined]);
   });
@@ -538,7 +595,7 @@ describe("messages", () => {
       '{"t":"in","v":1,"i":[1,0,0,0,0,2048,0]}',
       '{"t":"in","v":1,"i":[1,0,0,0,0,0,7]}',
       '{"t":"ai","i":[[1]]}', '{"t":"switch","id":-1}', '{"t":"order","order":"x","to":null}',
-      '{"t":"order","order":"hold"}', '{"t":"team","team":2}', '{"t":"remove"}', '{"t":"report","id":"1"}', '{"t":"mark","x":1,"y":0,"z":null,"to":null}', '{"t":"mark","x":1,"y":0,"z":2,"to":"all"}',
+      '{"t":"order","order":"hold"}', '{"t":"team","team":2}', '{"t":"remove"}', '{"t":"report","id":"1"}', '{"t":"mark","x":1,"y":0,"z":null,"to":null,"yaw":null}', '{"t":"mark","x":1,"y":0,"z":2,"to":null}', '{"t":"mark","x":1,"y":0,"z":2,"to":null,"yaw":1e9}', '{"t":"mark","x":1,"y":0,"z":2,"to":"all","yaw":null}',
     ];
     for (const m of bad) expect(parseClientMessage(m), m).toBeNull();
   });
@@ -608,6 +665,69 @@ describe("AI", () => {
       else w.takeEvents();
     }
     expect(pistolShots).toBeGreaterThan(2);
+  });
+
+  it("watches the way it was told, and turns only for someone nearby who shoots at it", () => {
+    const open = { ...map, heights: new Float32Array(map.heights.length), boxes: [] };
+    const w = new World("versus", seededRandom(3), open);
+    w.addPlayer(1, "A");
+    const [, guard, , , foe] = w.soldiers;
+    for (const s of w.soldiers) if (s.id > 1 && s !== foe) s.life = Life.Dead;
+    const ai = new AiDirector(w.map, seededRandom(4));
+    const east = -Math.PI / 2;
+    const run = (seconds: number, each?: (tick: number) => void) => {
+      for (let i = 0; i < seconds * 30; i++) {
+        guard.hp = foe.hp = 100;
+        guard.body.poise = 1;
+        // Only the guard thinks. The enemy stands where it is put.
+        if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), [], [], [0]));
+        each?.(i);
+        w.step();
+        ai.hear(w.takeEvents());
+      }
+    };
+    Object.assign(guard.body, { x: 0, y: 0, z: 30 });
+    Object.assign(foe.body, { x: 0, y: 0, z: 50 });
+    w.placeMark(1, { x: 0, y: 0, z: 26 }, 1, east);
+    run(4);
+    expect(Math.hypot(guard.body.x, guard.body.z - 26)).toBeLessThan(0.6);
+    expect(guard.body.yaw).toBeCloseTo(east, 1);
+    // An enemy behind them who holds fire is left alone.
+    run(3);
+    expect(guard.body.yaw).toBeCloseTo(east, 1);
+    const before = guard.body.ammo;
+    const shoot = (i: number) => {
+      foe.aiInput = still(0, { yaw: 0, buttons: i % 8 < 4 ? Button.Fire : 0 });
+      foe.aiInputTick = w.tick;
+    };
+    run(3, shoot);
+    expect(Math.abs(Math.sin(guard.body.yaw))).toBeLessThan(0.3);
+    expect(guard.body.ammo).toBeLessThan(before);
+    foe.life = Life.Dead;
+    w.soldiers[5].life = Life.Active;
+    run(7);
+    expect(guard.body.yaw).toBeCloseTo(east, 1);
+  });
+
+  it("dives into cover that is some way off", () => {
+    const wall = { x: 8, y: 0.6, z: 0, hx: 1.5, hy: 0.6, hz: 0.3, kind: "wall" as const };
+    const open = { ...map, heights: new Float32Array(map.heights.length), boxes: [wall] };
+    const w = new World("versus", seededRandom(3), open);
+    w.addPlayer(1, "A");
+    const [me, bot] = [w.soldiers[0], w.soldiers[4]];
+    for (const s of w.soldiers) if (s !== me && s !== bot) s.life = Life.Dead;
+    Object.assign(me.body, { x: 0, y: 0, z: 40 });
+    Object.assign(bot.body, { x: 0, y: 0, z: 0, yaw: Math.PI });
+    const ai = new AiDirector(w.map, seededRandom(4));
+    const dives = new Set<number>();
+    for (let i = 0; i < 30 * 8; i++) {
+      me.hp = 100;
+      if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), []));
+      w.step();
+      ai.hear(w.takeEvents());
+      dives.add(bot.body.dive);
+    }
+    expect(dives.has(Dive.Roll)).toBe(true);
   });
 
   it("leans out from behind something tall to shoot, and ducks back", () => {

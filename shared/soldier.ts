@@ -1,4 +1,5 @@
 import { bodyRadius, stepCover } from "./cover";
+import { Dive, DIVE_SPEED, DIVE_TIME, diveDrag, type DiveKind, divePoints } from "./dive";
 import { isKnockedDown, RISE_TIME, stepImpact } from "./impact";
 import { type GameMap, MAX_WADE, raycastWorld, standingHeight, STEP_HEIGHT, waterDepth } from "./map";
 import { aimDirection, clamp, pointAlong, type Vec3 } from "./math";
@@ -198,8 +199,11 @@ export interface Body {
   poise: number;
   /** Seconds until back on their feet, or 0 when standing. */
   knock: number;
-  /** Yaw the head points toward after a fall. */
+  /** Yaw the head points toward after a fall, or the way a dive is going. */
   fall: number;
+  dive: DiveKind;
+  /** Seconds into the dive. */
+  diveTime: number;
   /** Direction to the cover being hugged. Its length is how settled they are, up to 1. */
   coverX: number;
   coverZ: number;
@@ -239,6 +243,8 @@ export function createBody(role: Role, x: number, y: number, z: number, yaw: num
     poise: 1,
     knock: 0,
     fall: 0,
+    dive: Dive.None,
+    diveTime: 0,
     coverX: 0,
     coverZ: 0,
     grenades: GRENADES,
@@ -249,6 +255,8 @@ export function createBody(role: Role, x: number, y: number, z: number, yaw: num
 export const eyeHeight = (stance: StanceId) => [1.62, 1.12, 0.36][stance];
 export const has = (buttons: number, flag: number) => (buttons & flag) !== 0;
 
+/** Water deeper than this is too deep to lie down in. */
+const SHALLOW = 0.3;
 const SPEED = [4.2, 2.3, 0.8] as const;
 const SPREAD_SCALE = [1, 0.7, 0.45] as const;
 
@@ -315,6 +323,21 @@ function stepThrow(b: Body, input: Input): number | null {
   return held;
 }
 
+/** Start, continue or finish a dive. It starts when someone goes down while running. */
+function stepDive(b: Body, wanted: StanceId, depth: number): void {
+  if (b.dive !== Dive.None) {
+    b.diveTime += DT;
+    if (b.diveTime < DIVE_TIME[b.dive] && !isKnockedDown(b) && depth <= SHALLOW) return;
+    b.dive = Dive.None;
+    b.diveTime = 0;
+    return;
+  }
+  const free = !isKnockedDown(b) && b.stagger === 0 && b.windup === 0 && depth <= SHALLOW;
+  if (!free || b.stance !== Stance.Stand || wanted === Stance.Stand || Math.hypot(b.vx, b.vz) < DIVE_SPEED) return;
+  b.dive = wanted === Stance.Prone ? Dive.Slide : Dive.Roll;
+  b.fall = Math.atan2(-b.vx, -b.vz);
+}
+
 /** Put one gun away and take out the other. */
 function stepSlot(b: Body, role: Role, input: Input): void {
   b.swap = Math.max(0, b.swap - DT);
@@ -341,15 +364,21 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input): { fired
   let input = raw;
   if (isKnockedDown(b)) input = { ...raw, mx: 0, mz: 0, buttons: raw.buttons & NO_CONTROL };
   else if (b.stagger > 0) input = { ...raw, buttons: raw.buttons & ~Button.Sprint };
+  const depth = waterDepth(map, b.x, b.z);
+  stepDive(b, input.stance, depth);
+  if (b.dive !== Dive.None) {
+    // Momentum decides where they go, and both hands are busy.
+    const stance = b.dive === Dive.Slide ? Stance.Prone : Stance.Crouch;
+    input = { ...input, mx: 0, mz: 0, stance, buttons: input.buttons & NO_CONTROL };
+  }
   const thrown = stepThrow(b, input);
   // The throwing hand is off the weapon.
   if (b.windup > 0) input = { ...input, buttons: input.buttons & ~(Button.Fire | Button.Aim | Button.Sprint | Button.Reload) };
   const turned = Math.abs(b.yaw - input.yaw) + Math.abs(b.pitch - input.pitch);
   b.yaw = input.yaw;
   b.pitch = input.pitch;
-  const depth = waterDepth(map, b.x, b.z);
   // Lying down in water would drown them.
-  b.stance = input.stance === Stance.Prone && depth > 0.3 ? Stance.Crouch : input.stance;
+  b.stance = input.stance === Stance.Prone && depth > SHALLOW ? Stance.Crouch : input.stance;
   b.buttons = input.buttons;
   stepSlot(b, role, input);
 
@@ -368,15 +397,31 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input): { fired
   const grip = 1 - Math.exp(-(b.stagger > 0 || isKnockedDown(b) ? 4 : 11) * DT);
   const moveX = mx * cos - mz * sin;
   const moveZ = -mx * sin - mz * cos;
-  b.vx += (moveX * speed - b.vx) * grip;
-  b.vz += (moveZ * speed - b.vz) * grip;
+  if (b.dive === Dive.None) {
+    b.vx += (moveX * speed - b.vx) * grip;
+    b.vz += (moveZ * speed - b.vz) * grip;
+  } else {
+    const keep = Math.exp(-diveDrag(b.dive, b.diveTime / DIVE_TIME[b.dive]) * DT);
+    b.vx *= keep;
+    b.vz *= keep;
+  }
   if (mx === 0 && mz === 0 && Math.hypot(b.vx, b.vz) < 0.05) {
     b.vx = 0;
     b.vz = 0;
   }
 
-  stepCover(map, b, b.stance === Stance.Crouch && !isKnockedDown(b), moveX, moveZ);
+  // A roll that ends beside cover finishes tucked in against it.
+  const settling = b.dive === Dive.None || b.diveTime > DIVE_TIME[b.dive] * 0.6;
+  stepCover(map, b, b.stance === Stance.Crouch && !isKnockedDown(b) && settling, moveX, moveZ);
+  const [fromX, fromZ] = [b.x, b.z];
   moveAndCollide(map, b);
+  if (b.dive !== Dive.None) {
+    // Whatever stops the body takes its momentum too.
+    const went = Math.hypot(b.x - fromX, b.z - fromZ) / DT;
+    const share = Math.min(1, went / Math.max(1e-6, Math.hypot(b.vx, b.vz)));
+    b.vx *= share;
+    b.vz *= share;
+  }
   stepLean(map, b, input);
   return { fired: stepWeapon(b, gunIn(role, b.slot), input, turned), thrown };
 }
@@ -384,7 +429,7 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input): { fired
 /** Advance someone in a vehicle seat. They aim and shoot, but the vehicle moves them. */
 export function stepRider(b: Body, role: Role, input: Input, speed: number, driving: boolean): boolean {
   stepImpact(b);
-  b.windup = 0;
+  b.windup = b.dive = b.diveTime = 0;
   const turned = Math.abs(b.yaw - input.yaw) + Math.abs(b.pitch - input.pitch);
   b.yaw = input.yaw;
   b.pitch = input.pitch;
@@ -522,6 +567,8 @@ export interface Target {
   lean: number;
   knock: number;
   fall: number;
+  dive: DiveKind;
+  diveTime: number;
 }
 
 /** Distance along a ray to a capsule from `a` to `b`, or Infinity. */
@@ -560,6 +607,12 @@ function raySphere(o: Vec3, d: Vec3, c: Vec3, r: number): number {
 
 /** Main points of the body, shared by hit tests and by the AI's idea of what it can see. */
 export function bodyPoints(s: Omit<Target, "life">): { head: Vec3; chest: Vec3; hips: Vec3; feet: Vec3 } {
+  if (s.dive !== Dive.None) {
+    const go = aimDirection(s.fall, 0);
+    const at = ({ f, y }: { f: number; y: number }): Vec3 => ({ x: s.x + go.x * f, y: s.y + y, z: s.z + go.z * f });
+    const { head, chest, hips, feet } = divePoints(s.dive, s.diveTime / DIVE_TIME[s.dive]);
+    return { head: at(head), chest: at(chest), hips: at(hips), feet: at(feet) };
+  }
   const lying = s.knock > RISE_TIME * 0.5;
   const f = aimDirection(lying ? s.fall : s.yaw, 0);
   const right = rightOf(s.yaw);

@@ -1,3 +1,4 @@
+import { DIVE_TIME, type DiveKind } from "../shared/dive";
 import { AI_INTERVAL, AiDirector } from "../shared/ai";
 import { angleDelta, lerp } from "../shared/math";
 import {
@@ -242,8 +243,8 @@ export class Connection {
     this.send({ t: "order", order, to });
   }
 
-  placeMark(at: { x: number; y: number; z: number }, to: number | null): void {
-    this.send({ t: "mark", x: round(at.x, 2), y: round(at.y, 2), z: round(at.z, 2), to });
+  placeMark(at: { x: number; y: number; z: number }, to: number | null, yaw: number | null): void {
+    this.send({ t: "mark", x: round(at.x, 2), y: round(at.y, 2), z: round(at.z, 2), to, yaw: yaw && round(yaw, 2) });
   }
 
   chooseTeam(team: Team): void {
@@ -311,5 +312,13 @@ function blend(a: SoldierRow, b: SoldierRow, t: number): SoldierState {
     coverX: lerp(a[19], b[19], t),
     coverZ: lerp(a[20], b[20], t),
     knock: a[17] > b[17] ? lerp(a[17], b[17], t) : b[17],
+    fall: b[22] === 0 && a[22] !== 0 ? a[18] : b[18],
+    ...blendDive(a, b, t),
   };
+}
+
+/** One snapshot may fall before a dive starts or after it ends. Run the clock through those gaps. */
+function blendDive(a: SoldierRow, b: SoldierRow, t: number): { dive: DiveKind; diveTime: number } {
+  if (b[22] === 0) return { dive: a[22], diveTime: a[22] === 0 ? 0 : lerp(a[23], DIVE_TIME[a[22]], t) };
+  return { dive: b[22], diveTime: lerp(a[22] === b[22] ? a[23] : 0, b[23], t) };
 }

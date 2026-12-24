@@ -97,7 +97,7 @@ export class Hud {
   }
 
   updateWeapon(role: Role | null, body: Body | null, fov: number, aim: { x: number; y: number } | null): void {
-    this.reticle.hidden = !body || body.knock > 0 || body.windup > 0;
+    this.reticle.hidden = !body || body.knock > 0 || body.windup > 0 || body.dive !== 0;
     if (!role || !body) {
       setText(this.ammo, "");
       setText(this.weaponName, "");

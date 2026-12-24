@@ -1,4 +1,5 @@
 import { ALERT, Awareness } from "./awareness";
+import { Dive } from "./dive";
 import { Fleet } from "./fleet";
 import { type Grenade, GRENADE_BLAST, stepGrenade, throwGrenade } from "./grenade";
 import { applyImpact, isKnockedDown, type Push, RISE_TIME } from "./impact";
@@ -130,7 +131,7 @@ export interface Soldier {
   controller: number;
   useProgress: number;
   /** Standing order, used while AI steers this soldier. */
-  order: { kind: Order; by: number; x: number; z: number };
+  order: { kind: Order; by: number; x: number; z: number; yaw: number | null };
   aiInput: Input | null;
   aiInputTick: number;
   /** Tick of the last shot, which gives a hiding soldier away. */
@@ -374,21 +375,21 @@ export class World {
   }
 
   /** Send AI teammates to a spot. People only see the marker. */
-  placeMark(playerId: number, at: Vec3, to: number | null): void {
+  placeMark(playerId: number, at: Vec3, to: number | null, yaw: number | null = null): void {
     const p = this.players.get(playerId);
     if (!p || (to !== null && this.soldiers[to]?.team !== p.team)) return;
     const edge = this.map.size / 2 - MARK_MARGIN;
     const x = round(clamp(at.x, -edge, edge), 2);
     const z = round(clamp(at.z, -edge, edge), 2);
     const y = round(standingHeight(this.map, x, z, at.y), 2);
-    const order = { kind: "go" as Order, by: p.id, x, z };
+    const order = { kind: "go" as Order, by: p.id, x, z, yaw };
     const sent = this.recipients(p, to);
     for (const s of sent) s.order = order;
     const person = to !== null && sent.length === 0 ? to : null;
     // A person sees one marker at a time from each teammate. AI markers go when their soldier's order changes.
     this.marks = this.marks.filter((m) => m.by !== p.id || (to !== null && (person === null || m.person !== person)));
     this.marks.push({
-      id: this.nextMark++, by: p.id, to: sent.map((s) => s.id), x, y, z,
+      id: this.nextMark++, by: p.id, to: sent.map((s) => s.id), x, y, z, yaw,
       team: p.team, order, person, all: to === null, until: this.tick + MARK_TICKS,
     });
     this.dropFinishedMarks();
@@ -693,7 +694,7 @@ export class World {
   }
 
   private applyInput(s: Soldier, input: Input, view: number): void {
-    const down = isKnockedDown(s.body);
+    const down = isKnockedDown(s.body) || s.body.dive !== Dive.None;
     if (has(input.buttons & ~s.body.buttons, Button.Ride) && !down && !this.canRevive(s)) this.fleet.toggle(s);
     const ride = this.fleet.rideOf(s.id);
     if (ride) {
@@ -951,7 +952,7 @@ export class World {
     s.useProgress = 0;
     this.fleet.eject(s);
     this.awareness.drop(s.id);
-    Object.assign(s.body, { vx: 0, vz: 0, buttons: s.body.buttons & Button.Sidearm, lean: 0, twist: 0, tilt: 0, stagger: 0, knock: 0, windup: 0, coverX: 0, coverZ: 0 });
+    Object.assign(s.body, { vx: 0, vz: 0, buttons: s.body.buttons & Button.Sidearm, lean: 0, twist: 0, tilt: 0, stagger: 0, knock: 0, dive: 0, diveTime: 0, windup: 0, coverX: 0, coverZ: 0 });
     this.events.push({ k: "down", id: s.id, by: by.id, dead, zone });
     this.count(s, "downs");
     if (by.team !== s.team) this.count(by, "kills");
@@ -1042,7 +1043,7 @@ export class World {
     return this.soldiers.map((s) =>
       view === null || s.team === view || s.life !== Life.Active || this.sightings.sees(view, s.id, this.tick)
         ? this.fullRow(s)
-        : [s.id, 0, 0, 0, 0, 0, 0, s.life, 0, 0, s.controller, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        : [s.id, 0, 0, 0, 0, 0, 0, s.life, 0, 0, s.controller, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     );
   }
 
@@ -1087,6 +1088,8 @@ export class World {
       round(s.body.coverX, 2),
       round(s.body.coverZ, 2),
       1,
+      s.body.dive,
+      round(s.body.diveTime, 2),
     ];
   }
 
@@ -1100,9 +1103,9 @@ export class World {
     const team = this.players.get(playerId)?.team;
     const out: OrderRow[] = [];
     for (const s of this.soldiers) {
-      const { kind, by, x, z } = s.order;
+      const { kind, by, x, z, yaw } = s.order;
       if (kind === "follow" && by === NOBODY) continue;
-      if (s.team === team || playerId === this.hosts[s.team]) out.push([s.id, ORDERS.indexOf(kind), by, x, z]);
+      if (s.team === team || playerId === this.hosts[s.team]) out.push([s.id, ORDERS.indexOf(kind), by, x, z, yaw]);
     }
     return out;
   }
@@ -1112,7 +1115,7 @@ export class World {
     const p = this.players.get(playerId);
     return this.marks
       .filter((m) => m.by === playerId || (m.team === p?.team && this.showsPeople(m) && (m.all || m.person === p.soldier)))
-      .map(({ id, by, to, person, x, y, z }) => ({ id, by, to: person === null ? to : [person], x, y, z }));
+      .map(({ id, by, to, person, x, y, z, yaw }) => ({ id, by, to: person === null ? to : [person], x, y, z, yaw }));
   }
 
   ownState(playerId: number): OwnState | null {
@@ -1124,7 +1127,7 @@ export class World {
 
 const other = (team: Team): Team => (team === 0 ? 1 : 0);
 
-const followOrder = (by: number) => ({ kind: "follow" as Order, by, x: 0, z: 0 });
+const followOrder = (by: number) => ({ kind: "follow" as Order, by, x: 0, z: 0, yaw: null });
 
 const targetOf = (s: Soldier): Target => ({
   x: s.body.x,
@@ -1136,6 +1139,8 @@ const targetOf = (s: Soldier): Target => ({
   lean: s.body.lean,
   knock: s.body.knock,
   fall: s.body.fall,
+  dive: s.body.dive,
+  diveTime: s.body.diveTime,
 });
 
 const idleInput = (b: Body): Input => ({

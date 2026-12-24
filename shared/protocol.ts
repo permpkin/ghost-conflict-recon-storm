@@ -1,3 +1,4 @@
+import type { DiveKind } from "./dive";
 import type { Biome } from "./map";
 import type { MapFile } from "./map-file";
 import type { Vec3 } from "./math";
@@ -110,13 +111,14 @@ export interface Me {
 
 /**
  * [id, x, y, z, yaw, pitch, stance, life, buttons, hp, controller, reloading, useProgress,
- *  lean, twist, tilt, stagger, knock, fall, coverX, coverZ, seen]
+ *  lean, twist, tilt, stagger, knock, fall, coverX, coverZ, seen, dive, seconds into the dive]
  * When `seen` is 0 our side can't see this enemy, and everything except id, life and controller is blank.
  */
 export type SoldierRow = [
   number, number, number, number, number, number,
   StanceId, LifeId, number, number, number, 0 | 1, number,
   number, number, number, number, number, number, number, number, 0 | 1,
+  DiveKind, number,
 ];
 
 /** Rough direction in eighths of a turn and distance in metres of an enemy nearby but out of sight. */
@@ -128,8 +130,8 @@ export type VehicleRow = [
   VehicleStatusId, (number | null)[], number, number,
 ];
 
-/** [soldier, index into ORDERS, player who gave it, x, z]. Soldiers on plain follow are left out. */
-export type OrderRow = [number, number, number, number, number];
+/** [soldier, index into ORDERS, player who gave it, x, z, yaw to watch or null]. Soldiers on plain follow are left out. */
+export type OrderRow = [number, number, number, number, number, number | null];
 
 /**
  * What an alerted enemy knows: [soldier, x, z, seconds since a player was there, index into MOODS,
@@ -150,6 +152,8 @@ export interface Mark {
   x: number;
   y: number;
   z: number;
+  /** Which way to watch from there, or null when nobody said. */
+  yaw: number | null;
 }
 
 export type GameEvent =
@@ -230,7 +234,7 @@ export type ClientMessage =
   | { t: "ai"; inputs: AiInput[] }
   | { t: "switch"; id: number }
   | { t: "order"; order: "follow" | "hold"; to: number | null }
-  | { t: "mark"; x: number; y: number; z: number; to: number | null }
+  | { t: "mark"; x: number; y: number; z: number; to: number | null; yaw: number | null }
   | { t: "team"; team: Team }
   /** Vote to remove a player. */
   | { t: "remove"; id: number }
@@ -333,8 +337,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         ? { t: "order", order: m.order, to: m.to }
         : null;
     case "mark":
-      return isPosition(m.x) && isPosition(m.y) && isPosition(m.z) && isRecipient(m.to)
-        ? { t: "mark", x: m.x, y: m.y, z: m.z, to: m.to }
+      return isPosition(m.x) && isPosition(m.y) && isPosition(m.z) && isRecipient(m.to) && (m.yaw === null || inRange(m.yaw, -7, 7))
+        ? { t: "mark", x: m.x, y: m.y, z: m.z, to: m.to, yaw: m.yaw }
         : null;
     case "team":
       return m.team === 0 || m.team === 1 ? { t: "team", team: m.team } : null;

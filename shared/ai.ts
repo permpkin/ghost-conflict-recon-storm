@@ -1,4 +1,5 @@
 import { DRIVE_ROOM, Driver } from "./driver";
+import { Dive, type DiveKind } from "./dive";
 import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
 import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } from "./grenade";
 import { type GameMap, hasLineOfSight, type Route } from "./map";
@@ -49,6 +50,8 @@ interface Unit extends RosterEntry {
   fall: number;
   /** Metres per second, smoothed over a few thoughts. */
   speed: number;
+  dive: DiveKind;
+  diveTime: number;
 }
 
 interface Car {
@@ -67,8 +70,10 @@ interface Command {
   by: number;
   x: number;
   z: number;
+  /** Which way to watch once there. */
+  yaw: number | null;
 }
-const NO_ORDER: Command = { kind: "follow", by: 0, x: 0, z: 0 };
+const NO_ORDER: Command = { kind: "follow", by: 0, x: 0, z: 0, yaw: null };
 
 /** Somewhere to hide, and how to shoot from it: stand up, or lean left (-1) or right (1). */
 interface CoverSpot extends Point {
@@ -119,6 +124,16 @@ interface Brain {
   wentBy: Leg | null;
   /** Last place on the route. Alerted soldiers don't stray far from it. */
   post: Point | null;
+  /** Running at full speed since. */
+  ranSince: number | null;
+  /** Running for this cover, ending in a roll. */
+  dash: CoverSpot | null;
+  dashUntil: number;
+  /** Staying flat until this time. */
+  proneUntil: number;
+  /** Shot at from this way, and turned toward it until then. */
+  alarmYaw: number;
+  alarmUntil: number;
   /** Pistol in hand, and the earliest time to draw it again. */
   sidearm: boolean;
   nextDrawAt: number;
@@ -153,6 +168,12 @@ const RECOGNISE = 1.5;
 const CALM_DOWN = 8;
 const HEARING = 48;
 const PISTOL_RANGE = 14;
+/** Cover further than this is worth sprinting for. The roll starts this far short of it. */
+const DASH_RANGE = 5.5;
+const ROLL_LENGTH = 3;
+/** A soldier told to watch one way turns for shots passing this close, from enemies no further than this. */
+const NEAR_MISS = 2.5;
+const NEARBY = 40;
 const LEAD_MEMORY = 14;
 /** How long to stay in cover, looking out now and then, after losing sight of the enemy. */
 const COVER_PATIENCE = 6;
@@ -171,6 +192,7 @@ export class AiDirector {
   private readonly nav: NavGrid;
   private readonly brains = new Map<number, Brain>();
   private units: Unit[] = [];
+  private given = new Map<number, Command>();
   private cars: Car[] = [];
   /** By vehicle id, for vehicles with an enemy crew. */
   private readonly drivers = new Map<number, Driver>();
@@ -225,6 +247,11 @@ export class AiDirector {
       if (shooter?.human) this.foughtAt[shooter.team] = this.now;
       const near = this.units.some((u) => u.team !== team && (distance2d(u, from) < HEARING || distance2d(u, impact) < 7));
       if (shooter && near) this.foughtAt[shooter.team === 0 ? 1 : 0] = this.now;
+      const shotAt = this.units.filter((u) => u.team !== team && distance2d(u, from) < NEARBY && passes(from, impact, u) < NEAR_MISS);
+      for (const u of shotAt) {
+        const brain = this.brains.get(u.id);
+        if (brain) Object.assign(brain, { alarmYaw: headingTo(u, from), alarmUntil: this.now + 5 });
+      }
       for (const u of this.units) {
         const brain = this.brains.get(u.id);
         if (!brain || u.zone || u.team === team) continue;
@@ -269,12 +296,14 @@ export class AiDirector {
       lean: r[13],
       knock: r[17],
       fall: r[18],
+      dive: r[22],
+      diveTime: r[23],
       seen: r[21] === 1,
       speed: paceOf(before[r[0]], r, dt),
     }));
     this.trackCars(vehicles);
     this.grenades = grenades;
-    const given = new Map(orders.map(([id, kind, by, x, z]) => [id, { kind: ORDERS[kind], by, x, z }]));
+    this.given = new Map(orders.map(([id, kind, by, x, z, yaw]) => [id, { kind: ORDERS[kind], by, x, z, yaw }]));
     const known = new Map(alerts.map((a) => [a[0], a]));
     const out: AiInput[] = [];
     for (const u of this.units) {
@@ -284,9 +313,10 @@ export class AiDirector {
       }
       const b = this.brainOf(u);
       if (u.zone) this.recall(b, known.get(u.id));
-      const input = this.control(u, given.get(u.id) ?? NO_ORDER);
+      const input = this.control(u, this.given.get(u.id) ?? NO_ORDER);
       this.pickGun(u, b);
       if (b.sidearm) input.buttons |= Button.Sidearm;
+      b.ranSince = input.buttons & Button.Sprint ? (b.ranSince ?? this.now) : null;
       out.push({ id: u.id, input, sees: b.seenAt === this.now ? b.target : null });
     }
     return out;
@@ -344,6 +374,12 @@ export class AiDirector {
         leg: null,
         wentBy: null,
         post: null,
+        ranSince: null,
+        dash: null,
+        dashUntil: 0,
+        proneUntil: 0,
+        alarmYaw: 0,
+        alarmUntil: 0,
         sidearm: false,
         nextDrawAt: 0,
         wobble: this.random() * 100,
@@ -391,7 +427,12 @@ export class AiDirector {
       b.throwing = null;
       return u.crew === car.id ? this.crewAboard(u, b, car) : this.rideAlong(u, b, car, skill, order);
     }
-    const escape = this.flee(u);
+    if (u.dive !== Dive.None) {
+      // Nothing to do but land, ready to face the enemy.
+      const yaw = b.lead ? headingTo(u, b.lead) : u.yaw;
+      return input(STILL, yaw, 0, u.dive === Dive.Slide ? Stance.Prone : Stance.Crouch, 0);
+    }
+    const escape = this.flee(u, b);
     if (escape) {
       b.throwing = null;
       return escape;
@@ -404,7 +445,10 @@ export class AiDirector {
     }
     const lift = order.kind === "follow" ? this.findLift(u) : null;
     if (lift) return this.climbIn(u, b, lift);
+    const post = order.kind === "go" && order.yaw !== null ? this.postOf(u, order) : null;
+    if (post && distance2d(u, post) < 3) return this.watch(u, b, skill, order, post);
     const enemy = this.spot(u, b, skill);
+    if (b.dash) return this.dashOn(u, b, b.dash);
     const mark = enemy ?? b.lead;
     const quiet = this.isQuiet(u, order);
     if (mark && !quiet && b.nextThrowAt < this.now && this.windUp(u, b, mark)) {
@@ -419,6 +463,54 @@ export class AiDirector {
     b.cover = null;
     if (!u.zone && b.lead && this.now - b.leadAt > LEAD_MEMORY) b.lead = null;
     return u.zone ? this.patrol(u, b) : this.support(u, b, order);
+  }
+
+  /**
+   * Stay at the marker looking the way the player chose. Enemies elsewhere are left alone until one nearby shoots
+   * at this soldier. Once that stops, go back to watching.
+   */
+  private watch(u: Unit, b: Brain, skill: Skill, order: Command, post: Point): Input {
+    const alarmed = this.now < b.alarmUntil;
+    const yaw = alarmed ? b.alarmYaw : order.yaw!;
+    b.cover = b.dash = null;
+    b.settled = false;
+    b.pushUntil = 0;
+    // Take the last steps carefully, already looking the right way. After that only move when pushed off the spot.
+    const closing = distance2d(u, post) > (b.goal ? 0.3 : 0.9);
+    if (!closing) {
+      b.path = [];
+      b.goal = null;
+    }
+    const step = (facing: number) => (closing ? this.moveTo(u, b, post, facing) : STILL);
+    // Look over low cover rather than at it.
+    const seesPast = (y: number) =>
+      hasLineOfSight(this.map, { x: u.x, y: u.y + y, z: u.z }, { x: u.x - Math.sin(yaw) * 4, y: u.y + y, z: u.z - Math.cos(yaw) * 4 });
+    const stance = closing || (!seesPast(1.05) && seesPast(1.6)) ? Stance.Stand : Stance.Crouch;
+    const enemy = this.spot(u, b, skill, yaw);
+    if (enemy && !this.isQuiet(u, order)) {
+      if (alarmed) b.alarmUntil = Math.max(b.alarmUntil, this.now + 2);
+      b.coverCheckAt = Infinity;
+      const act = this.fight(u, b, enemy, skill, order);
+      b.coverCheckAt = this.now;
+      return { ...act, ...step(act.yaw), stance };
+    }
+    return input(step(yaw), yaw, 0, stance, Button.Aim);
+  }
+
+  /** Has been sprinting long enough to dive. */
+  private running(b: Brain): boolean {
+    return b.ranSince !== null && this.now - b.ranSince > 0.5;
+  }
+
+  /** Sprint to cover and roll in behind it. */
+  private dashOn(u: Unit, b: Brain, cover: CoverSpot): Input {
+    const gap = distance2d(u, cover);
+    const rolling = gap < ROLL_LENGTH && this.running(b);
+    if (rolling || gap < 1 || this.now > b.dashUntil) {
+      b.dash = null;
+      return input(rolling ? { mx: 0, mz: 1 } : STILL, headingTo(u, cover), 0, Stance.Crouch, 0);
+    }
+    return this.advance(u, b, cover, { sprint: true });
   }
 
   // -- Vehicles --------------------------------------------------------------
@@ -554,7 +646,8 @@ export class AiDirector {
 
   // -- Perception ------------------------------------------------------------
 
-  private spot(u: Unit, b: Brain, skill: Skill): Unit | null {
+  /** The nearest enemy in view. With `watch`, only those roughly that way. */
+  private spot(u: Unit, b: Brain, skill: Skill, watch: number | null = null): Unit | null {
     const eye = headOf(u);
     let best: Unit | null = null;
     let bestD = Infinity;
@@ -572,8 +665,8 @@ export class AiDirector {
       const wary = known || b.lead !== null;
       let range = Math.max(skill.sight * this.map.sight * look.range * (known ? 1.25 : wary ? 1.15 : 1), STEALTH.reveal + 0.5);
       if (d > range || d > bestD) continue;
-      const off = Math.abs(angleDelta(u.yaw, headingTo(u, o)));
-      if (off > (wary || close ? 1.9 : FIELD_OF_VIEW)) continue;
+      const off = Math.abs(angleDelta(watch ?? u.yaw, headingTo(u, o)));
+      if (off > ((wary || close) && watch === null ? 1.9 : FIELD_OF_VIEW)) continue;
       if (!this.sees(u, o, eye, headOf(o)) && !this.sees(u, o, eye, chestOf(o))) continue;
       if (!o.zone && !close) {
         range *= Math.exp(-0.4 * foliageBetween(this.map, eye, chestOf(o)));
@@ -647,8 +740,8 @@ export class AiDirector {
 
   // -- Grenades --------------------------------------------------------------
 
-  /** Run from the nearest grenade that could reach us. */
-  private flee(u: Unit): Input | null {
+  /** Run from the nearest grenade that could reach us, and dive flat once some way off. */
+  private flee(u: Unit, b: Brain): Input | null {
     for (const [, x, y, z] of this.grenades) {
       const d = distance2d(u, { x, z });
       // One still flying overhead is on its way to somebody else.
@@ -662,6 +755,8 @@ export class AiDirector {
         away += turn;
         break;
       }
+      if (d > 4.5 && this.running(b)) b.proneUntil = this.now + 1.8;
+      if (this.now < b.proneUntil) return input({ mx: 0, mz: 1 }, away, 0, Stance.Prone, 0);
       return input({ mx: 0, mz: 1 }, away, 0, Stance.Stand, Button.Sprint);
     }
     return null;
@@ -733,6 +828,12 @@ export class AiDirector {
         b.pushUntil = this.now + 1.5 + this.random() * 2;
         b.cover = null;
       }
+      const leaves = order.kind === "go" && distance2d(u, this.postOf(u, order)) > 2;
+      if (b.cover && !leaves && distance2d(u, b.cover) > DASH_RANGE) {
+        b.dash = b.cover;
+        b.dashUntil = this.now + 4;
+        return this.dashOn(u, b, b.dash);
+      }
     }
     let move = { mx: 0, mz: 0 };
     let stance: StanceId = d > 18 ? Stance.Crouch : Stance.Stand;
@@ -779,8 +880,10 @@ export class AiDirector {
     return people.find((o) => o.human === by) ?? people[0];
   }
 
-  /** Each soldier's own spot around a marker, so they don't stand on each other. */
+  /** The marker itself, or each soldier's own spot around one they share, so they don't stand on each other. */
   private postOf(u: Unit, order: Command): Point {
+    const shared = [...this.given].some(([id, o]) => id !== u.id && o.kind === "go" && o.x === order.x && o.z === order.z);
+    if (!shared) return { x: order.x, z: order.z };
     const a = (u.id % 4) * (Math.PI / 2) + 0.6;
     const spot = { x: order.x + Math.cos(a) * 1.3, z: order.z + Math.sin(a) * 1.3 };
     return this.nav.isOpen(spot.x, spot.z) ? spot : { x: order.x, z: order.z };
@@ -1082,6 +1185,13 @@ function peekPose(cover: CoverSpot, hide: boolean): { stance: StanceId; buttons:
   if (cover.peek === "stand") return { stance: hide ? Stance.Crouch : Stance.Stand, buttons: 0 };
   const side = cover.peek === -1 ? Button.LeftShoulder : 0;
   return { stance: Stance.Crouch, buttons: side | (hide ? 0 : Button.Lean) };
+}
+
+/** How close a shot came to someone, seen from above. */
+function passes(from: Point, to: Point, p: Point): number {
+  const [dx, dz] = [to.x - from.x, to.z - from.z];
+  const t = Math.min(1, Math.max(0, ((p.x - from.x) * dx + (p.z - from.z) * dz) / (dx * dx + dz * dz || 1)));
+  return distance2d(p, { x: from.x + dx * t, z: from.z + dz * t });
 }
 
 const STILL = { mx: 0, mz: 0 };

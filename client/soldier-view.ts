@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { Dive, DIVE_TIME, type DiveKind, type DivePose, divePose } from "../shared/dive";
 import { type GameMap, standingHeight } from "../shared/map";
 import { RISE_TIME } from "../shared/impact";
 import { aimDirection, angleDelta, damp } from "../shared/math";
@@ -6,7 +7,7 @@ import type { RosterEntry } from "../shared/protocol";
 import { Button, gunIn, has, Life, type LifeId, type Slot, sideOf, slotOf, Stance, type StanceId } from "../shared/soldier";
 import { pointBone, solveLimb } from "./limb";
 import { type Mood, Ragdoll, type Wound } from "./ragdoll";
-import { ARM, boneOffset, createPose, createRig, createWeapon, type GunModel, LEG, type Pose, type Rig } from "./rig";
+import { ARM, boneOffset, createPose, createRig, createWeapon, type GunModel, type Joint, LEG, type Pose, type Rig } from "./rig";
 import { STEERING_WHEEL } from "./vehicle-view";
 
 export interface SoldierState {
@@ -26,6 +27,10 @@ export interface SoldierState {
   tilt: number;
   stagger: number;
   knock: number;
+  /** The way a dive is going, while there is one. */
+  fall: number;
+  dive: DiveKind;
+  diveTime: number;
   coverX: number;
   coverZ: number;
   /** Set in a vehicle seat. Position is then the floor under the seat. */
@@ -97,6 +102,8 @@ export class SoldierView {
   private windup = 0;
   private tossedFor = Infinity;
   private recoil = 0;
+  /** The dive being drawn, and how much of the pose it decides. */
+  private dive: DivePose & { kind: DiveKind; share: number } = { ...divePose(Dive.Roll, 0), kind: Dive.None, share: 0 };
   private readonly ragdoll: Ragdoll;
   private breath = Math.random() * 10;
 
@@ -163,6 +170,7 @@ export class SoldierView {
     }
     this.ride = state.ride;
     const s = state.ride ? this.sit(dt, state, state.ride) : state;
+    this.stepDive(s);
     if (!state.ride) this.track(dt, s);
     this.stepSwap(dt, slotOf(s.buttons));
     this.weapon.visible = !state.ride?.driving;
@@ -171,7 +179,7 @@ export class SoldierView {
     const sprint = up && has(s.buttons, Button.Sprint) && speed > 4.6 && s.stance === Stance.Stand;
 
     this.raisedFor -= dt;
-    const raise = up && !sprint && !has(s.buttons, Button.Throw) && (has(s.buttons, Button.Aim) || this.raisedFor > 0 || s.stance === Stance.Prone);
+    const raise = up && !sprint && s.dive === Dive.None && !has(s.buttons, Button.Throw) && (has(s.buttons, Button.Aim) || this.raisedFor > 0 || s.stance === Stance.Prone);
     this.raised = damp(this.raised, raise ? 1 : 0, 11, dt);
     this.sprinting = damp(this.sprinting, sprint ? 1 : 0, 9, dt);
     this.side = damp(this.side, sideOf(s.buttons), 10, dt);
@@ -184,12 +192,25 @@ export class SoldierView {
 
     this.stepFeet(dt, s, speed);
     this.poseTorso(s);
+    this.poseDive();
     this.poseLegs(s);
     this.poseWeapon(s);
     this.poseArms();
     if (!s.ride) this.ragdoll.update(dt, moodOf(s), 1 - s.knock / RISE_TIME, this.pose, this.weapon, this.gun.muzzle, this.group);
     this.stowGun();
     this.rig.apply(this.pose);
+  }
+
+  private stepDive(s: SoldierState): void {
+    this.dive.kind = s.dive;
+    if (s.dive === Dive.None) {
+      this.dive.share = 0;
+      return;
+    }
+    const progress = Math.min(1, s.diveTime / DIVE_TIME[s.dive]);
+    const { smoothstep } = THREE.MathUtils;
+    this.dive.share = smoothstep(progress, 0, 0.12) * (1 - smoothstep(progress, 0.8, 1));
+    Object.assign(this.dive, divePose(s.dive, progress));
   }
 
   /** Fix the body to its seat and return the aim relative to the vehicle. */
@@ -214,7 +235,7 @@ export class SoldierView {
       this.started = true;
       this.last.set(s.x, s.y, s.z);
       g.position.copy(this.last);
-      g.rotation.y = s.yaw;
+      g.rotation.y = this.headingOf(s);
       g.updateMatrixWorld();
       for (const k of ["R", "L"] as const) {
         this.feet[k].planted.copy(this.home(k)).applyMatrix4(g.matrixWorld);
@@ -228,8 +249,13 @@ export class SoldierView {
     }
     this.last.set(s.x, s.y, s.z);
     g.position.set(s.x, damp(g.position.y, s.y, 20, dt), s.z);
-    g.rotation.set(0, s.yaw, 0);
+    g.rotation.set(0, this.headingOf(s), 0);
     g.updateMatrixWorld();
+  }
+
+  /** The body points where a dive is going, whichever way the player looks. */
+  private headingOf(s: SoldierState): number {
+    return s.yaw + angleDelta(s.yaw, s.fall) * this.dive.share;
   }
 
   private easeShape(dt: number, s: SoldierState, speed: number, sprint: boolean): void {
@@ -277,7 +303,7 @@ export class SoldierView {
       return;
     }
     const flat = Math.abs(this.shape.lie) > 0.7;
-    const yaw = s.yaw;
+    const yaw = this.headingOf(s);
     const vx = this.velocity.x * Math.cos(yaw) - this.velocity.z * Math.sin(yaw);
     const vz = this.velocity.x * Math.sin(yaw) + this.velocity.z * Math.cos(yaw);
     const cycle = flat ? 0.9 : 1.15 + speed * 0.29;
@@ -332,6 +358,24 @@ export class SoldierView {
     return THREE.MathUtils.clamp(standingHeight(this.map, w.x, w.z, y) - y, -0.45, 0.45);
   }
 
+  /** Turn the torso over with the dive. The limbs are solved from wherever this puts it. */
+  private poseDive(): void {
+    const { share, pitch, curl, hipY, hipForward, kind } = this.dive;
+    if (share === 0) return;
+    const { hips, belly, chest, head } = this.pose;
+    const turned = (angle: number) => new THREE.Quaternion().setFromAxisAngle(X, -angle);
+    const hang = (name: "belly" | "chest" | "head", from: Joint) => boneOffset(name).applyQuaternion(from.q).add(from.p);
+    hips.p.lerp(new THREE.Vector3(0, hipY, -hipForward), share);
+    hips.q.slerp(turned(pitch), share);
+    belly.p.copy(hang("belly", hips));
+    belly.q.slerp(turned(pitch + 0.4 * curl), share);
+    chest.p.copy(hang("chest", belly));
+    chest.q.slerp(turned(pitch + 0.9 * curl), share);
+    head.p.copy(hang("head", chest));
+    // Eyes ahead in a slide, chin on the chest in a roll.
+    head.q.slerp(turned(kind === Dive.Slide ? pitch - 1.1 : pitch + 1.4 * curl), share);
+  }
+
   private poseLegs(s: SoldierState): void {
     const { hips } = this.pose;
     const flat = THREE.MathUtils.clamp(Math.abs(this.shape.lie) / 1.4, 0, 1);
@@ -344,6 +388,16 @@ export class SoldierView {
       const upright = new THREE.Vector3(out * 0.18, 0, -1);
       const lying = new THREE.Vector3(out * 0.8, this.shape.lie > 0 ? -0.5 : 1, 0);
       const pole = upright.lerp(lying, flat);
+      const { share, pitch, curl } = this.dive;
+      if (share > 0) {
+        // Stretched out behind in a slide, knees pulled up to the chest in a roll.
+        const reach = 0.85 - 0.45 * curl;
+        const angle = pitch + Math.PI - 1.1 * curl;
+        const tucked = new THREE.Vector3(out * 0.13, hips.p.y + Math.cos(angle) * reach, hips.p.z - Math.sin(angle) * reach);
+        tucked.y = Math.max(LEG.ankle, tucked.y);
+        target.lerp(tucked, share);
+        pole.lerp(new THREE.Vector3(out * 0.18, 0, -1).applyQuaternion(hips.q), share);
+      }
       const leg = solveLimb(root, target, LEG.upper, LEG.lower, pole);
       const thigh = this.pose[`leg${k}`];
       const shin = this.pose[`shin${k}`];
@@ -358,6 +412,7 @@ export class SoldierView {
       const kneel = s.stance === Stance.Crouch && foot.z > 0.15 ? 0.7 : 0;
       const toe = this.shape.lie > 0 ? this.shape.lie * 0.95 : this.shape.lie * 0.8;
       ankle.q.setFromAxisAngle(X, -(lift + kneel * (1 - flat) + toe));
+      if (share > 0) ankle.q.slerp(shin.q.clone().multiply(new THREE.Quaternion().setFromAxisAngle(X, -0.7)), share);
     }
   }
 
@@ -425,6 +480,15 @@ export class SoldierView {
 
     w.quaternion.copy(readyQ).slerp(runQ, this.sprinting).slerp(aimQ, this.raised);
     w.position.copy(readyP).lerp(runP, this.sprinting).lerp(aimP, this.raised);
+    const { share, kind } = this.dive;
+    if (share > 0) {
+      // Reaching ahead with it in a slide, hugged across the chest in a roll.
+      const slide = kind === Dive.Slide;
+      const carry = slide ? new THREE.Vector3(side * 0.1, 0.62, -0.16) : new THREE.Vector3(side * 0.12, 0.08, -0.26);
+      const turn = slide ? new THREE.Euler(1.25, side * 0.25, 0, "YXZ") : new THREE.Euler(0.4, side * 1.1, 0, "YXZ");
+      w.position.lerp(carry.applyQuaternion(chest.q).add(chest.p), share);
+      w.quaternion.slerp(chest.q.clone().multiply(new THREE.Quaternion().setFromEuler(turn)), share);
+    }
     const lowered = Math.sin(this.swap * Math.PI);
     if (lowered > 0.01) {
       // Down to the hip, where one gun is exchanged for the other.

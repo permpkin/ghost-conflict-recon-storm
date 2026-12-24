@@ -95,6 +95,7 @@ const controls = new Controls(canvas, {
     if (next && next[0] !== predictor.soldier) net.switchTo(next[0]);
   },
   orderKey: (state) => orders.key(state),
+  orderClick: () => orders.click(),
   scroll: (direction) => orders.scroll(direction),
 });
 
@@ -448,6 +449,9 @@ function frame(now: number): void {
       knock: own.knock,
       coverX: own.coverX,
       coverZ: own.coverZ,
+      fall: own.fall,
+      dive: own.dive,
+      diveTime: own.diveTime,
     };
   }
   cars.forEach((c, i) => {

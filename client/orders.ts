@@ -1,6 +1,7 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { type GameMap, raycastWorld, standingHeight } from "../shared/map";
-import { pointAlong, type Vec3 } from "../shared/math";
+import { distance2d, pointAlong, type Vec3 } from "../shared/math";
 import type { Mark } from "../shared/protocol";
 import { eyeHeight, Life } from "../shared/soldier";
 import type { Connection } from "./net";
@@ -32,6 +33,9 @@ export class SquadOrders {
   private pressedAt: number | null = null;
   private pickedAt = -Infinity;
   private aim: Vec3 | null = null;
+  /** The spot once it is clicked down. From then on the mouse picks which way to watch. */
+  private spot: Vec3 | null = null;
+  private facing: number | null = null;
   private readonly pins = new Map<string, Pin>();
   private readonly known = new Set<number>();
   private readonly tags = new TagLayer(document.getElementById("tags")!);
@@ -74,6 +78,7 @@ export class SquadOrders {
   key(state: "down" | "up" | "cancel"): void {
     if (state === "down") {
       this.pressedAt = performance.now();
+      this.spot = null;
       return;
     }
     const net = this.links.net();
@@ -82,13 +87,20 @@ export class SquadOrders {
     this.pressedAt = null;
     if (state === "cancel" || !pressed || !net) return;
     if (held) {
-      if (this.aim) net.placeMark(this.aim, this.pick);
+      if (this.aim) net.placeMark(this.aim, this.pick, this.facing);
       return;
     }
     const targets = this.pick === null ? this.mates() : [this.pick];
     const ai = targets.filter((id) => net.latest?.s[id]?.[10] === 0);
     net.setOrder(ai.some((id) => net.orderOf(id) === "follow") ? "hold" : "follow", this.pick);
     this.pickedAt = performance.now();
+  }
+
+  /** Fix the spot and go on to choose the direction, or pick the spot up again. */
+  click(): boolean {
+    if (this.pressedAt === null) return false;
+    this.spot = this.spot ? null : this.aim;
+    return true;
   }
 
   private get marking(): boolean {
@@ -105,7 +117,8 @@ export class SquadOrders {
     if (!net?.latest) return;
     if (this.pick !== null && !this.mates().includes(this.pick)) this.pick = null;
     if (!sight) this.pressedAt = null;
-    this.aim = sight && this.marking ? this.spotOn(sight) : null;
+    this.aim = sight && this.marking ? (this.spot ?? this.spotOn(sight)) : null;
+    this.facing = this.spot && sight ? this.facingFrom(this.spot, sight) : null;
     const text = `Orders to: ${this.pickName()}`;
     if (this.status.textContent !== text) this.status.textContent = text;
 
@@ -119,7 +132,7 @@ export class SquadOrders {
     }
 
     const live = new Set<string>();
-    const place: Place = (key, at, kind, names) => {
+    const place: Place = (key, at, kind, names, yaw, hint) => {
       live.add(key);
       let pin = this.pins.get(key);
       if (!pin) {
@@ -128,11 +141,15 @@ export class SquadOrders {
         this.scene.add(pin.group);
       }
       // A marker for one teammate takes their color. Shared ones keep the squad color.
-      pin.show(at, kind, names.length === 1 ? names[0].color : undefined);
+      pin.show(at, kind, yaw, names.length === 1 ? names[0].color : undefined);
       const metres = Math.round(camera.position.distanceTo(pin.group.position));
-      tags.push({ key, at: { x: at.x, y: at.y + 1.75, z: at.z }, names, text: "Go here!", note: `${metres} m`, kind });
+      tags.push({ key, at: { x: at.x, y: at.y + 1.75, z: at.z }, names, text: "Go here!", note: hint ?? `${metres} m`, kind });
     };
-    if (this.aim) place("draft", this.aim, "draft", [this.pick === null ? { text: "All team" } : this.nameTag(this.pick)]);
+    if (this.aim) {
+      const names = [this.pick === null ? { text: "All team" } : this.nameTag(this.pick)];
+      const hint = !this.spot ? "Click to set which way to watch" : this.facing === null ? "Point where to watch" : "Watch this way";
+      place("draft", this.aim, "draft", names, this.facing, hint);
+    }
     for (const mark of net.marks) this.showMark(mark, net.you, place);
     for (const [key, pin] of this.pins) {
       if (live.has(key)) continue;
@@ -140,6 +157,12 @@ export class SquadOrders {
       this.pins.delete(key);
     }
     this.tags.show(tags, camera);
+  }
+
+  /** From the spot toward whatever is under the reticle. */
+  private facingFrom(spot: Vec3, sight: { from: Vec3; dir: Vec3 }): number | null {
+    const to = this.spotOn(sight) ?? pointAlong(sight.from, sight.dir, MARK_RANGE);
+    return distance2d(spot, to) < 0.7 ? null : Math.atan2(spot.x - to.x, spot.z - to.z);
   }
 
   private nameTag(id: number): Name {
@@ -153,10 +176,10 @@ export class SquadOrders {
     if (own) {
       // Everyone it was sent to may have new orders by now, while other people can still see it.
       const names = mark.to.length > 0 ? mark.to.map((id) => this.nameTag(id)) : [{ text: "Players" }];
-      place(`m${mark.id}`, mark, "sent", names);
+      place(`m${mark.id}`, mark, "sent", names, mark.yaw);
     } else {
       const from = this.links.net()?.players.find((p) => p.id === mark.by)?.name ?? "Teammate";
-      place(`m${mark.id}`, mark, "alert", [{ text: from }]);
+      place(`m${mark.id}`, mark, "alert", [{ text: from }], mark.yaw);
     }
   }
 
@@ -170,16 +193,24 @@ export class SquadOrders {
 }
 
 type Kind = "draft" | "sent" | "alert";
-type Place = (key: string, at: Vec3, kind: Kind, names: Name[]) => void;
+type Place = (key: string, at: Vec3, kind: Kind, names: Name[], yaw: number | null, hint?: string) => void;
 
 interface Name {
   text: string;
   color?: string;
 }
 
+/** An arrow at chest height, solid so that it reads from any side. */
+function arrow(): THREE.BufferGeometry {
+  const shaft = new THREE.CylinderGeometry(0.05, 0.05, 0.9, 6).translate(0, 0.45, 0);
+  const point = new THREE.ConeGeometry(0.19, 0.5, 8).translate(0, 1.15, 0);
+  return mergeGeometries([shaft, point]).rotateX(-Math.PI / 2).translate(0, 1.05, 0);
+}
+
 class Pin {
   private static readonly ring = new THREE.RingGeometry(0.5, 0.64, 28).rotateX(-Math.PI / 2);
   private static readonly pole = new THREE.CylinderGeometry(0.025, 0.025, 1.6, 5).translate(0, 0.8, 0);
+  private static readonly pointer = arrow();
   private static readonly colors = { draft: "#74e0a4", sent: "#74e0a4", alert: "#e8c530" };
   readonly group = new THREE.Group();
 
@@ -193,12 +224,17 @@ class Pin {
     polygonOffsetUnits: -8,
   });
 
+  /** Points along -Z at rest, like a soldier. */
+  private readonly arrow = new THREE.Mesh(Pin.pointer, this.material);
+
   constructor() {
-    this.group.add(new THREE.Mesh(Pin.ring, this.material), new THREE.Mesh(Pin.pole, this.material));
+    this.group.add(new THREE.Mesh(Pin.ring, this.material), new THREE.Mesh(Pin.pole, this.material), this.arrow);
   }
 
-  show(p: Vec3, kind: Kind, color: string = Pin.colors[kind]): void {
+  show(p: Vec3, kind: Kind, yaw: number | null, color: string = Pin.colors[kind]): void {
     this.material.color.set(color);
+    this.arrow.visible = yaw !== null;
+    this.arrow.rotation.y = yaw ?? 0;
     this.material.opacity = kind === "draft" ? 0.55 : 0.95;
     this.group.position.set(p.x, p.y + 0.06, p.z);
   }

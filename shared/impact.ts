@@ -1,3 +1,4 @@
+import { Dive } from "./dive";
 import { clamp, type Vec3 } from "./math";
 import { type Body, DT, type HitZone, Stance } from "./soldier";
 
@@ -50,13 +51,15 @@ export function applyImpact(b: Body, zone: HitZone, { at: point, dir, force }: P
     b.knock = Math.max(b.knock, RISE_TIME + 0.4);
     return;
   }
-  if (b.stance === Stance.Prone) return;
+  if (b.stance === Stance.Prone && b.dive === Dive.None) return;
   b.poise -= force * BALANCE_COST[zone] * (b.stance === Stance.Crouch ? 0.7 : 1);
   if (b.poise > 0) return;
   b.knock = LIE_TIME + RISE_TIME;
   b.fall = Math.atan2(-fx, -fz);
   b.poise = 1;
   b.reloading = 0;
+  b.dive = Dive.None;
+  b.diveTime = 0;
 }
 
 /** Advance the springs and timers. Part of the predicted step, so it must stay deterministic. */

@@ -6,6 +6,8 @@ export interface Actions {
   nextSoldier(): void;
   /** The order key went down or up. A cancelled press sends nothing. */
   orderKey(state: "down" | "up" | "cancel"): void;
+  /** Left click while the order key is down. Returns true when it was meant for the marker, not the gun. */
+  orderClick(): boolean;
   scroll(direction: 1 | -1): void;
 }
 
@@ -33,7 +35,7 @@ export class Controls {
         this.capture();
         return;
       }
-      if (e.button === 0) this.firing = true;
+      if (e.button === 0) this.firing = !(this.keys.has("KeyF") && this.actions.orderClick());
       if (e.button === 2) this.aiming = true;
     });
     addEventListener("mouseup", (e) => {

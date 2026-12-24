@@ -106,12 +106,15 @@ vehicles, and draw routes for them. Work in progress is kept in the browser unti
   follow the twisted gun. Enough push in a short time knocks a soldier down.
 - **Guns:** everyone carries a pistol besides their main weapon. `gunIn()` gives the one in hand, and
   `Button.Sidearm` stays on while that is the pistol. AI draws it when caught close up with an empty weapon.
+- **Dives:** going down while sprinting starts a slide into prone or a roll into a crouch. `shared/dive.ts` gives
+  the body's shape at each moment, which both the hit areas and the drawn soldier follow.
 - **Ragdoll:** `client/ragdoll.ts` shows the stumble, fall and get-up. It is visual only; the server
   decides who is down and for how long.
 - **Grenades:** `shared/grenade.ts` holds the fuse, blast, throw strength and bounces. The server flies each
   grenade, and the client draws its aiming arc with the same function.
 - **Orders:** `client/orders.ts` handles follow, hold and "Go here!" markers. Each AI
   teammate keeps their own marker until their order changes. People only see markers, for 20 seconds.
+  A marker can also say which way to watch. AI then turns away only for someone nearby who shoots at it.
 
 ## Enemy awareness
 

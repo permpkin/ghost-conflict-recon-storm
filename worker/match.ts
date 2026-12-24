@@ -192,7 +192,7 @@ export class Match extends DurableObject<Env> {
         this.world.setOrder(c.id, m.order, m.to);
         break;
       case "mark":
-        this.world.placeMark(c.id, m, m.to);
+        this.world.placeMark(c.id, m, m.to, m.yaw);
         break;
       case "team":
         if (!this.world.chooseTeam(c.id, m.team)) {

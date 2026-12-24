@@ -1,7 +1,8 @@
+import { Dive } from "../shared/dive";
 import type { GameMap } from "../shared/map";
 import { lerp } from "../shared/math";
 import type { OwnState } from "../shared/protocol";
-import { applyKick, type Body, type Input, type Role, stepBody, stepRider } from "../shared/soldier";
+import { applyKick, type Body, DT, type Input, type Role, stepBody, stepRider } from "../shared/soldier";
 import { type Pose, pushClear, type VehicleKind } from "../shared/vehicle";
 
 /** Values that are smoothed between ticks and after corrections. */
@@ -92,6 +93,7 @@ export class Predictor {
       this.error[k] *= fade;
       out[k] = lerp(this.previous[k], this.body[k], alpha) + this.error[k];
     }
+    if (out.dive !== Dive.None) out.diveTime = Math.max(0, out.diveTime - (1 - alpha) * DT);
     return out;
   }
 }
