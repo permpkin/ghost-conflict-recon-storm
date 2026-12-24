@@ -3,17 +3,19 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { type Biome, type Foliage, type GameMap, type Road, terrainHeight, waterDepth } from "../shared/map";
 import { MAX_DIG } from "../shared/ground";
 import { clamp, lerp, seededRandom } from "../shared/math";
+import { ZONE } from "../shared/level";
 import type { Area } from "../shared/scenery";
 import { solidsAround } from "../shared/solids";
 import { splitMix, surfaceAt, type Surface, SURFACES } from "../shared/surface";
-import { type Atmosphere, atmosphere } from "./atmosphere";
+import { type Atmosphere, atmosphere, levelAir } from "./atmosphere";
+import { type LevelFiles, showLevel } from "./level-view";
 import { originalCard, originalTrees } from "./originals";
 import { cardGeometry } from "./scenery-view";
 import { coatTextures, GRASS, grassTexture, groundTexture, leafTexture, rippleTexture, roadTexture, tallGrassTexture } from "./textures";
-import { ZONE, Zones } from "./zones";
+import { Zones } from "./zones";
 
 /** Ground, sky, plants and light for one map. SceneryView draws everything solid. */
-export function buildScene(map: GameMap): {
+export function buildScene(map: GameMap, files?: LevelFiles): {
   scene: THREE.Scene;
   sun: THREE.DirectionalLight;
   /** Holds everything on the map that stays in place. */
@@ -21,16 +23,16 @@ export function buildScene(map: GameMap): {
   /** Redraw the ground in an area where its height changed. */
   reshape: (area: Area) => void;
 } {
-  const air = atmosphere(map.biome, map.hour);
+  const air = map.level ? levelAir(map.level.info) : atmosphere(map.biome, map.hour);
   const scene = new THREE.Scene();
   scene.background = air.haze;
   scene.fog = new THREE.Fog(air.haze, air.near, air.far);
-  const zones = new Zones(scene, map.size, air.far);
-  const reshapeGround = terrain(map, zones);
-  const coverings = [...roads(map, zones), ...plants(map, zones), ...foliage(map, zones)];
-  scene.add(sky(air), new THREE.HemisphereLight(air.sky, air.ground, air.fill));
+  const zones = new Zones(scene, map.size, air.far, Boolean(files));
+  const reshape = files ? () => {} : landscape(map, zones);
+  if (files) showLevel(files, scene, zones);
+  if (!files || files.sky.length === 0) scene.add(sky(air));
+  scene.add(new THREE.HemisphereLight(air.sky, air.ground, air.fill));
   if (map.water !== null) scene.add(water(map, map.water, air));
-  treeLine(map, zones);
 
   const sun = new THREE.DirectionalLight(air.sun, air.sunPower);
   sun.userData.offset = air.toSun;
@@ -43,12 +45,18 @@ export function buildScene(map: GameMap): {
   c.right = c.top = 32;
   c.far = 140;
   scene.add(sun, sun.target);
+  return { scene, sun, zones, reshape };
+}
 
-  const reshape = (area: Area) => {
+/** Adds the ground and what grows and lies on it. Returns a function that redraws an area where the height changed. */
+function landscape(map: GameMap, zones: Zones): (area: Area) => void {
+  const reshapeGround = terrain(map, zones);
+  const coverings = [...roads(map, zones), ...plants(map, zones), ...foliage(map, zones)];
+  treeLine(map, zones);
+  return (area) => {
     reshapeGround(area);
     for (const c of coverings) settle(c, map, area);
   };
-  return { scene, sun, zones, reshape };
 }
 
 /** Keep the shadow area around the camera's subject. Snapping stops shadow edges crawling. */

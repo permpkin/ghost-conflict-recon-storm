@@ -479,7 +479,7 @@ export function cellBox(p: Piece, cell: number): Box {
   return cellRange(p, x, x + 1, y, y + 1, z, z + 1);
 }
 
-const onGround = (map: GameMap, b: Box) => b.y - b.hy <= terrainHeight(map, b.x, b.z) + 0.3;
+const onGround = (map: GameMap, b: Box) => b.y - b.hy <= terrainHeight(map, b.x, b.z, b.y - b.hy) + 0.3;
 
 export const hasFooting = (p: Piece) => p.grounded && !RESTING.has(p.whole.kind);
 

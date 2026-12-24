@@ -11,7 +11,7 @@
     "dev:server": "npm run db && wrangler dev --var TEST_ACCOUNTS:true",
     "db": "wrangler d1 migrations apply DB --local",
     "start": "vite build --mode home && npm run db && wrangler dev --var TEST_ACCOUNTS:true --assets .local/site",
-    "convert": "node tools/ghost-recon/convert.ts",
+    "convert": "node tools/run.mjs tools/ghost-recon/convert.ts",
     "build": "vite build",
     "deploy": "npm run typecheck && npm test && vite build && wrangler d1 migrations apply DB --remote && wrangler deploy",
     "typecheck": "tsc --noEmit && tsc --noEmit -p worker",

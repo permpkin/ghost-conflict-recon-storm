@@ -4,7 +4,7 @@ import { ALERT } from "../shared/awareness";
 import type { Box } from "../shared/map";
 import { createDesertMap } from "../shared/maps";
 import { seededRandom } from "../shared/math";
-import { type AiInput, type GameEvent, packAi, parseClientMessage } from "../shared/protocol";
+import { type AiInput, type GameEvent, MAX_AI, MAX_MESSAGE_BYTES, packAi, parseClientMessage } from "../shared/protocol";
 import { Life, Stance } from "../shared/soldier";
 import { type Soldier, World } from "../shared/world";
 
@@ -119,6 +119,12 @@ describe("what enemies know", () => {
     const m = { t: "ai", i: [packAi({ ...stay({ id: 5 } as Soldier, 2) })] };
     expect(parseClientMessage(JSON.stringify(m))).toMatchObject({ inputs: [{ id: 5, sees: 2 }] });
     expect(parseClientMessage(JSON.stringify({ ...m, i: [[5, m.i[0][1], "2"]] }))).toBeNull();
+    // As many as the largest level has, at their longest.
+    const row = packAi({ id: 999, input: { seq: 1e9, mx: -0.12, mz: -0.34, yaw: -1234.5678, pitch: -1.2345, buttons: 2114, stance: 2 }, sees: 999 });
+    const full = JSON.stringify({ ...m, i: Array(MAX_AI).fill(row) });
+    expect(full.length).toBeLessThan(MAX_MESSAGE_BYTES);
+    expect(parseClientMessage(full)).toMatchObject({ inputs: { length: MAX_AI } });
+    expect(parseClientMessage(JSON.stringify({ ...m, i: Array(MAX_AI + 1).fill(row) }))).toBeNull();
   });
 });
 

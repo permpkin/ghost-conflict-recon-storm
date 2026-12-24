@@ -20,6 +20,7 @@ import {
 } from "./map";
 import { clamp, distance2d, headingTo, pointAlong, turnToward, type Vec3 } from "./math";
 import type { Gun } from "./kits";
+import type { Point } from "./nav";
 import { type Command, followOrder } from "./orders";
 import {
   type AiInput,
@@ -135,7 +136,7 @@ export interface Soldier {
   team: Team;
   role: Role;
   name: string;
-  zone?: { x: number; z: number; radius: number };
+  zone?: { x: number; y?: number; z: number; radius: number };
   radio?: boolean;
   route?: number;
   /** Id of the vehicle this enemy crews. No other AI may drive it. */
@@ -442,7 +443,7 @@ export class World {
     const x = round(clamp(at.x, -edge, edge), 2);
     const z = round(clamp(at.z, -edge, edge), 2);
     const y = round(standingHeight(this.map, x, z, at.y), 2);
-    const order: Command = { ...followOrder(p.id), kind: "go", x, z, yaw };
+    const order: Command = { ...followOrder(p.id), kind: "go", x, y, z, yaw };
     let sent = this.recipients(p, to);
     const person = to !== null && sent.length === 0 ? to : null;
     if (to === null) {
@@ -712,19 +713,19 @@ export class World {
     }
   }
 
-  private addSoldier(team: Team, role: Role, name: string, x: number, z: number, yaw: number): Soldier {
-    const s = this.createSoldier(this.soldiers.length, team, role, name, { x, z, yaw });
+  private addSoldier(team: Team, role: Role, name: string, spawn: Spawn): Soldier {
+    const s = this.createSoldier(this.soldiers.length, team, role, name, spawn);
     this.soldiers.push(s);
     return s;
   }
 
-  private createSoldier(id: number, team: Team, role: Role, name: string, { x, z, yaw }: Spawn): Soldier {
+  private createSoldier(id: number, team: Team, role: Role, name: string, { x, y, z, yaw }: Spawn): Soldier {
     return {
       id,
       team,
       role,
       name,
-      body: createBody(role, x, terrainHeight(this.map, x, z), z, yaw),
+      body: createBody(role, x, terrainHeight(this.map, x, z, y), z, yaw),
       hp: MAX_HP,
       life: Life.Active,
       bleedOut: 0,
@@ -741,30 +742,31 @@ export class World {
   }
 
   private addSquad(team: Team, spawn: Spawn): void {
-    SQUAD_ROLES.forEach((role, i) =>
-      this.addSoldier(team, role, SQUAD_NAMES[team][i], spawn.x + (i - 1.5) * SQUAD_SPACING, spawn.z, spawn.yaw),
-    );
+    SQUAD_ROLES.forEach((role, i) => {
+      const row = { x: spawn.x + (i - 1.5) * SQUAD_SPACING, z: spawn.z };
+      this.addSoldier(team, role, SQUAD_NAMES[team][i], { ...(this.map.level ? this.openSpot(spawn, 3) : row), yaw: spawn.yaw });
+    });
   }
 
   private addEnemies(): void {
     for (const { x, z, radius, count, route } of this.map.zones) {
       for (let i = 0; i < count; i++) {
-        const at = this.openSpot(x, z, radius);
-        const s = this.addSoldier(1, this.enemyRole(), "Hostile", at.x, at.z, this.random() * Math.PI * 2);
+        const at = this.openSpot({ x, z }, radius);
+        const s = this.addSoldier(1, this.enemyRole(), "Hostile", { ...at, yaw: this.random() * Math.PI * 2 });
         s.zone = { x, z, radius };
         s.radio = i === 0 && count > 1;
         s.route = route;
       }
     }
-    this.map.guards.forEach(({ x, z, yaw, route }, i) => {
-      const s = this.addSoldier(1, this.enemyRole(), "Hostile", x, z, yaw);
-      s.zone = { x, z, radius: GUARD_RADIUS };
+    this.map.guards.forEach(({ x, y, z, yaw, route }, i) => {
+      const s = this.addSoldier(1, this.enemyRole(), "Hostile", { x, y, z, yaw });
+      s.zone = { x, y, z, radius: GUARD_RADIUS };
       s.radio = i % GUARDS_PER_RADIO === 0;
       s.route = route;
     });
     this.map.vehicles.forEach(({ x, z, yaw, route, crew = 0 }, id) => {
       for (let i = 0; i < crew; i++) {
-        const s = this.addSoldier(1, this.enemyRole(), "Hostile", x, z, yaw);
+        const s = this.addSoldier(1, this.enemyRole(), "Hostile", { x, z, yaw });
         s.zone = { x, z, radius: GUARD_RADIUS };
         s.radio = i === 0 && crew > 1;
         s.route = route;
@@ -778,7 +780,7 @@ export class World {
 
   private prepareWaves(entries: Entries): WaveDirector {
     const slots = Array.from({ length: WAVES.alive }, () => {
-      const s = this.addSoldier(1, "assault", "Hostile", 0, 0, 0);
+      const s = this.addSoldier(1, "assault", "Hostile", { x: 0, z: 0, yaw: 0 });
       s.life = Life.Dead;
       s.gone = true;
       return s.id;
@@ -800,10 +802,10 @@ export class World {
     });
   }
 
-  private enlist(id: number, role: Role, at: { x: number; z: number }, wave: WaveTraits, crew?: number): void {
-    const { x, z } = crew === undefined ? this.openSpot(at.x, at.z, 5) : at;
-    const s = this.createSoldier(id, 1, role, "Hostile", { x, z, yaw: headingTo(at, waveStart(this.map)) });
-    s.zone = { x: at.x, z: at.z, radius: GUARD_RADIUS };
+  private enlist(id: number, role: Role, at: Point, wave: WaveTraits, crew?: number): void {
+    const { x, y, z } = crew === undefined ? this.openSpot(at, 5) : at;
+    const s = this.createSoldier(id, 1, role, "Hostile", { x, y, z, yaw: headingTo(at, waveStart(this.map)) });
+    s.zone = { x: at.x, y: at.y, z: at.z, radius: GUARD_RADIUS };
     s.wave = wave;
     this.soldiers[id] = s;
     if (crew !== undefined) {
@@ -821,8 +823,8 @@ export class World {
       if (s.team !== 0) continue;
       if (s.life === Life.Dead) {
         s.body = createBody(s.role, 0, 0, 0, start.yaw);
-        const { x, z } = this.openSpot(start.x, start.z, 3);
-        Object.assign(s.body, { x, z, y: terrainHeight(this.map, x, z) });
+        const { x, y, z } = this.openSpot(start, 3);
+        Object.assign(s.body, { x, z, y: terrainHeight(this.map, x, z, y) });
         s.order = followOrder(NOBODY);
         s.paused = null;
         this.recruits.push(rosterEntry(s));
@@ -854,7 +856,8 @@ export class World {
     return roll < 0.65 ? "assault" : roll < 0.85 ? "gunner" : "sniper";
   }
 
-  private openSpot(cx: number, cz: number, radius: number): { x: number; z: number } {
+  private openSpot(middle: Point, radius: number): Point {
+    const { x: cx, z: cz } = middle;
     for (let i = 0; i < 60; i++) {
       const a = this.random() * Math.PI * 2;
       const r = Math.sqrt(this.random()) * radius;
@@ -865,9 +868,14 @@ export class World {
       );
       const edge = this.map.size / 2 - MARK_MARGIN;
       const outside = Math.abs(x) > edge || Math.abs(z) > edge || waterDepth(this.map, x, z) > MAX_WADE / 2;
-      if (!blocked && !outside) return { x, z };
+      if (blocked || outside) continue;
+      const { level } = this.map;
+      if (!level) return { x, z };
+      // On the same floor, and not behind a wall.
+      const y = level.placeAt(x, z, middle.y);
+      if (y !== null && hasLineOfSight(this.map, { x: cx, y: (middle.y ?? y) + 1.2, z: cz }, { x, y: y + 1.2, z })) return { x, y, z };
     }
-    return { x: cx, z: cz };
+    return middle;
   }
 
   roster(): RosterEntry[] {
@@ -1419,9 +1427,9 @@ export class World {
     const team = this.players.get(playerId)?.team;
     const out: OrderRow[] = [];
     for (const s of this.soldiers) {
-      const { kind, by, x, z, yaw, on, seat } = s.order;
+      const { kind, by, x, y, z, yaw, on, seat } = s.order;
       if (kind === "follow" && by === NOBODY) continue;
-      if (s.team === team || playerId === this.hosts[s.team]) out.push([s.id, ORDERS.indexOf(kind), by, x, z, yaw, on, seat]);
+      if (s.team === team || playerId === this.hosts[s.team]) out.push([s.id, ORDERS.indexOf(kind), by, x, z, yaw, on, seat, y ?? null]);
     }
     return out;
   }

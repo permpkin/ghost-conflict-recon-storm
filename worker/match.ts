@@ -1,10 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
-import { buildMap } from "../shared/map-build";
 import type { MapFile } from "../shared/map-file";
 import {
+  type LevelRef,
+  type MatchSummary,
   MAX_MESSAGE_BYTES,
   MAX_PLAYERS,
-  type MatchSummary,
   type Mode,
   parseClientMessage,
   type ServerMessage,
@@ -15,7 +15,7 @@ import { TICK_RATE } from "../shared/soldier";
 import { World } from "../shared/world";
 import { newKey } from "./http";
 import type { Env } from "./index";
-import { loadMap } from "./maps";
+import { type OpenedMap, openMap } from "./levels";
 import { publishRoom, REFRESH_MS, saveMatch, saveReport, unpublishRoom } from "./records";
 
 const TICK_MS = 1000 / TICK_RATE;
@@ -44,7 +44,7 @@ interface Connection {
 export class Match extends DurableObject<Env> {
   private world: World | null = null;
   /** Sent to every player, so a map edited meanwhile can't differ between them. */
-  private map: MapFile | null = null;
+  private map: MapFile | LevelRef | null = null;
   private room = "";
   private connections = new Map<WebSocket, Connection>();
   private nextId = 1;
@@ -82,10 +82,10 @@ export class Match extends DurableObject<Env> {
       if (visit === "listed") return refuse(4005, "That match has ended");
       if (visit === "public" && !account) return refuse(4003, "Sign in to open a public match");
       if (visit === "public" && params.has("banned")) return refuse(4003, "This account can't join public matches");
-      const file = await loadMap(this.env, params.get("map") ?? "");
+      const opened = await openMap(this.env, params.get("map") ?? "");
       // Someone else may have opened the match during the wait. Then theirs counts.
-      if (!this.world && !file) return refuse(4004, "That map no longer exists");
-      if (!this.world && file) this.begin(file, params);
+      if (!this.world && !opened) return refuse(4004, "That map no longer exists");
+      if (!this.world && opened) this.begin(opened, params);
     }
     if (this.open) {
       if (params.has("banned")) return refuse(4003, "This account can't join public matches");
@@ -105,15 +105,15 @@ export class Match extends DurableObject<Env> {
   }
 
   /** The first player in a room picks its mode, its map, and whether strangers can join. */
-  private begin(file: MapFile, params: URLSearchParams): void {
+  private begin({ map, sent }: OpenedMap, params: URLSearchParams): void {
     this.open = params.get("visit") === "public";
-    this.world = new World((params.get("mode") ?? "coop") as Mode, Math.random, buildMap(file), this.open);
+    this.world = new World((params.get("mode") ?? "coop") as Mode, Math.random, map, this.open);
     this.invite = newKey(12);
     this.accounts.clear();
     this.removed.clear();
     this.resultSent = false;
     this.listedAt = 0;
-    this.map = file;
+    this.map = sent;
     this.room = params.get("room") ?? "";
     this.sentRound = this.world.round;
   }

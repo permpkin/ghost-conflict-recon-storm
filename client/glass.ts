@@ -40,7 +40,7 @@ export class GlassShards {
   constructor(
     scene: THREE.Scene,
     /** Live terrain height, so shards land in craters too. */
-    private readonly groundAt: (x: number, z: number) => number,
+    private readonly groundAt: (x: number, z: number, y: number) => number,
   ) {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute([-0.5, -0.35, 0, 0.55, -0.2, 0, -0.05, 0.6, 0], 3));
@@ -99,7 +99,7 @@ export class GlassShards {
     s.v.y -= GRAVITY * dt;
     s.p.addScaledVector(s.v, dt);
     s.q.premultiply(this.turn.setFromAxisAngle(s.axis, s.spin * dt));
-    const floor = this.groundAt(s.p.x, s.p.z) + 0.015;
+    const floor = this.groundAt(s.p.x, s.p.z, s.p.y) + 0.015;
     if (s.p.y > floor) return;
     s.p.y = floor;
     if (s.v.y < -2) {

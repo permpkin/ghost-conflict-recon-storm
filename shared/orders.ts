@@ -5,6 +5,8 @@ export interface Command {
   kind: Order;
   by: number;
   x: number;
+  /** Height of the spot, which tells floors above each other apart. */
+  y?: number;
   z: number;
   /** Which way to watch once there. */
   yaw: number | null;

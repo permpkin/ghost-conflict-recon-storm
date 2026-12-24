@@ -36,7 +36,7 @@ export const STEALTH = {
 /** Lowest foliage that covers someone, by stance. Nothing hides a standing soldier. */
 const COVERS = [Infinity, 1.1, 0.4] as const;
 
-type Spot = Pick<Vec3, "x" | "z">;
+type Spot = Pick<Vec3, "x" | "z"> & { y?: number };
 
 const CROWNS = {
   pine: { up: 0.62, wide: 0.24 },
@@ -73,9 +73,12 @@ function underCrown(map: GameMap, at: Vec3, dir: Vec3): boolean {
 const within = (f: Foliage, x: number, z: number, margin = 0) =>
   ((x - f.x) / Math.max(0.1, f.rx - margin)) ** 2 + ((z - f.z) / Math.max(0.1, f.rz - margin)) ** 2 < 1;
 
+/** Whether foliage grows on the floor that somebody is on. */
+const isLevelWith = (f: Foliage, y: number | undefined) => f.y === undefined || y === undefined || Math.abs(f.y - y) < 1.5;
+
 /** Foliage around someone that is tall enough for their stance. */
-export const inFoliage = (map: GameMap, { x, z }: Spot, stance: StanceId): boolean =>
-  map.foliage.some((f) => f.h >= COVERS[stance] && within(f, x, z, 0.2));
+export const inFoliage = (map: GameMap, { x, y, z }: Spot, stance: StanceId): boolean =>
+  map.foliage.some((f) => f.h >= COVERS[stance] && within(f, x, z, 0.2) && isLevelWith(f, y));
 
 /**
  * Fully hidden by foliage from everyone further away than `STEALTH.reveal`. The server uses this too, so in
@@ -97,7 +100,8 @@ export function foliageBetween(map: GameMap, from: Vec3, to: Vec3): number {
     const reach = (Math.max(f.rx, f.rz) * 2) / Math.sqrt(flat);
     for (let t = Math.max(0, nearest - reach); t < Math.min(1, nearest + reach); t += step) {
       const [x, z] = [from.x + dx * t, from.z + dz * t];
-      if (within(f, x, z) && from.y + dy * t < terrainHeight(map, x, z) + f.h) total += 0.5;
+      const y = from.y + dy * t;
+      if (within(f, x, z) && y < (f.y ?? terrainHeight(map, x, z)) + f.h && y > (f.y ?? -Infinity) - 0.5) total += 0.5;
     }
   }
   return total;
@@ -112,12 +116,12 @@ export function visibility(light: number, stance: StanceId, speed: number, flash
 }
 
 /** How far someone's movement can be heard. */
-export function footNoise(map: GameMap, { x, z, vx, vz, stance }: Pick<Body, "x" | "z" | "vx" | "vz" | "stance">): number {
+export function footNoise(map: GameMap, { x, y, z, vx, vz, stance }: Spot & Pick<Body, "vx" | "vz" | "stance">): number {
   const speed = Math.hypot(vx, vz);
   if (speed < 0.2) return 0;
   const wet = waterDepth(map, x, z) > 0.15 ? STEALTH.wading : 1;
-  const leaves = map.foliage.some((f) => within(f, x, z)) ? STEALTH.rustle : 1;
-  const surface = surfaceAt(map, x, z);
+  const leaves = map.foliage.some((f) => within(f, x, z) && isLevelWith(f, y)) ? STEALTH.rustle : 1;
+  const surface = surfaceAt(map, x, z, y);
   const underfoot = (surface && FOOTFALL[surface]) ?? 1;
   return STEALTH.steps * speed * speed * wet * leaves * underfoot * (stance === Stance.Prone ? 0.8 : 1);
 }

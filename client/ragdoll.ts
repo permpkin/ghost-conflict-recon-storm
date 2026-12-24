@@ -811,13 +811,13 @@ export class Ragdoll implements Actor {
 
   private floorAt(p: V3): number {
     const drop = this.physics.reach(p.clone().setY(p.y + 0.05), new THREE.Vector3(0, -1, 0), 3);
-    return drop === null ? terrainHeight(this.map, p.x, p.z) : p.y + 0.05 - drop;
+    return drop === null ? terrainHeight(this.map, p.x, p.z, p.y) : p.y + 0.05 - drop;
   }
 
   /** Terrain is a thin sheet, so lift out anything that was forced through it. */
   private keepAboveGround(s: Skeleton): void {
     for (const part of s.all) {
-      const floor = terrainHeight(this.map, part.com.x, part.com.z);
+      const floor = terrainHeight(this.map, part.com.x, part.com.z, part.com.y);
       if (part.com.y > floor - 0.05) continue;
       part.push.y += (Math.min(4, (floor - part.com.y) * 12) - Math.min(0, part.v.y)) * part.mass;
     }

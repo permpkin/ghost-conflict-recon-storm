@@ -1,10 +1,13 @@
 import { type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
 import type { Area } from "./scenery";
 import { solidsAround } from "./solids";
+import { LevelNav } from "./level-nav";
 import { findVault, VAULT_TOP } from "./vault";
 
 export interface Point {
   x: number;
+  /** Which floor, where a level has several above each other. */
+  y?: number;
   z: number;
 }
 
@@ -13,6 +16,27 @@ export interface Waypoint extends Point {
   /** Reached by vaulting over what lies between it and the step before. */
   over?: boolean;
 }
+
+/** Finds ways across a map on foot or by vehicle. */
+export interface Nav {
+  /** Read the solids again after something in this area changed. */
+  refresh(area: Area): void;
+  /** Route around these outlines until the next call. `covers` tells whether a point is inside one. */
+  setParked(around: readonly Point[], reach: number, covers: (x: number, z: number) => boolean): void;
+  isOpen(x: number, z: number, y?: number): boolean;
+  /** The nearest open spot, searching outward up to `reach` metres. */
+  nearestOpen(p: Point, reach?: number): Point | null;
+  /** Everywhere that can be got to from `from`. */
+  reachable(from: Point): (p: Point, reach?: number) => boolean;
+  /** Whether the straight way is open. */
+  walkable(a: Point, b: Point): boolean;
+  /** Waypoints from `a` to `b`, excluding the start, or null when unreachable. */
+  findPath(a: Point, b: Point): Waypoint[] | null;
+}
+
+/** The kind of navigation that suits a map. See `NavGrid` for what can be asked of it. Levels bring their own. */
+export const navFor = (map: GameMap, pad?: number, maxGrade?: number, vaults?: boolean): Nav =>
+  map.level ? new LevelNav(map.level.walk) : new NavGrid(map, pad, maxGrade, vaults);
 
 /** What a vault costs on top of its length, in metres of walking. Low enough that they rarely run round something instead. */
 const VAULT_COST = 0.5;
@@ -29,7 +53,7 @@ function gradeAt(map: GameMap, x: number, z: number): number {
 }
 
 /** One-metre walkability grid with A* search. */
-export class NavGrid {
+export class NavGrid implements Nav {
   private readonly n: number;
   private readonly half: number;
   private readonly blocked: Uint8Array;
@@ -68,7 +92,6 @@ export class NavGrid {
     this.refresh({ minX: -this.half, maxX: this.half, minZ: -this.half, maxZ: this.half });
   }
 
-  /** Read the solids again after something in this area changed. */
   refresh(area: Area): void {
     // Parked vehicles are marked again on the next setParked call.
     this.setParked([], 0, () => false);
@@ -157,7 +180,6 @@ export class NavGrid {
     return { x: (i % this.n) + 0.5 - this.half, z: Math.floor(i / this.n) + 0.5 - this.half };
   }
 
-  /** Route around these outlines until the next call. `covers` tells whether a point is inside one. */
   setParked(around: readonly Point[], reach: number, covers: (x: number, z: number) => boolean): void {
     for (const i of this.parked) this.blocked[i] = 0;
     this.parked = [];
@@ -204,7 +226,6 @@ export class NavGrid {
     return null;
   }
 
-  /** Everywhere that can be walked to from `from`. */
   reachable(from: Point): (p: Point, reach?: number) => boolean {
     const seen = new Uint8Array(this.blocked.length);
     const start = this.nearestOpen(from);
@@ -236,7 +257,6 @@ export class NavGrid {
     return true;
   }
 
-  /** Waypoints from `a` to `b`, excluding the start, or null when unreachable. */
   findPath(a: Point, b: Point): Waypoint[] | null {
     const startAt = this.nearestOpen(a);
     const goalAt = this.nearestOpen(b);
@@ -324,7 +344,7 @@ function isBetween(at: Point, a: Point, b: Point): boolean {
   return along > 0 && along < length && Math.abs(dx * gz - dz * gx) / length < 0.8;
 }
 
-class MinHeap {
+export class MinHeap {
   private readonly items: number[] = [];
   private readonly keys: number[] = [];
 

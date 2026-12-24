@@ -114,7 +114,7 @@ export class Leaves {
     });
     const sheds = { grass: shedFrom("grass", map.biome), bush: shedFrom("bush", map.biome) };
     const low = map.foliage.map((f): Plant => ({
-      middle: { x: f.x, y: terrainHeight(map, f.x, f.z), z: f.z },
+      middle: { x: f.x, y: (f.y ?? terrainHeight(map, f.x, f.z)), z: f.z },
       reach: { x: f.rx, y: f.h * 1.1, z: f.rz },
       shed: sheds[f.kind],
     }));
@@ -215,7 +215,7 @@ export class Leaves {
     }
     this.turn.setFromAxisAngle(this.scale.set(Math.cos(b.phase), 0.6, Math.sin(b.phase)).normalize(), (light ? 2.6 : 5) * dt);
     b.q.premultiply(this.turn);
-    const floor = Math.max(terrainHeight(this.map, b.p.x, b.p.z), this.map.water ?? -Infinity) + 0.02;
+    const floor = Math.max(terrainHeight(this.map, b.p.x, b.p.z, b.p.y), this.map.water ?? -Infinity) + 0.02;
     if (b.p.y > floor) return;
     b.p.y = floor;
     b.q.setFromAxisAngle(this.scale.set(0, 1, 0), b.phase);

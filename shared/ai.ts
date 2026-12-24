@@ -6,7 +6,7 @@ import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } f
 import { type Emplacement, KIT_KINDS, KITS, lobAim, REACH } from "./kits";
 import { type GameMap, hasLineOfSight, type Route, standingHeight } from "./map";
 import { aimAngles, angleDelta, clamp, distance2d, headingTo, lerp, type Vec3 } from "./math";
-import { dropPassed, NavGrid, type Point, type Waypoint } from "./nav";
+import { dropPassed, type Nav, navFor, type Point, type Waypoint } from "./nav";
 import { type Command, followOrder } from "./orders";
 import {
   type AiInput,
@@ -236,7 +236,7 @@ const chestOf = (u: Unit): Vec3 => bodyPoints(u).chest;
 
 /** Runs in a host player's browser and produces inputs for soldiers without a human, on the sides it is asked to run. */
 export class AiDirector {
-  private readonly nav: NavGrid;
+  private readonly nav: Nav;
   private readonly brains = new Map<number, Brain>();
   private units: Unit[] = [];
   private given = new Map<number, Command>();
@@ -247,7 +247,7 @@ export class AiDirector {
   /** By vehicle id, for squad mates told to drive somewhere. */
   private readonly trips = new Map<number, Trip>();
   /** Same as `nav` with room for a vehicle. Built when somebody first drives. */
-  private driveNav: NavGrid | null = null;
+  private driveNav: Nav | null = null;
   private grenades: readonly GrenadeRow[] = [];
   /** Last shot of each soldier, and last time each side was in a fight. */
   private readonly firedAt = new Map<number, number>();
@@ -262,7 +262,7 @@ export class AiDirector {
     private readonly map: GameMap,
     private readonly random: () => number = Math.random,
   ) {
-    this.nav = new NavGrid(map, undefined, undefined, true);
+    this.nav = navFor(map, undefined, undefined, true);
   }
 
   reset(): void {
@@ -297,7 +297,7 @@ export class AiDirector {
   hear(events: readonly GameEvent[]): void {
     for (const e of events) {
       if (e.k !== "shot" && e.k !== "launch") continue;
-      const from = e.k === "shot" ? { x: e.from[0], z: e.from[2] } : e.from;
+      const from = e.k === "shot" ? { x: e.from[0], y: e.from[1], z: e.from[2] } : e.from;
       const impact = e.k === "shot" ? { x: e.to[0], z: e.to[2] } : from;
       const shooter = this.units[e.id];
       const team = shooter?.team;
@@ -318,6 +318,7 @@ export class AiDirector {
         const blur = range * 0.15;
         this.setLead(brain, {
           x: from.x + (this.random() - 0.5) * blur,
+          y: from.y,
           z: from.z + (this.random() - 0.5) * blur,
         });
       }
@@ -368,7 +369,7 @@ export class AiDirector {
     this.trackCars(vehicles);
     this.carCovers = null;
     this.grenades = grenades;
-    this.given = new Map(orders.map(([id, kind, by, x, z, yaw, on, seat]) => [id, { kind: ORDERS[kind], by, x, z, yaw, on, seat }]));
+    this.given = new Map(orders.map(([id, kind, by, x, z, yaw, on, seat, y]) => [id, { kind: ORDERS[kind], by, x, y: y ?? undefined, z, yaw, on, seat }]));
     const known = new Map(alerts.map((a) => [a[0], a]));
     const out: AiInput[] = [];
     for (const u of this.units) {
@@ -470,8 +471,8 @@ export class AiDirector {
   /** Take over what the server remembers for a placed enemy. Without a row they have given up. */
   private recall(b: Brain, row: AlertRow | undefined): void {
     if (row) {
-      const [, x, z, age, mood, call] = row;
-      b.lead = { x, z };
+      const [, x, z, age, mood, call, y] = row;
+      b.lead = { x, y: y ?? undefined, z };
       b.leadAt = this.now - age;
       b.chase = MOODS[mood] !== "curious";
       b.calling = call !== null;
@@ -705,7 +706,7 @@ export class AiDirector {
     return input({ mx: steer, mz: throttle }, yaw, 0, Stance.Crouch, handbrake ? Button.Handbrake : 0);
   }
 
-  private roads(): NavGrid {
+  private roads(): Nav {
     return (this.driveNav ??= roadsOf(this.map));
   }
 
@@ -1144,10 +1145,10 @@ export class AiDirector {
   /** The marker itself, or each soldier's own spot around one they share, so they don't stand on each other. */
   private postOf(u: Unit, order: Command): Point {
     const shared = [...this.given].some(([id, o]) => id !== u.id && o.kind === "go" && o.x === order.x && o.z === order.z);
-    if (!shared) return { x: order.x, z: order.z };
+    if (!shared) return { x: order.x, y: order.y, z: order.z };
     const a = (u.id % 4) * (Math.PI / 2) + 0.6;
-    const spot = { x: order.x + Math.cos(a) * 1.3, z: order.z + Math.sin(a) * 1.3 };
-    return this.nav.isOpen(spot.x, spot.z) ? spot : { x: order.x, z: order.z };
+    const spot = { x: order.x + Math.cos(a) * 1.3, y: order.y, z: order.z + Math.sin(a) * 1.3 };
+    return this.nav.isOpen(spot.x, spot.z, spot.y) ? spot : { x: order.x, y: order.y, z: order.z };
   }
 
   /** Where a soldier sent to a marker ends up: in cover when there is some beside it. */
@@ -1174,7 +1175,7 @@ export class AiDirector {
     if (!first) return null;
     // Leave places that are taken, and settle beside them.
     for (const step of [0, 1.1, -1.1, 2.2, -2.2, 3.3, -3.3]) {
-      const aim = { x: first.x - first.nz * step, z: first.z + first.nx * step };
+      const aim = { x: first.x - first.nz * step, y: first.y, z: first.z + first.nx * step };
       const spot = step === 0 ? first : coverSpot(this.map, aim, from, 0.5, cars);
       if (!spot || this.isTaken(u, spot) || !this.nav.nearestOpen(spot, 1)) continue;
       if (look && look.x * spot.nx + look.z * spot.nz < 0.3) continue;
@@ -1256,7 +1257,7 @@ export class AiDirector {
     let checks = 24;
     for (const { x, z } of spots) {
       if (checks-- === 0) break;
-      if (exposed({ x, y: u.y + 0.65, z }) || !this.nav.nearestOpen({ x, z }, 1) || this.isTaken(u, { x, z })) continue;
+      if (exposed({ x, y: u.y + 0.65, z }) || !this.nav.nearestOpen({ x, y: u.y, z }, 1) || this.isTaken(u, { x, z })) continue;
       const nook = this.nookAt({ x, z }, u, enemy, cars, exposed);
       if (nook) return nook;
     }
@@ -1349,8 +1350,8 @@ export class AiDirector {
     // Everyone keeps their own place, so a patrol doesn't walk in one spot.
     const a = u.id * 2.4;
     const point = route.points[leg.to];
-    const beside = { x: point.x + Math.cos(a) * 1.8, z: point.z + Math.sin(a) * 1.8 };
-    const goal = this.nav.isOpen(beside.x, beside.z) ? beside : point;
+    const beside = { x: point.x + Math.cos(a) * 1.8, y: point.y, z: point.z + Math.sin(a) * 1.8 };
+    const goal = this.nav.isOpen(beside.x, beside.z, beside.y) ? beside : point;
     if (distance2d(u, goal) < 1.5 || distance2d(u, point) < 1 || this.now > leg.giveUpAt) {
       const next = nextLeg(route, leg);
       if (!next) {
@@ -1489,10 +1490,10 @@ export class AiDirector {
     return best;
   }
 
-  private pointIn(zone: { x: number; z: number; radius: number }): Point {
+  private pointIn(zone: Point & { radius: number }): Point {
     const a = this.random() * Math.PI * 2;
     const r = Math.sqrt(this.random()) * zone.radius;
-    return { x: zone.x + Math.cos(a) * r, z: zone.z + Math.sin(a) * r };
+    return { x: zone.x + Math.cos(a) * r, y: zone.y, z: zone.z + Math.sin(a) * r };
   }
 
   // -- Movement --------------------------------------------------------------
@@ -1533,7 +1534,7 @@ export class AiDirector {
     const moved = !b.goal || distance2d(b.goal, goal) > 1.2;
     if ((!moved && this.now < b.replanAt) || this.plansLeft <= 0) return;
     this.plansLeft--;
-    b.goal = { x: goal.x, z: goal.z };
+    b.goal = { x: goal.x, y: goal.y, z: goal.z };
     b.replanAt = this.now + 1.5 + this.random();
     b.path = this.nav.findPath(u, goal) ?? [];
   }

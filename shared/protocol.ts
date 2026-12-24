@@ -40,6 +40,8 @@ export const NOBODY = 0;
 /** Snapshots go out every second tick (15 per second). */
 export const SNAPSHOT_EVERY = 2;
 export const MAX_MESSAGE_BYTES = 8192;
+/** Soldiers that one browser may steer. Converted levels have up to 45 enemies. */
+export const MAX_AI = 64;
 export const MAX_PLAYERS: Record<Mode, number> = { coop: 4, waves: 4, versus: 8 };
 
 /** How good an enemy from a wave is. */
@@ -65,7 +67,7 @@ export interface RosterEntry {
   role: Role;
   name: string;
   /** Centre and radius the AI patrols. Only enemies in co-op have one. */
-  zone?: { x: number; z: number; radius: number };
+  zone?: { x: number; y?: number; z: number; radius: number };
   /** Carries a radio, and can call in enemies from further away. */
   radio?: boolean;
   /** Index of the map route this enemy follows. */
@@ -158,16 +160,16 @@ export type VehicleRow = [
 ];
 
 /**
- * [soldier, index into ORDERS, player who gave it, x, z, yaw to watch or null, id of the gun or vehicle, seat].
+ * [soldier, index into ORDERS, player who gave it, x, z, yaw to watch or null, id of the gun or vehicle, seat, y or null].
  * Soldiers on plain follow are left out.
  */
-export type OrderRow = [number, number, number, number, number, number | null, number | null, number | null];
+export type OrderRow = [number, number, number, number, number, number | null, number | null, number | null, number | null];
 
 /**
  * What an alerted enemy knows: [soldier, x, z, seconds since a player was there, index into MOODS,
- * seconds until their radio call goes out or null].
+ * seconds until their radio call goes out or null, y on levels or null].
  */
-export type AlertRow = [number, number, number, number, 0 | 1 | 2, number | null];
+export type AlertRow = [number, number, number, number, 0 | 1 | 2, number | null, number | null];
 /** Checking out a noise, looking for a player they lost or were told about, or looking right at one. */
 export const MOODS = ["curious", "hunting", "watching"] as const;
 
@@ -238,8 +240,14 @@ export interface OwnState extends Body {
   ack: number;
 }
 
+/** Stands for a converted level, whose files each player's browser fetches by itself. */
+export interface LevelRef {
+  name: string;
+  level: string;
+}
+
 export type ServerMessage =
-  | { t: "welcome"; you: number; room: string; mode: Mode; open: boolean; invite: string; tick: number; map: MapFile }
+  | { t: "welcome"; you: number; room: string; mode: Mode; open: boolean; invite: string; tick: number; map: MapFile | LevelRef }
   | { t: "roster"; round: number; soldiers: RosterEntry[] }
   /** In wave mode, new people take the places of some who are gone. */
   | { t: "recruits"; soldiers: RosterEntry[] }
@@ -383,7 +391,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return input && inRange(m.v, 0, 1e9) ? { t: "in", input, view: m.v } : null;
     }
     case "ai": {
-      if (!Array.isArray(m.i) || m.i.length > 32) return null;
+      if (!Array.isArray(m.i) || m.i.length > MAX_AI) return null;
       const inputs: AiInput[] = [];
       for (const row of m.i as unknown[]) {
         if (!Array.isArray(row) || !isId(row[0]) || !isRecipient(row[2])) return null;

@@ -6,14 +6,14 @@ import {
   type AlertRow,
   type GameEvent,
   type GrenadeRow,
-  type Mode,
   type HeardRow,
+  type LevelRef,
   type Mark,
   type MatchSummary,
+  type Mode,
+  type Order,
   type OrderRow,
   ORDERS,
-  type Station,
-  type Order,
   type OwnState,
   packAi,
   packInput,
@@ -23,6 +23,7 @@ import {
   round,
   type ServerMessage,
   type SoldierRow,
+  type Station,
   type Team,
   type VehicleRow,
   type Visit,
@@ -51,8 +52,8 @@ export interface JoinOptions {
 }
 
 export interface NetHandlers {
-  /** Build the world for this match. */
-  map(file: MapFile): Scenery;
+  /** Build the world for this match. Null when the player left meanwhile. */
+  map(given: MapFile | LevelRef): Promise<Scenery | null>;
   roster(soldiers: RosterEntry[]): void;
   /** New people took the places of some who were gone. */
   recruits(soldiers: RosterEntry[]): void;
@@ -82,6 +83,8 @@ export class Connection {
   private ai: AiDirector | null = null;
   private readonly aiTimer: ReturnType<typeof setInterval>;
   private rosterStale = false;
+  /** What arrived while the map was still being opened. */
+  private waiting: ServerMessage[] | null = null;
 
   constructor(
     options: JoinOptions,
@@ -140,7 +143,24 @@ export class Connection {
     return this.latest?.marks ?? [];
   }
 
+  private async openMap(given: MapFile | LevelRef): Promise<void> {
+    const messages: ServerMessage[] = (this.waiting = []);
+    this.scenery = await this.on.map(given);
+    if (!this.scenery) return;
+    this.ai = new AiDirector(this.scenery.map);
+    this.scenery.listen((area) => this.ai?.mapChanged(area));
+    this.waiting = null;
+    for (const m of messages) this.receive(m);
+  }
+
   private receive(m: ServerMessage): void {
+    if (this.waiting) {
+      // Only the newest state counts.
+      const last = this.waiting.at(-1);
+      if (m.t === "snap" && last?.t === "snap") this.waiting.pop();
+      this.waiting.push(m);
+      return;
+    }
     switch (m.t) {
       case "welcome":
         this.you = m.you;
@@ -148,10 +168,12 @@ export class Connection {
         this.mode = m.mode;
         this.open = m.open;
         this.invite = m.invite;
-        this.scenery = this.on.map(m.map);
-        this.ai = new AiDirector(this.scenery.map);
-        this.scenery.listen((area) => this.ai?.mapChanged(area));
         this.on.welcome();
+        this.openMap(m.map).catch((error: unknown) => {
+          console.error("The map couldn't be opened", error);
+          this.on.closed(error instanceof Error ? error.message : "The map couldn't be opened");
+          this.close();
+        });
         break;
       case "players":
         this.players = m.players;

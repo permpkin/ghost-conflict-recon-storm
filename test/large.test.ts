@@ -1,7 +1,8 @@
 import { PerspectiveCamera, Scene, Object3D } from "three";
 import { describe, expect, it } from "vitest";
 import { MapDocument } from "../client/editor/document";
-import { ZONE, Zones } from "../client/zones";
+import { Zones } from "../client/zones";
+import { ZONE } from "../shared/level";
 import { AiDirector } from "../shared/ai";
 import { hasLineOfSight, rayBox, raycastWorld, terrainHeight } from "../shared/map";
 import { buildMap, mapProblems } from "../shared/map-build";

@@ -1,6 +1,7 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
 import { VehicleStatus } from "../shared/fleet";
+import { Part } from "../shared/level";
 import type { Box, GameMap } from "../shared/map";
 import { eyeHeight, Life } from "../shared/soldier";
 import { toWorld, VEHICLES } from "../shared/vehicle";
@@ -88,12 +89,19 @@ export class Physics {
     this.groundStale = false;
     // Removing the old ground wakes whatever rested on it.
     if (this.ground) world.removeCollider(this.ground, true);
-    const { samples: n, heights, size } = this.map;
+    const { samples: n, heights, size, level } = this.map;
+    const touches = group(GROUND, CHUNK | LOG | LIMB);
+    if (level) {
+      const { points, corners } = level.mesh;
+      const solid = Uint32Array.from(corners.filter((_, i) => level.parts[Math.floor(i / 3)] & (Part.Floor | Part.Wall)));
+      this.ground = world.createCollider(this.engine!.ColliderDesc.trimesh(points, solid).setFriction(0.9).setCollisionGroups(touches));
+      return;
+    }
     // The engine wants columns first: every z for the first x, then the next x.
     const columns = new Float32Array(n * n);
     for (let iz = 0; iz < n; iz++) for (let ix = 0; ix < n; ix++) columns[ix * n + iz] = heights[iz * n + ix];
     const ground = this.engine!.ColliderDesc.heightfield(n - 1, n - 1, columns, { x: size, y: 1, z: size });
-    this.ground = world.createCollider(ground.setFriction(0.9).setCollisionGroups(group(GROUND, CHUNK | LOG | LIMB)));
+    this.ground = world.createCollider(ground.setFriction(0.9).setCollisionGroups(touches));
   }
 
   /** Tell the simulation which parts of an object still stand. */

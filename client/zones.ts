@@ -1,12 +1,13 @@
 import * as THREE from "three";
+import { ZONE } from "../shared/level";
 import { clamp } from "../shared/math";
 
-/** Side of a zone in metres. */
-export const ZONE = 60;
 /** Zones this close are always drawn, because what stands in them can throw a shadow into view. */
 const CLOSE = 70;
 /** Generous bounds for heights, so only the outline of a zone counts. */
-const [LOW, HIGH] = [-20, 120];
+const HEIGHTS = [-20, 120];
+/** Converted levels can lie much lower or higher. */
+const LEVEL_HEIGHTS = [-200, 400];
 /**
  * Metres up per metre away. What reaches higher than this into the sky stays, however far off: the fog paints it one
  * colour, but the sky behind it is another, so a distant hill would be seen to vanish.
@@ -41,16 +42,19 @@ export class Zones {
   private readonly eye = new THREE.Vector3();
   private readonly box = new THREE.Box3();
   private looking = false;
+  private readonly heights: readonly number[];
 
-  /** `reach` is how far away the fog hides everything. */
-  constructor(scene: THREE.Scene, size: number, private readonly reach: number) {
+  /** `reach` is how far away the fog hides everything. On converted levels nothing past it stands out against the sky. */
+  constructor(scene: THREE.Scene, size: number, private readonly reach: number, private readonly converted = false) {
+    this.heights = converted ? LEVEL_HEIGHTS : HEIGHTS;
+    const [low, high] = this.heights;
     this.perSide = Math.ceil(size / ZONE);
     this.half = size / 2;
     this.zones = Array.from({ length: this.perSide ** 2 }, (_, i) => {
       const zone = new Zone();
       const [x, z] = [(i % this.perSide) * ZONE - this.half, Math.floor(i / this.perSide) * ZONE - this.half];
-      zone.bounds.min.set(x, LOW, z);
-      zone.bounds.max.set(Math.min(x + ZONE, this.half), HIGH, Math.min(z + ZONE, this.half));
+      zone.bounds.min.set(x, low, z);
+      zone.bounds.max.set(Math.min(x + ZONE, this.half), high, Math.min(z + ZONE, this.half));
       return zone;
     });
     scene.add(...this.zones);
@@ -100,8 +104,9 @@ export class Zones {
 
   /** Whether something that moves around, up to `reach` metres to each side, is to be drawn. */
   shows({ x, z }: { x: number; z: number }, reach: number): boolean {
-    this.box.min.set(x - reach, LOW, z - reach);
-    this.box.max.set(x + reach, HIGH, z + reach);
+    const [low, high] = this.heights;
+    this.box.min.set(x - reach, low, z - reach);
+    this.box.max.set(x + reach, high, z + reach);
     return this.isInSight(this.box);
   }
 
@@ -110,7 +115,7 @@ export class Zones {
   }
 
   private isOnSkyline({ top, bounds }: Zone): boolean {
-    return top - this.eye.y > this.distanceTo(bounds) * SKYLINE && this.beyondFog.intersectsBox(bounds);
+    return !this.converted && top - this.eye.y > this.distanceTo(bounds) * SKYLINE && this.beyondFog.intersectsBox(bounds);
   }
 
   private distanceTo({ min, max }: THREE.Box3): number {

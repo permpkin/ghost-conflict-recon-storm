@@ -51,6 +51,7 @@ class TestClient {
   private receive(text: string): void {
     const m = JSON.parse(text) as ServerMessage;
     if (m.t === "welcome") {
+      if ("level" in m.map) throw new Error("Expected a map");
       this.you = m.you;
       this.invite = m.invite;
       this.scenery = new Scenery(buildMap(m.map));

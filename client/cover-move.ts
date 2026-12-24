@@ -4,7 +4,7 @@ import { Dive } from "../shared/dive";
 import { closeForWalkers, type Traffic } from "../shared/driver";
 import { type GameMap, raycastWorld } from "../shared/map";
 import { angleDelta, clamp, distance2d, headingTo, pointAlong, type Vec3 } from "../shared/math";
-import { dropPassed, NavGrid, type Point, type Waypoint } from "../shared/nav";
+import { dropPassed, type Nav, navFor, type Point, type Waypoint } from "../shared/nav";
 import type { Area } from "../shared/scenery";
 import { type Body, Button, DT, has, type Input, isSprinting, moveDirection, Stance } from "../shared/soldier";
 import { findVault, VAULT_REACH } from "../shared/vault";
@@ -59,7 +59,7 @@ export class CoverMove {
   private clock = 0;
   private lookAt = 0;
   private turn = 0;
-  private readonly nav: NavGrid;
+  private readonly nav: Nav;
   private readonly marker = new Marker();
 
   constructor(
@@ -68,7 +68,7 @@ export class CoverMove {
     /** Told when cover is left behind, with the stance that suits the moment. */
     private readonly onLeave: (low: boolean) => void,
   ) {
-    this.nav = new NavGrid(map, undefined, undefined, true);
+    this.nav = navFor(map, undefined, undefined, true);
     scene.add(this.marker.group);
   }
 

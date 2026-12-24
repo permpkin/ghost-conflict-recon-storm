@@ -1,6 +1,6 @@
 import type { GameMap, Route } from "./map";
 import { angleDelta, clamp, distance2d, headingTo } from "./math";
-import { NavGrid, type Point } from "./nav";
+import { type Nav, navFor, type Point } from "./nav";
 import { headingOf } from "./quat";
 import { joinRoute, type Leg, nextLeg } from "./route";
 import { type Drive, outline, PARKED, type Pose, type VehicleKind, VEHICLES } from "./vehicle";
@@ -11,7 +11,7 @@ export const DRIVE_ROOM = 1.6;
 const MAX_GRADE = 0.28;
 
 /** Ways that are open to vehicles. */
-export const roadsOf = (map: GameMap) => new NavGrid(map, DRIVE_ROOM, MAX_GRADE);
+export const roadsOf = (map: GameMap) => navFor(map, DRIVE_ROOM, MAX_GRADE);
 
 /** `lock` is the distance needed to turn around in, and `arrive` how close counts as passing a point. */
 const STYLE = {
@@ -28,7 +28,7 @@ export interface Traffic {
 }
 
 /** Lead people on foot around parked vehicles and guns that were set up. */
-export function closeForWalkers(nav: NavGrid, cars: readonly Traffic[], guns: readonly Point[]): void {
+export function closeForWalkers(nav: Nav, cars: readonly Traffic[], guns: readonly Point[]): void {
   nav.setParked(
     [...cars.map((c) => c.pose), ...guns],
     5,
@@ -37,7 +37,7 @@ export function closeForWalkers(nav: NavGrid, cars: readonly Traffic[], guns: re
 }
 
 /** Lead a driver around other vehicles. */
-export function closeForDrivers(nav: NavGrid, others: readonly Traffic[]): void {
+export function closeForDrivers(nav: Nav, others: readonly Traffic[]): void {
   nav.setParked(others.map((o) => o.pose), 6, (x, z) => others.some((o) => outline(o.pose, o.kind, x, z).gap < DRIVE_ROOM));
 }
 
@@ -63,7 +63,7 @@ export class Driver {
 
   constructor(
     private readonly kind: VehicleKind,
-    private readonly nav: NavGrid,
+    private readonly nav: Nav,
     private readonly arrive: number = STYLE[kind].arrive,
   ) {}
 

@@ -17,6 +17,7 @@ export class Glb {
   private readonly images: object[] = [];
   private readonly materials: object[] = [];
   private readonly known = new Map<string, number>();
+  private readonly pictures = new Map<string, number>();
   private readonly blocks: Uint8Array[] = [];
   private size = 0;
 
@@ -48,14 +49,30 @@ export class Glb {
     return this.accessors.length - 1;
   }
 
-  /** A material that shows one picture. Asking again by the same name returns the same one. */
-  material(name: string, picture: () => Picture): number {
+  /** Number of a picture, which is stored once. */
+  private image(name: string, p: Picture): number {
+    const known = this.pictures.get(name);
+    if (known !== undefined) return known;
+    this.pictures.set(name, this.images.push({ bufferView: this.block(toPng(p)), mimeType: "image/png" }) - 1);
+    return this.images.length - 1;
+  }
+
+  /**
+   * A material that shows one picture, with another laid over it by the second set of places on the texture. Asking
+   * again by the same name returns the same one.
+   */
+  material(name: string, picture: () => Picture, over?: { name: string; picture: Picture }, extras?: object): number {
     const known = this.known.get(name);
     if (known !== undefined) return known;
     const p = picture();
-    const texture = this.images.push({ bufferView: this.block(toPng(p)), mimeType: "image/png" }) - 1;
+    const texture = this.image(name.split("|")[0], p);
     const holes = hasHoles(p) ? { alphaMode: "MASK", alphaCutoff: 0.4, doubleSided: true } : {};
-    const material = { name, pbrMetallicRoughness: { baseColorTexture: { index: texture }, metallicFactor: 0 }, ...holes };
+    const material = {
+      name, pbrMetallicRoughness: { baseColorTexture: { index: texture }, metallicFactor: 0 }, ...holes,
+      // The format has no slot for this, so it takes the one for light.
+      ...(over ? { emissiveTexture: { index: this.image(over.name, over.picture), texCoord: 1 } } : {}),
+      ...(extras ? { extras } : {}),
+    };
     this.known.set(name, this.materials.push(material) - 1);
     return this.materials.length - 1;
   }
