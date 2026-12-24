@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { AiDirector } from "../shared/ai";
 import { buildMap } from "../shared/map-build";
+import { LIMITS } from "../shared/map-file";
 import { desert } from "../shared/maps";
 import { aimAngles } from "../shared/math";
 import { type MapInfo, type MatchSummary, packAi, packInput, type PlayerInfo, type RoomInfo, type RosterEntry, type ServerMessage, type SoldierRow } from "../shared/protocol";
@@ -229,7 +230,7 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     expect((await post("{")).status).toBe(400);
     expect((await post(JSON.stringify({ ...desert(), size: 5000 }))).status).toBe(400);
     expect((await post(JSON.stringify({ ...desert(), zones: [], vehicles: [] }))).status).toBe(422);
-    expect((await post(" ".repeat(200 * 1024))).status).toBe(413);
+    expect((await post(" ".repeat(LIMITS.bytes + 1))).status).toBe(413);
     expect((await post(JSON.stringify(desert()), { Origin: "https://elsewhere.example" })).status).toBe(403);
   });
 

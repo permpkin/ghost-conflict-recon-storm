@@ -1,6 +1,7 @@
 import { MAX_WADE } from "../../shared/map";
 import { WHITE } from "../../shared/map-file";
 import { clamp, lerp } from "../../shared/math";
+import { splitMix, type Surface, SURFACES } from "../../shared/surface";
 import type { MapDocument } from "./document";
 
 type Rgb = readonly [number, number, number];
@@ -43,6 +44,20 @@ function tint(share: number): Rgb {
   return [0, 1, 2].map((c) => lerp(a[c], b[c], at - i)) as unknown as Rgb;
 }
 
+/** How each surface is named and coloured on the map. */
+export const SURFACE_LOOK: Record<Surface, { label: string; colour: Rgb }> = {
+  grass: { label: "Grass", colour: [92, 136, 58] },
+  dirt: { label: "Dirt", colour: [158, 116, 76] },
+  mud: { label: "Mud", colour: [92, 68, 48] },
+  rubble: { label: "Rubble", colour: [150, 140, 130] },
+  sand: { label: "Sand", colour: [236, 204, 134] },
+  rock: { label: "Bare rock", colour: [112, 112, 116] },
+  snow: { label: "Snow", colour: [244, 249, 255] },
+  tarmac: { label: "Tarmac", colour: [58, 60, 66] },
+};
+/** How strongly paint hides the height colours. */
+const PAINT = 0.85;
+
 /** Water colours for even steps of depth down to MAX_WADE, packed as image data expects them. */
 const DEPTH_COLOURS = Uint32Array.from({ length: 33 }, (_, i) => {
   const [r, g, b, a] = i === 32 ? DROWNING : SHALLOW.map((v, c) => Math.round(lerp(v, DEEP[c], i / 31)));
@@ -59,14 +74,14 @@ export class Topo {
   private labels: Label[] = [];
 
   /** Survey the ground again after it or the water changed. */
-  update({ samples: n, levels, body }: MapDocument): void {
+  update({ samples: n, levels, ground, body }: MapDocument): void {
     const heights = Float32Array.from(levels, (v) => (v / WHITE) * body.relief);
-    this.colour(heights, n, body.relief);
+    this.colour(heights, ground, n, body.relief);
     this.flood(heights, n, body.water);
     this.trace(heights, n, body.size, contourGap(body.relief), body.water);
   }
 
-  private colour(heights: Float32Array, n: number, relief: number): void {
+  private colour(heights: Float32Array, ground: Uint16Array, n: number, relief: number): void {
     this.picture.width = this.picture.height = n;
     const g = this.picture.getContext("2d")!;
     const image = g.createImageData(n, n);
@@ -76,8 +91,13 @@ export class Topo {
         const [left, right] = [heights[z * n + Math.max(0, x - 1)], heights[z * n + Math.min(n - 1, x + 1)]];
         const [up, down] = [heights[Math.max(0, z - 1) * n + x], heights[Math.min(n - 1, z + 1) * n + x]];
         const shade = 1 + clamp((right - left + down - up) * 0.09, -0.45, 0.22);
-        const [r, green, b] = tint(heights[i] / relief);
-        image.data.set([r * shade, green * shade, b * shade, 255], i * 4);
+        const bare = tint(heights[i] / relief);
+        const { under, over, cover } = splitMix(ground[i]);
+        const coat = (id: number, c: number) => (id === 0 ? bare[c] : lerp(bare[c], SURFACE_LOOK[SURFACES[id - 1]].colour[c], PAINT));
+        for (let c = 0; c < 3; c++) {
+          image.data[i * 4 + c] = shade * (ground[i] === 0 ? bare[c] : lerp(coat(under, c), coat(over, c), cover / 255));
+        }
+        image.data[i * 4 + 3] = 255;
       }
     }
     g.putImageData(image, 0, 0);

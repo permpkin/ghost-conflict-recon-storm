@@ -27,6 +27,17 @@ export function forest(): MapFile {
     relief: 38,
     water: null,
     height: withPads(raw, pads, 14),
+    paint: (x, z) => {
+      const fromTrack = pathDistance(track, x, z);
+      return [
+        ["grass", (noise(x / 14 + 70, z / 14 + 22) - 0.45) * 5],
+        ["rock", (rimAt(size, x, z, 0.14) - 0.5) * 2.5 + noise(x / 7 + 3, z / 7 + 90) - 0.5],
+        ["dirt", 1.5 - fromTrack / 3.2],
+        ["dirt", (camp.r - 3 - Math.hypot(x - camp.x, z - camp.z)) / 5],
+        // Ruts full of water where the track sits in shade.
+        ["mud", Math.min(1.2 - fromTrack / 2.4, (noise(x / 9 + 15, z / 9 + 48) - 0.55) * 6)],
+      ];
+    },
     zones: [
       { ...pick(camp), radius: 14, count: 5 },
       { ...pick(hill), radius: 8, count: 3 },

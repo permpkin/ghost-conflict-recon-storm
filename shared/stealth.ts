@@ -1,6 +1,7 @@
 import { type Foliage, type GameMap, hasLineOfSight, terrainHeight, waterDepth } from "./map";
 import { daylight, sunDirection } from "./map-build";
 import { clamp, lerp, type Vec3 } from "./math";
+import { FOOTFALL, surfaceAt } from "./surface";
 import { type Body, Stance, type StanceId } from "./soldier";
 
 /** Everything that decides how easy people are to see and hear. Distances in metres, speeds in metres per second. */
@@ -116,5 +117,7 @@ export function footNoise(map: GameMap, { x, z, vx, vz, stance }: Pick<Body, "x"
   if (speed < 0.2) return 0;
   const wet = waterDepth(map, x, z) > 0.15 ? STEALTH.wading : 1;
   const leaves = map.foliage.some((f) => within(f, x, z)) ? STEALTH.rustle : 1;
-  return STEALTH.steps * speed * speed * wet * leaves * (stance === Stance.Prone ? 0.8 : 1);
+  const surface = surfaceAt(map, x, z);
+  const underfoot = (surface && FOOTFALL[surface]) ?? 1;
+  return STEALTH.steps * speed * speed * wet * leaves * underfoot * (stance === Stance.Prone ? 0.8 : 1);
 }

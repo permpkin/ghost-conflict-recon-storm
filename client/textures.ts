@@ -1,16 +1,21 @@
 import * as THREE from "three";
 import type { Biome, TreeKind } from "../shared/map";
-import { seededRandom } from "../shared/math";
+import { lerp, seededRandom } from "../shared/math";
+import { type Surface, SURFACES } from "../shared/surface";
 
 type Paint = (g: CanvasRenderingContext2D, size: number, random: () => number) => void;
 
-function texture(size: number, seed: number, paint: Paint, repeat = 1): THREE.CanvasTexture {
+function painted(size: number, seed: number, paint: Paint): CanvasRenderingContext2D {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
-  const g = canvas.getContext("2d");
+  const g = canvas.getContext("2d", { willReadFrequently: true });
   if (!g) throw new Error("2D canvas is unavailable");
   paint(g, size, seededRandom(seed));
-  const t = new THREE.CanvasTexture(canvas);
+  return g;
+}
+
+function texture(size: number, seed: number, paint: Paint, repeat = 1): THREE.CanvasTexture {
+  const t = new THREE.CanvasTexture(painted(size, seed, paint).canvas);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.setScalar(repeat);
@@ -61,24 +66,120 @@ export const groundTexture = (biome: Biome) =>
       blob(g, s, r() * s, r() * s, 8 + r() * 26, 5 + r() * 16, r() * 3);
     }
     // Cracked earth, roots or broken paving.
-    g.strokeStyle = cracks;
-    for (let i = 0; i < 46; i++) {
-      let x = r() * s;
-      let y = r() * s;
-      let a = r() * 6.28;
-      g.lineWidth = 0.6 + r();
-      g.beginPath();
-      g.moveTo(x, y);
-      for (let k = 0; k < 5; k++) {
-        a += (r() - 0.5) * 1.7;
-        x += Math.cos(a) * 9;
-        y += Math.sin(a) * 9;
-        g.lineTo(x, y);
-      }
-      g.stroke();
-    }
+    crackle(46, cracks)(g, s, r);
     speckle(g, s, r, 34);
   });
+
+/** Thin wandering lines. */
+const crackle = (count: number, colour: string): Paint => (g, s, r) => {
+  g.strokeStyle = colour;
+  for (let i = 0; i < count; i++) {
+    let x = r() * s;
+    let y = r() * s;
+    let a = r() * 6.28;
+    g.lineWidth = 0.6 + r();
+    g.beginPath();
+    g.moveTo(x, y);
+    for (let k = 0; k < 5; k++) {
+      a += (r() - 0.5) * 1.7;
+      x += Math.cos(a) * 9;
+      y += Math.sin(a) * 9;
+      g.lineTo(x, y);
+    }
+    g.stroke();
+  }
+};
+
+/** A base colour with darker and lighter patches, built up from four faint layers each. */
+const patches = (base: string, dark: string, light: string, size: number): Paint => (g, s, r) => {
+  g.fillStyle = base;
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 80; i++) {
+    g.fillStyle = r() < 0.5 ? dark : light;
+    const [x, y, rx, ry, turn] = [r() * s, r() * s, size * (0.4 + r()), size * (0.3 + r() * 0.6), r() * 3];
+    // Several sizes on top of each other make a soft edge.
+    for (const part of [1, 0.8, 0.6, 0.4]) blob(g, s, x, y, rx * part, ry * part, turn);
+  }
+};
+
+/** Loose stones lit from above, each with a dark underside. */
+const stones = (count: number, size: number, colours: readonly string[]): Paint => (g, s, r) => {
+  for (let i = 0; i < count; i++) {
+    const [x, y, turn] = [r() * s, r() * s, r() * 3];
+    const [rx, ry] = [size * (0.35 + r()), size * (0.3 + r() * 0.6)];
+    g.fillStyle = "rgb(20 18 16 / 0.5)";
+    blob(g, s, x + 1, y + 2, rx, ry, turn);
+    g.fillStyle = colours[Math.floor(r() * colours.length)];
+    blob(g, s, x, y, rx, ry, turn);
+  }
+};
+
+const layers = (...paints: Paint[]): Paint => (g, s, r) => {
+  for (const paint of paints) paint(g, s, r);
+};
+const grain = (strength: number): Paint => (g, s, r) => speckle(g, s, r, strength);
+
+/** Short strokes of one colour, such as blades of grass or cracks. */
+const strokes = (count: number, length: number, width: number, colours: readonly string[]): Paint => (g, s, r) => {
+  for (let i = 0; i < count; i++) {
+    g.fillStyle = colours[Math.floor(r() * colours.length)];
+    blob(g, s, r() * s, r() * s, length * (0.4 + r()), width * (0.5 + r()), r() * 3.14);
+  }
+};
+
+const COATS: Record<Surface, Paint> = {
+  grass: layers(
+    patches("#5a6a34", "rgb(48 60 26 / 0.1)", "rgb(116 124 62 / 0.08)", 26),
+    strokes(1500, 5, 0.7, ["rgb(44 56 24 / 0.55)", "rgb(118 130 64 / 0.5)", "rgb(88 104 46 / 0.6)"]), grain(22),
+  ),
+  dirt: layers(
+    patches("#7d6144", "rgb(74 54 34 / 0.09)", "rgb(150 122 88 / 0.08)", 30),
+    stones(60, 3, ["#8f7a60", "#6e5a44"]), grain(30),
+  ),
+  mud: layers(
+    patches("#443526", "rgb(24 18 12 / 0.12)", "rgb(94 78 58 / 0.07)", 24),
+    // Puddles that catch the sky.
+    strokes(14, 16, 7, ["rgb(98 98 92 / 0.2)", "rgb(26 22 18 / 0.3)"]), crackle(30, "rgb(20 15 10 / 0.4)"), grain(16),
+  ),
+  rubble: layers(
+    patches("#69645c", "rgb(38 36 32 / 0.12)", "rgb(124 116 104 / 0.08)", 22),
+    stones(330, 7, ["#8d877b", "#78736a", "#9a8f7e", "#8a5e4a", "#a39c90"]), grain(24),
+  ),
+  sand: layers(
+    patches("#c8ab78", "rgb(166 134 88 / 0.05)", "rgb(228 204 156 / 0.06)", 34),
+    stones(26, 1.6, ["#b89a68", "#d8bf90"]), grain(24),
+  ),
+  rock: layers(
+    patches("#77716a", "rgb(48 46 44 / 0.09)", "rgb(142 136 126 / 0.09)", 36),
+    crackle(60, "rgb(34 32 30 / 0.5)"), crackle(24, "rgb(170 162 152 / 0.3)"), grain(28),
+  ),
+  snow: layers(patches("#dde4ea", "rgb(176 192 208 / 0.06)", "rgb(250 252 254 / 0.1)", 34), grain(12)),
+  tarmac: layers(
+    patches("#454546", "rgb(30 30 32 / 0.09)", "rgb(96 94 90 / 0.06)", 22),
+    crackle(9, "rgb(20 20 22 / 0.6)"), grain(30),
+  ),
+};
+
+/** Every surface the ground can be painted with, one layer each in the order of SURFACES. */
+export function coatTextures(): THREE.DataArrayTexture {
+  const size = 256;
+  const data = new Uint8Array(size * size * 4 * SURFACES.length);
+  SURFACES.forEach((s, i) => {
+    const { data: layer } = painted(size, 90 + i, COATS[s]).getImageData(0, 0, size, size);
+    // Alpha says how far a spot stands out, so stones poke through at the edge of another surface.
+    for (let p = 0; p < layer.length; p += 4) layer[p + 3] = lerp(40, 255, (layer[p] + layer[p + 1] + layer[p + 2]) / 765);
+    data.set(layer, i * layer.length);
+  });
+  const t = new THREE.DataArrayTexture(data, size, size, SURFACES.length);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
 
 /** Runs along the strip, with a worn centre line. */
 export const roadTexture = () =>

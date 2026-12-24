@@ -4,9 +4,10 @@ import { type Biome, type Foliage, type GameMap, terrainHeight, waterDepth } fro
 import { MAX_DIG } from "../shared/ground";
 import { clamp, lerp, seededRandom } from "../shared/math";
 import type { Area } from "../shared/scenery";
+import { splitMix, surfaceAt, type Surface, SURFACES } from "../shared/surface";
 import { type Atmosphere, atmosphere } from "./atmosphere";
 import { cardGeometry } from "./scenery-view";
-import { grassTexture, groundTexture, leafTexture, rippleTexture, roadTexture, tallGrassTexture } from "./textures";
+import { coatTextures, grassTexture, groundTexture, leafTexture, rippleTexture, roadTexture, tallGrassTexture } from "./textures";
 
 /** Ground, sky, plants and light for one map. SceneryView draws everything solid. */
 export function buildScene(map: GameMap): {
@@ -147,7 +148,20 @@ function terrain(map: GameMap): { mesh: THREE.Mesh; refresh: (area: Area) => voi
   g.setAttribute("color", new THREE.BufferAttribute(color, 3));
   g.setIndex(index);
   g.computeVertexNormals();
-  const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: groundTexture(map.biome), vertexColors: true }));
+  const material = new THREE.MeshLambertMaterial({ map: groundTexture(map.biome), vertexColors: true });
+  if (map.ground) {
+    const coats = [new Float32Array(n * n * 4), new Float32Array(n * n * 4)];
+    for (let i = 0; i < n * n; i++) {
+      const [ix, iz] = [i % n, Math.floor(i / n)].map((v) => clamp(v - 1, 0, n - 3));
+      const { under, over, cover } = splitMix(map.ground[iz * map.samples + ix]);
+      for (const [id, share] of [[under, 1 - cover / 255], [over, cover / 255]]) {
+        if (id > 0) coats[(id - 1) >> 2][i * 4 + ((id - 1) & 3)] += share;
+      }
+    }
+    coats.forEach((c, i) => g.setAttribute(`coat${i}`, new THREE.BufferAttribute(c, 4)));
+    showCoats(material);
+  }
+  const mesh = new THREE.Mesh(g, material);
   mesh.receiveShadow = true;
   const refresh = (area: Area) => {
     const first = (v: number) => clamp(Math.floor((v + map.size / 2) / cell), 0, n - 1);
@@ -159,6 +173,50 @@ function terrain(map: GameMap): { mesh: THREE.Mesh; refresh: (area: Area) => voi
     g.computeVertexNormals();
   };
   return { mesh, refresh };
+}
+
+/** Blend painted surfaces over the ground's own texture. Where two meet, the parts that stand out win. */
+function showCoats(material: THREE.MeshLambertMaterial): void {
+  const textures = coatTextures();
+  material.addEventListener("dispose", () => textures.dispose());
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.coatTextures = { value: textures };
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>
+        attribute vec4 coat0, coat1;
+        varying vec4 vCoat0, vCoat1;`)
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvCoat0 = coat0; vCoat1 = coat1;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+        uniform sampler2DArray coatTextures;
+        varying vec4 vCoat0, vCoat1;`)
+      .replace("#include <map_fragment>", `
+        vec4 bare = texture2D(map, vMapUv);
+        vec2 across = dFdx(vMapUv), down = dFdy(vMapUv);
+        float shares[${SURFACES.length}] = float[](${SURFACES.map((_, i) => `vCoat${i >> 2}[${i & 3}]`).join(", ")});
+        vec4 coats[${SURFACES.length}];
+        float left = 1.0;
+        for (int i = 0; i < ${SURFACES.length}; i++) left -= shares[i];
+        float stands = 0.3 + (bare.r + bare.g + bare.b) * 0.4;
+        float bareTop = left > 0.01 ? left + stands * min(1.0, left * 4.0) : 0.0;
+        float top = bareTop;
+        for (int i = 0; i < ${SURFACES.length}; i++) {
+          if (shares[i] < 0.01) continue;
+          coats[i] = textureGrad(coatTextures, vec3(vMapUv, float(i)), across, down);
+          shares[i] += coats[i].a * min(1.0, shares[i] * 4.0);
+          top = max(top, shares[i]);
+        }
+        float floorAt = top - 0.35;
+        float weight = max(0.0, bareTop - floorAt);
+        vec3 blend = bare.rgb * weight;
+        for (int i = 0; i < ${SURFACES.length}; i++) {
+          float w = max(0.0, shares[i] - floorAt);
+          if (shares[i] < 0.01 || w == 0.0) continue;
+          blend += coats[i].rgb * w;
+          weight += w;
+        }
+        diffuseColor.rgb *= blend / weight;`);
+  };
 }
 
 /** Something lying on or growing from the ground, which sinks when the ground does. */
@@ -253,6 +311,8 @@ function treeLine(map: GameMap): THREE.Mesh | null {
   return new THREE.Mesh(cardGeometry(cards), new THREE.MeshLambertMaterial({ map: leafTexture(kind), alphaTest: 0.4 }));
 }
 
+/** Nothing grows here. */
+const BARE: readonly (Surface | null)[] = ["mud", "rubble", "sand", "rock", "snow", "tarmac"];
 const TUFTS: Record<Biome, number> = { desert: 1100, forest: 2600, swamp: 2200, city: 260 };
 
 function plants(map: GameMap): Covering | null {
@@ -266,7 +326,7 @@ function plants(map: GameMap): Covering | null {
     const s = 0.35 + random() * 0.55;
     const under = (b: { x: number; z: number }, hx: number, hz: number) => Math.abs(x - b.x) < hx + 0.3 && Math.abs(z - b.z) < hz + 0.3;
     if (map.boxes.some((b) => under(b, b.hx, b.hz)) || map.roads.some((r) => under(r, r.w / 2, r.d / 2))) continue;
-    if (waterDepth(map, x, z) > 0.3) continue;
+    if (waterDepth(map, x, z) > 0.3 || BARE.includes(surfaceAt(map, x, z))) continue;
     for (const turn of [0, Math.PI / 2]) {
       const card = new THREE.PlaneGeometry(s * 1.3, s);
       card.rotateY(turn + i);

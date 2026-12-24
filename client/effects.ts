@@ -1,3 +1,4 @@
+import type { Surface } from "../shared/surface";
 import * as THREE from "three";
 
 interface Spark {
@@ -7,6 +8,11 @@ interface Spark {
   life: number;
   grow: number;
 }
+
+/** Dust thrown up by a bullet or a wheel. */
+const DUST: Record<Surface, number> = {
+  grass: 0x7d7a50, dirt: 0x8f7354, mud: 0x4f4030, rubble: 0x9c968a, sand: 0xd4b98a, rock: 0x948e86, snow: 0xe8eef2, tarmac: 0x6c6a68,
+};
 
 /** Tracers, muzzle flashes and impact puffs. */
 export class Effects {
@@ -41,21 +47,21 @@ export class Effects {
     this.soft = new THREE.CanvasTexture(c);
   }
 
-  shot(from: THREE.Vector3, to: THREE.Vector3, hit: string): void {
+  shot(from: THREE.Vector3, to: THREE.Vector3, hit: string, surface: Surface | null = null): void {
     const mesh = new THREE.Mesh(this.beam, this.tracerMaterial);
     mesh.lookAt(from.clone().sub(to).add(mesh.position));
     this.scene.add(mesh);
     this.tracers.push({ mesh, from: from.clone(), to: to.clone(), at: 0 });
     this.puff(from, 0xffd27a, 0.34, 0.05, 0, true);
     if (hit === "none") return;
-    const color = hit === "flesh" ? 0x7c1f16 : hit === "metal" || hit === "roof" ? 0xffd9a0 : 0xb99a70;
+    const color = hit === "flesh" ? 0x7c1f16 : hit === "metal" || hit === "roof" ? 0xffd9a0 : surface ? DUST[surface] : 0xb99a70;
     const count = hit === "flesh" ? 3 : 4;
     for (let i = 0; i < count; i++) this.puff(to, color, 0.12 + Math.random() * 0.14, 0.4 + Math.random() * 0.3, 1.5);
   }
 
   /** Dust thrown up by a wheel. */
-  wheelDust(at: THREE.Vector3, strength: number): void {
-    this.puff(at, 0xc29c68, 0.4 + strength * 0.5, 0.7 + strength * 0.5, 1.2, false, 2.6);
+  wheelDust(at: THREE.Vector3, strength: number, surface: Surface | null): void {
+    this.puff(at, surface ? DUST[surface] : 0xc29c68, 0.4 + strength * 0.5, 0.7 + strength * 0.5, 1.2, false, 2.6);
   }
 
   smoke(at: THREE.Vector3, size: number): void {

@@ -99,6 +99,8 @@ export interface GameMap {
   /** Height samples per side. */
   samples: number;
   heights: Float32Array;
+  /** Painted ground, one mix per height sample (see surface.ts), or null when nothing is painted. */
+  ground: Uint16Array | null;
   /** What is solid right now. Scenery replaces this array when something breaks. */
   boxes: Box[];
   roads: Road[];

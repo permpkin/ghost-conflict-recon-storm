@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { VehicleStatus, type VehicleStatusId } from "../shared/fleet";
 import type { GameMap } from "../shared/map";
 import { damp } from "../shared/math";
+import { surfaceAt } from "../shared/surface";
 import { isFlat, type Pose, sag, toWorld, type VehicleKind, VEHICLES, wheelPress } from "../shared/vehicle";
 import type { Effects } from "./effects";
 import { glassMaterial, type GlassShards } from "./glass";
@@ -294,7 +295,10 @@ export class VehicleView {
     this.smoke(s, effects);
     if (Math.abs(this.speed) > 4) {
       const rear = this.wheels.at(Math.random() < 0.5 ? -1 : -2)!;
-      if (rear.press > 0) effects.wheelDust(world(s, rear.x, 0.1 - spec.ride, rear.z + 0.3), Math.abs(this.speed) / 14);
+      if (rear.press > 0) {
+        const at = world(s, rear.x, 0.1 - spec.ride, rear.z + 0.3);
+        effects.wheelDust(at, Math.abs(this.speed) / 14, surfaceAt(this.map, at.x, at.z));
+      }
     }
   }
 
@@ -310,7 +314,7 @@ export class VehicleView {
         w.tyre.geometry = modelOf(this.kind).flat;
         if (!breakage) return;
         const at = w.hub.getWorldPosition(new THREE.Vector3());
-        breakage.effects.wheelDust(at, 0.6);
+        breakage.effects.wheelDust(at, 0.6, surfaceAt(this.map, at.x, at.z));
         breakage.heard("tyre", at);
       });
     }

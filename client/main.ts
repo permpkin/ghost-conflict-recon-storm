@@ -52,6 +52,7 @@ import { GroundPaths } from "./ground-paths";
 import { SquadOrders } from "./orders";
 import { Predictor } from "./prediction";
 import { ALERT } from "../shared/awareness";
+import { surfaceAt } from "../shared/surface";
 import { footNoise, isHidden, lightAt, STEALTH, visibility } from "../shared/stealth";
 import { EnemySigns } from "./enemy-signs";
 import { fetchMap, fillMapMenu, reportMap } from "./maps";
@@ -294,7 +295,7 @@ function onEvents(events: GameEvent[]): void {
           view?.fired();
           playShot(e.id, from, e.mounted);
         }
-        effects.shot(from, to, e.hit);
+        effects.shot(from, to, e.hit, e.hit === "ground" ? surfaceAt(map, to.x, to.z) : null);
         leaves.shot(from, to, camera.position, roster(e.id)?.team !== myTeam());
         for (const v of carViews) v?.passed(from, to);
         sceneryView.shot(from, to, e.hit, e.mounted ? (KITS[currentPost(e.id)?.gun.kind ?? "turret"].fires.gun?.damage ?? 0) : gunOf(e.id).damage);

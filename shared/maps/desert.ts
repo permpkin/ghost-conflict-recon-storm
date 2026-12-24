@@ -1,7 +1,7 @@
 import type { MapItem } from "../items";
 import type { MapFile } from "../map-file";
 import { seededRandom } from "../math";
-import { type Circle, item, laid, rimAt, scatter, sketch, valueNoise, withPads } from "./sketch";
+import { type Circle, item, laid, pathDistance, rimAt, scatter, sketch, valueNoise, withPads } from "./sketch";
 
 /** A walled compound in a dry valley, with outposts on both sides. */
 export function desert(): MapFile {
@@ -18,6 +18,7 @@ export function desert(): MapFile {
     noise(x / 34 + 20, z / 34 + 20) * 7 +
     noise(x / 13 + 50, z / 13 + 50) * 1.6 +
     rimAt(size, x, z) ** 2 * (14 + noise(x / 9 + 80, z / 9 + 80) * 9);
+  const trail = [{ x: 28, z: -12 }, { x: 28, z: -46 }, { x: -4, z: -46 }, { x: -30, z: -40 }, { x: -30, z: 6 }, { x: 0, z: 14 }];
   const file = sketch({
     name: "Desert outpost",
     biome: "desert",
@@ -26,6 +27,12 @@ export function desert(): MapFile {
     relief: 32,
     water: null,
     height: withPads(raw, pads),
+    paint: (x, z) => [
+      ["sand", (noise(x / 15 + 8, z / 15 + 61) - 0.55) * 5],
+      ["rock", (rimAt(size, x, z) - 0.55) * 3 + noise(x / 7, z / 7 + 33) - 0.5],
+      ["dirt", 1.4 - pathDistance(trail, x, z) / 3.5],
+      ["dirt", (17 - Math.max(Math.abs(x), Math.abs(z + 19))) / 4],
+    ],
     zones: [
       { x: 0, z: -18, radius: 15, count: 5 },
       { x: -48, z: 6, radius: 10, count: 3, route: 1 },
@@ -51,7 +58,7 @@ export function desert(): MapFile {
     ],
     routes: [
       // The jeep circles the compound, and the outpost in the west walks over to it.
-      { end: "return", points: [{ x: 28, z: -12 }, { x: 28, z: -46 }, { x: -4, z: -46 }, { x: -30, z: -40 }, { x: -30, z: 6 }, { x: 0, z: 14 }] },
+      { end: "return", points: trail },
       { end: "return", points: [{ x: -40, z: 6 }, { x: -24, z: 8 }, { x: -22, z: -40 }] },
     ],
   });

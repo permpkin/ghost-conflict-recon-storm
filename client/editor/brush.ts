@@ -1,5 +1,6 @@
 import { WHITE } from "../../shared/map-file";
 import { clamp } from "../../shared/math";
+import { coat, type Surface } from "../../shared/surface";
 
 export const BRUSHES = ["raise", "lower", "smooth", "level", "paint", "roughen"] as const;
 export type Brush = (typeof BRUSHES)[number];
@@ -39,6 +40,19 @@ export function dab(levels: Uint16Array, n: number, { brush, x, z, radius, amoun
   }
 }
 
+/** Brush a surface on. It covers fully in the middle and fades out over the outer part, however long this goes on. */
+export function brushOn(
+  ground: Uint16Array, n: number,
+  { surface, x, z, radius, cover }: Pick<Stroke, "x" | "z" | "radius"> & { surface: Surface | null; cover: number },
+): void {
+  for (let iz = Math.max(0, Math.ceil(z - radius)); iz <= Math.min(n - 1, z + radius); iz++) {
+    for (let ix = Math.max(0, Math.ceil(x - radius)); ix <= Math.min(n - 1, x + radius); ix++) {
+      const share = cover * Math.min(1, (1 - Math.hypot(ix - x, iz - z) / radius) * 2);
+      if (share > 0) ground[iz * n + ix] = coat(ground[iz * n + ix], surface, share);
+    }
+  }
+}
+
 function around(levels: Uint16Array, n: number, x: number, z: number): number {
   let sum = 0;
   let count = 0;
@@ -67,4 +81,10 @@ export function resample(levels: Uint16Array, from: number, to: number): Uint16A
     }
   }
   return out;
+}
+
+/** Like `resample`, for numbers that can't be averaged. */
+export function nearest(samples: Uint16Array, from: number, to: number): Uint16Array {
+  const at = (i: number) => Math.round((i * (from - 1)) / (to - 1));
+  return Uint16Array.from({ length: to * to }, (_, i) => samples[at(Math.floor(i / to)) * from + at(i % to)]);
 }

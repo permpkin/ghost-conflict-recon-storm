@@ -3,6 +3,7 @@ import { type Box, type GameMap, terrainHeight, waterDepth } from "./map";
 import { clamp, type Vec3 } from "./math";
 import { headingOf, type Quat, rotate, spin, unrotate, yawQuat } from "./quat";
 import { BODY_RADIUS, DT } from "./soldier";
+import { surfaceAt, WHEEL_DRAG } from "./surface";
 
 export const VEHICLE_KINDS = ["jeep", "truck"] as const;
 export type VehicleKind = (typeof VEHICLE_KINDS)[number];
@@ -267,10 +268,12 @@ function bounce(s: VehicleState, spec: VehicleSpec, r: Vec3, n: Vec3, friction: 
 export function stepVehicle(map: GameMap, s: VehicleState, kind: VehicleKind, drive: Drive, ram?: Ram): number {
   const spec = VEHICLES[kind];
   let knock = 0;
+  const surface = surfaceAt(map, s.x, s.z);
+  const soft = (surface && WHEEL_DRAG[surface]) ?? 0;
   for (let i = 0; i < SUBSTEPS; i++) {
     s.v.y -= GRAVITY * H;
     stepWheels(map, s, spec, drive);
-    const drag = 1 - (0.04 + 1.6 * Math.min(2, waterDepth(map, s.x, s.z))) * H;
+    const drag = 1 - (0.04 + soft + 1.6 * Math.min(2, waterDepth(map, s.x, s.z))) * H;
     s.v = vec(s.v.x * drag, s.v.y, s.v.z * drag);
     const calm = 1 - 0.5 * H;
     s.w = vec(s.w.x * calm, s.w.y * calm, s.w.z * calm);

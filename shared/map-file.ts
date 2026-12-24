@@ -2,6 +2,7 @@ import { ITEM_KINDS, ITEMS, type ItemKind, type MapItem, type Turn } from "./ite
 import { KIT_KINDS } from "./kits";
 import { type Biome, BIOMES, type EnemyZone, type Guard, type Route, type Spawn, type VehicleSpawn, type WaveEntry } from "./map";
 import { clamp } from "./math";
+import { isMix } from "./surface";
 import { VEHICLES } from "./vehicle";
 
 /** Saved form of a map. The editor writes it, and the server and every client build the same world from it. */
@@ -16,6 +17,8 @@ export interface MapFile {
   relief: number;
   /** Greyscale heightmap: 16-bit little-endian samples in rows, as base64. */
   heights: string;
+  /** Painted ground, packed like the heights (see surface.ts), or null when nothing is painted. */
+  ground: string | null;
   /** Water level in metres, or null. */
   water: number | null;
   items: MapItem[];
@@ -37,7 +40,7 @@ export const samplesFor = (size: number) => size / 2 + 1;
 
 export const WHITE = 65535;
 export const LIMITS = {
-  bytes: 160 * 1024,
+  bytes: 208 * 1024,
   name: 32,
   items: 900,
   zones: 16,
@@ -55,14 +58,15 @@ export const LIMITS = {
 export const cleanMapName = (v: string) =>
   v.normalize("NFC").replace(/[^\p{L}\p{N} _.'-]/gu, "").replace(/\s+/g, " ").trim().slice(0, LIMITS.name).trim();
 
-export function packHeights(levels: Uint16Array): string {
+/** 16-bit little-endian numbers as base64, for heights and painted ground. */
+export function packSamples(levels: Uint16Array): string {
   let text = "";
   for (const v of levels) text += String.fromCharCode(v & 255, v >> 8);
   return btoa(text);
 }
 
 /** Returns null when the text isn't exactly `count` samples. */
-export function unpackHeights(text: string, count: number): Uint16Array | null {
+export function unpackSamples(text: string, count: number): Uint16Array | null {
   if (text.length !== Math.ceil((count * 2) / 3) * 4) return null;
   let bytes: string;
   try {
@@ -123,7 +127,10 @@ export function parseMapFile(value: unknown): { file: MapFile } | { error: strin
     const name = cleanMapName(m.name);
     check(name !== "", "The map needs a name");
     const relief = number(m.relief, ...LIMITS.relief, "Bad terrain height");
-    check(typeof m.heights === "string" && unpackHeights(m.heights, samplesFor(size) ** 2) !== null, "Bad heightmap");
+    check(typeof m.heights === "string" && unpackSamples(m.heights, samplesFor(size) ** 2) !== null, "Bad heightmap");
+    // Maps saved before the ground could be painted don't have this.
+    const ground = m.ground ?? null;
+    if (ground !== null) check(typeof ground === "string" && (unpackSamples(ground, samplesFor(size) ** 2)?.every(isMix) ?? false), "Bad painted ground");
     // Maps saved before routes existed don't have this field.
     const routes = list(m.routes ?? [], LIMITS.routes, "routes", (o): Route => {
       const [least, most] = LIMITS.routePoints;
@@ -144,6 +151,7 @@ export function parseMapFile(value: unknown): { file: MapFile } | { error: strin
         size,
         relief,
         heights: m.heights,
+        ground: ground as string | null,
         water: m.water === null ? null : number(m.water, 0, relief, "Bad water level"),
         items: list(m.items, LIMITS.items, "objects", (o) => parseItem(o, at)),
         zones: list(m.zones, LIMITS.zones, "enemy zones", (o) => ({

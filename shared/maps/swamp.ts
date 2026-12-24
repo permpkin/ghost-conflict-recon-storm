@@ -36,6 +36,10 @@ export function swamp(): MapFile {
     relief: 14,
     water,
     height: withPads(raised, starts, 6),
+    paint: (x, z, h) => [
+      ["grass", Math.min((h - water - 0.35) * 3, (noise(x / 12 + 81, z / 12 + 40) - 0.3) * 4)],
+      ["mud", (water + 0.4 - h) * 3],
+    ],
     zones: [
       { x: village.x, z: village.z, radius: 14, count: 5 },
       { x: west.x, z: west.z, radius: 9, count: 3 },

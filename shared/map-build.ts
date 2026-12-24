@@ -1,6 +1,6 @@
 import { footprint, isBuilding, isFoliage, itemBoxes, type MapItem } from "./items";
 import { type Box, type Foliage, type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
-import { countEnemies, LIMITS, type MapFile, MAX_ENEMIES, samplesFor, unpackHeights, WHITE } from "./map-file";
+import { countEnemies, LIMITS, type MapFile, MAX_ENEMIES, samplesFor, unpackSamples, WHITE } from "./map-file";
 import { clamp, lerp, type Vec3 } from "./math";
 import { DRIVE_ROOM } from "./driver";
 import { NavGrid } from "./nav";
@@ -29,8 +29,10 @@ const CLEAR = { desert: 1, forest: 0.8, swamp: 0.68, city: 0.85 } as const;
 /** Turn a parsed map file into the world that the game plays in. */
 export function buildMap(file: MapFile): GameMap {
   const samples = samplesFor(file.size);
-  const levels = unpackHeights(file.heights, samples * samples);
+  const levels = unpackSamples(file.heights, samples * samples);
   if (!levels) throw new Error("Map heights don't match its size");
+  const ground = file.ground === null ? null : unpackSamples(file.ground, samples * samples);
+  if (file.ground !== null && !ground) throw new Error("Painted ground doesn't match the map's size");
   const map: GameMap = {
     name: file.name,
     biome: file.biome,
@@ -40,6 +42,7 @@ export function buildMap(file: MapFile): GameMap {
     size: file.size,
     samples,
     heights: Float32Array.from(levels, (v) => (v / WHITE) * file.relief),
+    ground,
     boxes: [],
     roads: file.items.filter((i) => i.kind === "road").map((i) => ({ x: i.x, z: i.z, ...footprint(i) })),
     foliage: file.items.filter((i) => isFoliage(i.kind)).map((i) => ({
@@ -55,8 +58,7 @@ export function buildMap(file: MapFile): GameMap {
     crates: file.items.flatMap(({ kind, x, z, kit }) => (kind === "supply" && kit ? [{ x, z, kit }] : [])),
   };
   levelBuildings(map, file.items.filter((i) => isBuilding(i.kind)));
-  const ground = (x: number, z: number) => terrainHeight(map, x, z);
-  map.boxes = file.items.flatMap((item) => itemBoxes(item, ground));
+  map.boxes = file.items.flatMap((item) => itemBoxes(item, (x, z) => terrainHeight(map, x, z)));
   return map;
 }
 

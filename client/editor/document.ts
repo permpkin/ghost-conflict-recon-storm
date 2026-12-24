@@ -1,10 +1,10 @@
 import type { MapItem } from "../../shared/items";
 import { footprint, isTree, type Turn } from "../../shared/items";
 import type { EnemyZone, Guard, Route, Spawn, VehicleSpawn, WaveEntry } from "../../shared/map";
-import { LIMITS, type MapFile, type MapSize, packHeights, samplesFor, unpackHeights, WHITE } from "../../shared/map-file";
+import { LIMITS, type MapFile, type MapSize, packSamples, samplesFor, unpackSamples, WHITE } from "../../shared/map-file";
 import { rimAt, sketch } from "../../shared/maps/sketch";
 import { clamp } from "../../shared/math";
-import { resample } from "./brush";
+import { nearest, resample } from "./brush";
 
 export type Lists = "items" | "zones" | "guards" | "spawns" | "vehicles" | "stands" | "entries";
 /** One placed thing, or one point of a route. */
@@ -12,10 +12,11 @@ export type Ref = { list: Lists; index: number } | { list: "routes"; index: numb
 /** What can be sent along a route. */
 export type Traveller = EnemyZone | Guard | VehicleSpawn;
 
-type Body = Omit<MapFile, "heights">;
+type Body = Omit<MapFile, "heights" | "ground">;
 interface State {
   body: Body;
   levels: Uint16Array;
+  ground: Uint16Array;
 }
 
 const HISTORY = 60;
@@ -26,6 +27,8 @@ export const round = (v: number, digits = 2) => Number(v.toFixed(digits));
 export class MapDocument {
   body!: Body;
   levels!: Uint16Array;
+  /** Painted ground: one mix of surfaces per level. */
+  ground!: Uint16Array;
   /** Id under which this browser saved the map, or null for a new one. */
   id: string | null = null;
   private past: State[] = [];
@@ -40,18 +43,20 @@ export class MapDocument {
   }
 
   open(file: MapFile, id: string | null): void {
-    const { heights, ...body } = structuredClone(file);
-    const levels = unpackHeights(heights, samplesFor(file.size) ** 2);
-    if (!levels) throw new Error("Map heights don't match its size");
-    Object.assign(this, { body, levels, id, past: [], future: [] });
+    const { heights, ground: painted, ...body } = structuredClone(file);
+    const count = samplesFor(file.size) ** 2;
+    const levels = unpackSamples(heights, count);
+    const ground = painted === null ? new Uint16Array(count) : unpackSamples(painted, count);
+    if (!levels || !ground) throw new Error("Map heights don't match its size");
+    Object.assign(this, { body, levels, ground, id, past: [], future: [] });
     this.onChange();
   }
 
   toFile(): MapFile {
-    return { ...structuredClone(this.body), heights: packHeights(this.levels) };
+    return { ...structuredClone(this.body), heights: packSamples(this.levels), ground: this.ground.some((v) => v > 0) ? packSamples(this.ground) : null };
   }
 
-  private state = (): State => ({ body: structuredClone(this.body), levels: this.levels.slice() });
+  private state = (): State => ({ body: structuredClone(this.body), levels: this.levels.slice(), ground: this.ground.slice() });
 
   begin(): void {
     this.past.push(this.state());
@@ -109,7 +114,9 @@ export class MapDocument {
 
   resize(size: MapSize): void {
     const scale = size / this.body.size;
-    this.levels = resample(this.levels, this.samples, samplesFor(size));
+    const [from, to] = [this.samples, samplesFor(size)];
+    this.levels = resample(this.levels, from, to);
+    this.ground = nearest(this.ground, from, to);
     this.body.size = size;
     const { items, zones, guards, spawns, vehicles, routes, stands, entries } = this.body;
     for (const list of [items, zones, guards, spawns, vehicles, stands, entries, ...routes.map((r) => r.points)]) {

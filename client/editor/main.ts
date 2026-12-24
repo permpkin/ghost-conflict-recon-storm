@@ -10,14 +10,16 @@ import { ApiError } from "../api";
 import { deleteMap, fetchMap, listMaps, saveMap } from "../maps";
 import { Artboard } from "./artboard";
 import { VEHICLES } from "../../shared/vehicle";
-import { type Brush, dab } from "./brush";
+import { type Surface, SURFACES } from "../../shared/surface";
+import { type Brush, brushOn, dab } from "./brush";
 import { blankMap, MapDocument, type Ref, round, type Traveller } from "./document";
-import { contourGap } from "./topo";
+import { contourGap, SURFACE_LOOK } from "./topo";
 import type { Viewer } from "./viewer";
 
 type Tool =
   | { type: "select" }
   | { type: "brush"; brush: Brush }
+  | { type: "surface"; surface: Surface | null }
   | { type: "item"; kind: ItemKind }
   | { type: "zone" }
   | { type: "guard" }
@@ -33,6 +35,9 @@ function find<T extends HTMLElement>(id: string): T {
 }
 
 const DRAFT = "mapDraft";
+/** Smallest and largest brush radius in metres. */
+const BRUSH_SIZE = [4, 50] as const;
+const PAINT_SIZE = [3, 50] as const;
 const BRUSH_LABELS: Record<Brush, string> = {
   raise: "Raise", lower: "Lower", smooth: "Smooth", level: "Level", paint: "Set height", roughen: "Roughen",
 };
@@ -43,6 +48,9 @@ const BIOME_LABELS: Record<Biome, string> = { desert: "Desert", forest: "Forest"
 let tool: Tool = { type: "brush", brush: "raise" };
 let selected: Ref | null = null;
 const brush = { radius: 14, strength: 40, height: 40 };
+const paint = { radius: 8, cover: 100 };
+/** The brush in use, if any, for shaping or painting the ground. */
+const brushInUse = () => (tool.type === "brush" ? brush : tool.type === "surface" ? paint : null);
 /** What the next placed object looks like. Remembers the last settings for each kind. */
 const nextItem = new Map<ItemKind, MapItem>();
 const nextZone: EnemyZone = { x: 0, z: 0, radius: 12, count: 4 };
@@ -160,7 +168,7 @@ function redraw(): void {
 
 function drawNow(): void {
   drawQueued = false;
-  board.draw(selected, pointer && { ...pointer, brush: tool.type === "brush" ? brush.radius : null, ghost: ghost(pointer) });
+  board.draw(selected, pointer && { ...pointer, brush: brushInUse()?.radius ?? null, ghost: ghost(pointer) });
   find("hint").textContent = hint();
 }
 
@@ -192,6 +200,8 @@ function hint(): string {
   switch (tool.type) {
     case "brush":
       return `${at}Drag to ${BRUSH_LABELS[tool.brush].toLowerCase()}. [ and ] change the brush size. Scroll to zoom, right-drag to move around.`;
+    case "surface":
+      return `Drag to ${tool.surface ? "paint" : "clear the paint"}. [ and ] change the brush size. Scroll to zoom, right-drag to move around.`;
     case "select":
       if (selected?.list === "routes") return "Drag to move this point. Delete removes it.";
       return selected ? "Drag to move, R to turn, Delete to remove." : "Click something to change it.";
@@ -318,9 +328,9 @@ board.canvas.addEventListener("pointerdown", (e) => {
     draw();
     return;
   }
-  if (tool.type === "brush") {
+  if (brushInUse()) {
     doc.begin();
-    drag = { kind: "stroke", from: p, target: tool.brush === "paint" ? (brush.height / 100) * WHITE : doc.levelAt(p.x, p.z) };
+    drag = { kind: "stroke", from: p, target: tool.type === "brush" && tool.brush === "paint" ? (brush.height / 100) * WHITE : doc.levelAt(p.x, p.z) };
     lastDab = performance.now();
     requestAnimationFrame(stroke);
     return;
@@ -389,19 +399,25 @@ board.canvas.addEventListener(
 let lastDab = 0;
 /** Holding the brush still keeps working the ground, like an airbrush. */
 function stroke(now: number): void {
-  if (drag?.kind !== "stroke" || tool.type !== "brush" || !pointer) return;
+  const { radius } = brushInUse() ?? {};
+  if (drag?.kind !== "stroke" || !radius || !pointer) return;
   const dt = Math.min(0.05, Math.max(0, (now - lastDab) / 1000));
   lastDab = now;
   const half = doc.body.size / 2;
   // Fill the gap since the last frame, so quick strokes stay in one piece.
   const { from } = drag;
-  const steps = Math.max(1, Math.ceil(Math.hypot(pointer.x - from.x, pointer.z - from.z) / (brush.radius / 3)));
+  const steps = Math.max(1, Math.ceil(Math.hypot(pointer.x - from.x, pointer.z - from.z) / (radius / 3)));
   for (let i = 1; i <= steps; i++) {
-    dab(doc.levels, doc.samples, {
-      brush: tool.brush,
+    const at = {
       x: (from.x + ((pointer.x - from.x) * i) / steps + half) / 2,
       z: (from.z + ((pointer.z - from.z) * i) / steps + half) / 2,
-      radius: brush.radius / 2,
+      radius: radius / 2,
+    };
+    if (tool.type === "surface") brushOn(doc.ground, doc.samples, { ...at, surface: tool.surface, cover: paint.cover / 100 });
+    if (tool.type !== "brush") continue;
+    dab(doc.levels, doc.samples, {
+      ...at,
+      brush: tool.brush,
       // Full strength moves the ground by about 25 metres per second.
       amount: (dt * 25 * (brush.strength / 100)) / doc.body.relief / steps,
       target: drag.target ?? 0,
@@ -434,6 +450,11 @@ function buildTools(): void {
       b.type = "button";
       b.textContent = label;
       b.dataset.tool = JSON.stringify(t);
+      if (t.type === "surface" && t.surface) {
+        const swatch = document.createElement("i");
+        swatch.style.background = `rgb(${SURFACE_LOOK[t.surface].colour.join(" ")})`;
+        b.prepend(swatch);
+      }
       b.addEventListener("click", () => choose(t));
       box.append(b);
     }
@@ -443,6 +464,10 @@ function buildTools(): void {
     ITEM_KINDS.filter((k) => ITEMS[k].group === name).map((kind): [string, Tool] => [ITEMS[kind].label, { type: "item", kind }]);
   group("Edit", [["Select and move", { type: "select" }]]);
   group("Terrain", Object.entries(BRUSH_LABELS).map(([b, label]) => [label, { type: "brush", brush: b as Brush }]));
+  group("Paint the ground", [
+    ...SURFACES.map((surface): [string, Tool] => [SURFACE_LOOK[surface].label, { type: "surface", surface }]),
+    ["Clear paint", { type: "surface", surface: null }],
+  ]);
   for (const name of ["Trees and rocks", "Foliage", "Buildings", "Walls", "Props"] as const) group(name, items(name));
   group("Enemies", [["Enemy zone", { type: "zone" }], ["Enemy spawn point", { type: "guard" }]]);
   group("Wave mode", [
@@ -635,7 +660,7 @@ function drawSettings(): void {
       return title("Nothing selected");
     case "brush": {
       const fields = [
-        slider({ label: "Brush size", value: brush.radius, min: 4, max: 50, step: 1, show: metres, set: (v) => (brush.radius = v) }, false),
+        slider({ label: "Brush size", value: brush.radius, min: BRUSH_SIZE[0], max: BRUSH_SIZE[1], step: 1, show: metres, set: (v) => (brush.radius = v) }, false),
         slider({ label: "Strength", value: brush.strength, min: 5, max: 100, step: 5, show: (v) => `${v}%`, set: (v) => (brush.strength = v) }, false),
       ];
       if (tool.brush === "paint") {
@@ -644,6 +669,12 @@ function drawSettings(): void {
       }
       return title(`${BRUSH_LABELS[tool.brush]} brush`, ...fields);
     }
+    case "surface":
+      return title(
+        tool.surface ? `${SURFACE_LOOK[tool.surface].label} paint` : "Clear paint",
+        slider({ label: "Brush size", value: paint.radius, min: PAINT_SIZE[0], max: PAINT_SIZE[1], step: 1, show: metres, set: (v) => (paint.radius = v) }, false),
+        slider({ label: "Cover", value: paint.cover, min: 10, max: 100, step: 5, show: (v) => `${v}%`, set: (v) => (paint.cover = v) }, false),
+      );
     case "item":
       return title(ITEMS[tool.kind].label, ...itemFields(itemFor(tool.kind), false));
     case "zone":
@@ -749,8 +780,9 @@ addEventListener("keydown", (e) => {
     e.preventDefault();
     finishRoute();
   } else if (key === "escape") choose({ type: "select" });
-  else if ((key === "[" || key === "]") && tool.type === "brush") {
-    brush.radius = Math.min(50, Math.max(4, brush.radius + (key === "]" ? 2 : -2)));
+  else if ((key === "[" || key === "]") && brushInUse()) {
+    const [used, [least, most]] = tool.type === "surface" ? [paint, PAINT_SIZE] : [brush, BRUSH_SIZE];
+    used.radius = Math.min(most, Math.max(least, used.radius + (key === "]" ? 2 : -2)));
     drawSettings();
     draw();
   }

@@ -14,6 +14,11 @@ export function city(): MapFile {
     relief: 12,
     water: null,
     height: (x, z) => 2 + noise(x / 60 + 7, z / 60 + 31) * 1.2 + rimAt(size, x, z, 0.08) ** 2 * 3,
+    paint: (x, z) => [
+      ["grass", (noise(x / 17 + 52, z / 17 + 14) - 0.55) * 6],
+      ["dirt", (noise(x / 11 + 27, z / 11 + 66) - 0.62) * 6],
+      ["rubble", (noise(x / 8 + 91, z / 8 + 5) - 0.66) * 8],
+    ],
     zones: [
       { x: 0, z: -4, radius: 14, count: 5 },
       { x: -46, z: -30, radius: 12, count: 3 },

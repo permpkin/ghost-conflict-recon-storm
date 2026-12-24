@@ -1,7 +1,8 @@
 import { footprint, isBuilding, isFoliage, type ItemKind, ITEMS, type MapItem, type Turn, usualItem } from "../items";
 import type { Biome, Guard, Route, Spawn, WaveEntry } from "../map";
-import { type MapFile, type MapSize, packHeights, samplesFor, WHITE } from "../map-file";
+import { type MapFile, type MapSize, packSamples, samplesFor, WHITE } from "../map-file";
 import { clamp, distance2d, lerp, seededRandom } from "../math";
+import { coat, type Surface } from "../surface";
 
 export interface Circle {
   x: number;
@@ -9,7 +10,7 @@ export interface Circle {
   r: number;
 }
 
-type Plan = Omit<MapFile, "v" | "heights" | "items" | "guards" | "routes" | "stands" | "entries"> & {
+type Plan = Omit<MapFile, "v" | "heights" | "ground" | "items" | "guards" | "routes" | "stands" | "entries"> & {
   biome: Biome;
   size: MapSize;
   guards?: Guard[];
@@ -18,20 +19,25 @@ type Plan = Omit<MapFile, "v" | "heights" | "items" | "guards" | "routes" | "sta
   entries?: WaveEntry[];
   /** Terrain height in metres. */
   height: (x: number, z: number) => number;
+  /** Coats of paint for a spot, the lowest first: a surface and the share it covers. */
+  paint?: (x: number, z: number, height: number) => [Surface, number][];
 };
 
 /** A map file with terrain and no objects yet. */
-export function sketch({ height, guards = [], routes = [], stands = [], entries = [], ...plan }: Plan): MapFile {
+export function sketch({ height, paint, guards = [], routes = [], stands = [], entries = [], ...plan }: Plan): MapFile {
   const n = samplesFor(plan.size);
   const cell = plan.size / (n - 1);
   const levels = new Uint16Array(n * n);
+  const ground = new Uint16Array(n * n);
   for (let iz = 0; iz < n; iz++) {
     for (let ix = 0; ix < n; ix++) {
-      const h = height(ix * cell - plan.size / 2, iz * cell - plan.size / 2);
+      const [x, z] = [ix * cell - plan.size / 2, iz * cell - plan.size / 2];
+      const h = height(x, z);
       levels[iz * n + ix] = Math.round(clamp(h / plan.relief, 0, 1) * WHITE);
+      for (const [surface, share] of paint?.(x, z, h) ?? []) ground[iz * n + ix] = coat(ground[iz * n + ix], surface, share);
     }
   }
-  return { v: 1, ...plan, heights: packHeights(levels), items: [], guards, routes, stands, entries };
+  return { v: 1, ...plan, heights: packSamples(levels), ground: paint ? packSamples(ground) : null, items: [], guards, routes, stands, entries };
 }
 
 const round = (v: number, digits: number) => Number(v.toFixed(digits));

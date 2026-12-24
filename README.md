@@ -98,8 +98,8 @@ The squad holds out against wave after wave until everyone is down. The result i
 
 ## Maps
 
-Open `/editor.html` to make one: shape the ground on a topographic map, switch on water and set its level, then
-place trees, buildings, enemies and vehicles, and draw routes for them. "View in 3D" shows the map as the game
+Open `/editor.html` to make one: shape the ground on a topographic map, paint it with grass, mud, rubble and more,
+switch on water and set its level, then place trees, buildings, enemies and vehicles, and draw routes for them. "View in 3D" shows the map as the game
 draws it. Work in progress is kept in the browser until you save.
 
 - **Format:** `shared/map-file.ts` defines a saved map and checks every value in it. `shared/items.ts` lists what
@@ -114,6 +114,9 @@ draws it. Work in progress is kept in the browser until you save.
   steered around. Anyone who notices a player leaves the route and joins it again at its nearest point.
   `shared/route.ts` keeps the order of points and `shared/driver.ts` steers. The host player's browser runs both.
 - **Time of day and landscape** set the light, sky and fog in `client/atmosphere.ts`, and how far AI can see.
+- **Painted ground** is one number per height sample, holding two surfaces and how they mix (`shared/surface.ts`).
+  Mud, snow and sand slow vehicles. Footsteps are louder on rubble and mud, and quieter on grass. Bullets and
+  wheels throw up dust in the surface's colour.
 - **Water** slows soldiers and vehicles. Soldiers can't go deeper than 1.2 m.
 
 ## Characters
