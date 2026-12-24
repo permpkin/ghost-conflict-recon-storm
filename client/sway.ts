@@ -7,7 +7,7 @@ const REST = 0.002;
 
 /**
  * A trunk as a chain of masses held straight by bending stiffness, clamped at the ground, with a
- * heavy crown on top. A hit moves the part it lands on first and the bend then travels along the trunk.
+ * heavy crown on top. Tall trees are thicker, so the same hit moves them less. A hit moves the part it lands on first and the bend then travels along the trunk.
  */
 export class TreeSway {
   /** Sideways offset of each node, ground first. */
@@ -17,6 +17,8 @@ export class TreeSway {
   private readonly vz = new Float32Array(SEGMENTS + 1);
   private readonly mass = new Float32Array(SEGMENTS + 1);
   private readonly stiffness: number;
+  /** Size compared with a 5 m tree. */
+  readonly bulk: number;
   private owed = 0;
   awake = false;
 
@@ -24,10 +26,11 @@ export class TreeSway {
     readonly height: number,
     crown = true,
   ) {
-    for (let i = 1; i <= SEGMENTS; i++) this.mass[i] = 14 - i * 1.5;
-    if (crown) this.mass[SEGMENTS] += 9;
-    // Tall trees swing slower than short ones.
-    this.stiffness = 45_000 * (5 / height) ** 2;
+    this.bulk = (height / 5) ** 2;
+    for (let i = 1; i <= SEGMENTS; i++) this.mass[i] = (14 - i * 1.5) * this.bulk;
+    if (crown) this.mass[SEGMENTS] += 9 * this.bulk;
+    // Mass grows with height and this doesn't, so tall trees swing slower than short ones.
+    this.stiffness = 45_000;
   }
 
   /** `up` is metres above the ground. Impulse is in newton seconds. */

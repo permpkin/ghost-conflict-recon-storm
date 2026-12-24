@@ -203,7 +203,9 @@ the yellow outline shows, and whoever sets it up is on the gun. G leaves it, and
 - **Vehicles and explosives:** call `world.ram()` and `world.explode()`. `scenery.wouldBreak()` predicts a ram.
 - **Loose pieces:** `client/debris.ts` throws bricks, planks and felled trunks into the Rapier world of `client/physics.ts`. They are
   visual only, so each player's rubble settles a little differently. `client/sway.ts` bends trees and rocks
-  props that are hit or bumped.
+  props that are hit or bumped. Trees barely move for bullets and people, only for explosions and vehicles.
+- **Leaves:** `client/leaves.ts` drops leaves, blades and twigs where bullets cross a crown, bush or tall grass.
+  Enemy shots leave the plant they come from alone, so nothing marks a hiding place.
 
 ## Current limits
 

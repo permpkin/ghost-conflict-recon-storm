@@ -39,6 +39,7 @@ import { Board } from "./board";
 import { Controls } from "./controls";
 import { Effects } from "./effects";
 import { GlassShards } from "./glass";
+import { Leaves } from "./leaves";
 import { GrenadeView } from "./grenades";
 import { Hud } from "./hud";
 import { DrivePredictor, quat } from "./driving";
@@ -112,6 +113,7 @@ interface Stage {
   sceneryView: SceneryView;
   effects: Effects;
   glass: GlassShards;
+  leaves: Leaves;
   grenades: GrenadeView;
   arsenal: ArsenalView;
   predictor: Predictor;
@@ -140,6 +142,7 @@ function openStage(map: GameMap): Stage {
     sceneryView,
     effects,
     glass: new GlassShards(scene, (x, z) => terrainHeight(map, x, z)),
+    leaves: new Leaves(scene, scenery),
     grenades: new GrenadeView(scene, map),
     arsenal: new ArsenalView(scene, map, effects, (at) => {
       const { distance, pan } = heardAt(at);
@@ -168,7 +171,7 @@ function openStage(map: GameMap): Stage {
 const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, scenery, sceneryView, effects, glass, grenades, arsenal, predictor, driver, orders, signs } = openStage(
+let { map, scene, sun, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, orders, signs } = openStage(
   buildMap(BUILT_IN[firstMap]()),
 );
 
@@ -178,7 +181,7 @@ function changeMap(next: GameMap): void {
   signs.reset();
   sceneryView.physics.dispose();
   disposeScene(scene);
-  ({ map, scene, sun, scenery, sceneryView, effects, glass, grenades, arsenal, predictor, driver, orders, signs } = openStage(next));
+  ({ map, scene, sun, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, orders, signs } = openStage(next));
 }
 
 // -- Network events ------------------------------------------------------------
@@ -258,6 +261,7 @@ function onEvents(events: GameEvent[]): void {
           playShot(e.id, from, e.mounted);
         }
         effects.shot(from, to, e.hit);
+        leaves.shot(from, to, camera.position, roster(e.id)?.team !== myTeam());
         for (const v of carViews) v.passed(from, to);
         sceneryView.shot(from, to, e.hit, e.mounted ? (KITS[currentPost(e.id)?.gun.kind ?? "turret"].fires.gun?.damage ?? 0) : gunOf(e.id).damage);
         break;
@@ -582,6 +586,7 @@ function frame(now: number): void {
   effects.update(dt);
   arsenal.update(dt, net?.latest?.k ?? null, camera, now);
   glass.update(dt);
+  leaves.update(dt);
   updateEngine();
   updateHud(alive ? own : null, thrown);
   updateMeter(dt, alive ? own : null, car ? { driving: ride.seat === 0, speed: carViews[ride.id]?.speed ?? 0 } : null);

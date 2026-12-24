@@ -323,7 +323,7 @@ export const camoTexture = (name: CamoName) =>
     speckle(g, s, r, 20);
   });
 
-const GRASS: Record<Biome, readonly string[]> = {
+export const GRASS: Record<Biome, readonly string[]> = {
   desert: ["#8d7c45", "#6f6636", "#a8955a"],
   forest: ["#5c6a34", "#48562a", "#7a7c44"],
   swamp: ["#626a34", "#4a5128", "#83804a"],

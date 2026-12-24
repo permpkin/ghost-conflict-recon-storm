@@ -326,7 +326,8 @@ function foliage(map: GameMap): Covering[] {
     covering(new THREE.Mesh(cardGeometry(cards), material[kind]), map, (i) => roots[Math.floor(i / 4) % roots.length]));
 }
 
-const BUSH: Record<Biome, number> = { desert: 0xd8c08c, forest: 0xc4d0a4, swamp: 0xb8bf94, city: 0xc6c8a6 };
+/** Tint of the bushes, over the broadleaf texture. */
+export const BUSH: Record<Biome, number> = { desert: 0xd8c08c, forest: 0xc4d0a4, swamp: 0xb8bf94, city: 0xc6c8a6 };
 
 /** Thins leaves out close to the camera, so someone hiding can still see what's around them. */
 function seeThrough(material: THREE.MeshLambertMaterial): THREE.MeshLambertMaterial {
