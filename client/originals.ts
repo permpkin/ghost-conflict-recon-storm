@@ -23,9 +23,9 @@ export interface OriginalWeapon {
 }
 
 export interface OriginalTree {
-  /** One metre tall, standing on the origin. */
+  /** Standing on the origin. The ones that stand in for our own trees are a metre tall. */
   geometry: THREE.BufferGeometry;
-  material: THREE.Material;
+  material: THREE.Material | THREE.Material[];
 }
 
 const soldiers = new Map<string, OriginalSoldier>();
@@ -53,7 +53,7 @@ function plain(m: THREE.Material): THREE.MeshLambertMaterial {
 }
 
 /** The parts of a model joined into one, with a group for each material. */
-function join(o: THREE.Object3D): { geometry: THREE.BufferGeometry; materials: THREE.Material[]; meshes: THREE.Mesh[] } {
+export function joinModel(o: THREE.Object3D): { geometry: THREE.BufferGeometry; materials: THREE.Material[]; meshes: THREE.Mesh[] } {
   const meshes: THREE.Mesh[] = [];
   o.traverse((c) => c instanceof THREE.Mesh && meshes.push(c));
   return { geometry: mergeGeometries(meshes.map((m) => m.geometry as THREE.BufferGeometry), true), materials: meshes.map((m) => plain(m.material as THREE.Material)), meshes };
@@ -71,7 +71,7 @@ function leafy(g: THREE.BufferGeometry): THREE.BufferGeometry {
 async function loadSoldiers(): Promise<void> {
   const file = await loadLocalModel("soldiers");
   for (const root of file?.scene.children ?? []) {
-    const { geometry, materials, meshes } = join(root);
+    const { geometry, materials, meshes } = joinModel(root);
     const { bones, boneInverses } = (meshes[0] as THREE.SkinnedMesh).skeleton;
     const name = root.userData.name as string;
     soldiers.set(name, { geometry, materials, bones: bones.map((b, i) => ({ name: (b.userData.name as string).slice(name.length + 1), inverse: boneInverses[i] })) });
@@ -88,7 +88,7 @@ async function loadWeapons(): Promise<void> {
       return found;
     };
     const [end, hand] = [joint("MuzzleFlashPoint"), joint("LeftHandPoint")];
-    const { geometry, materials } = join(root);
+    const { geometry, materials } = joinModel(root);
     const model = new THREE.Mesh(geometry, materials);
     model.castShadow = true;
     weapons.set(name, { model, muzzle: end.position, support: { p: hand.position, q: hand.quaternion } });
@@ -99,7 +99,7 @@ async function loadTrees(): Promise<void> {
   const file = await loadLocalModel("trees");
   for (const root of file?.scene.children ?? []) {
     const [kind] = (root.userData.name as string).split(":");
-    const { geometry, materials } = join(root);
+    const { geometry, materials } = joinModel(root);
     geometry.computeBoundingBox();
     geometry.scale(...(new THREE.Vector3().setScalar(1 / geometry.boundingBox!.max.y).toArray()));
     geometry.clearGroups();

@@ -1,6 +1,7 @@
 /**
  * Fills one match with simulated players and measures what the server and each connection had to carry.
  * Start a server with `npm start`, then: npm run load -- [players] [mode] [map] [seconds]
+ * It doesn't open converted levels.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { AI_INTERVAL, AiDirector } from "../shared/ai";
@@ -44,7 +45,7 @@ class Player {
     const m = JSON.parse(text) as ServerMessage;
     if (m.t === "welcome") {
       this.you = m.you;
-      if (brains.size === 0) {
+      if (brains.size === 0 && !("level" in m.map)) {
         const scenery = new Scenery(buildMap(m.map));
         const ai = new AiDirector(scenery.map);
         scenery.listen((area) => ai.mapChanged(area));

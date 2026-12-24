@@ -22,6 +22,8 @@ export class Ground {
   /** `limit` is the deepest a point may end up, in metres. Returns the samples that changed. */
   dig(at: Vec3, radius: number, limit: (x: number, z: number) => number): GroundRow[] {
     const { map } = this;
+    // Levels are made of triangles, which can't be dented.
+    if (map.level) return [];
     // A blast up on a roof or in the air reaches the ground weakly or not at all.
     const above = Math.max(0, at.y - terrainHeight(map, at.x, at.z));
     const strength = 1 - above / (radius * 0.4);

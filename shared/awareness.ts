@@ -40,6 +40,7 @@ const MARGIN = 6;
 
 interface Place {
   x: number;
+  y?: number;
   z: number;
 }
 
@@ -154,11 +155,12 @@ export class Awareness {
         round((this.tick - a.at) / TICK_RATE, 1),
         this.tick - a.seenAt <= FRESH_TICKS ? 2 : a.chase ? 1 : 0,
         call === undefined ? null : round(call / TICK_RATE, 1),
+        this.map.level && a.y !== undefined ? round(a.y, 1) : null,
       ];
     });
   }
 
-  private learn(s: Member, { x, z }: Place, at: number, chase: boolean): Alert {
+  private learn(s: Member, { x, y, z }: Place, at: number, chase: boolean): Alert {
     const old = this.alerts.get(s.id);
     const until = this.tick + (ALERT.search + distance2d(s.body, { x, z }) / PACE) * TICK_RATE;
     const alert: Alert = {
@@ -166,6 +168,7 @@ export class Awareness {
       shoutAt: 0,
       ...old,
       x,
+      y,
       z,
       at,
       until,
@@ -212,7 +215,7 @@ export class Awareness {
     const a = this.random() * Math.PI * 2;
     const r = Math.sqrt(this.random()) * error;
     const edge = this.map.size / 2 - MARGIN;
-    return { x: clamp(p.x + Math.cos(a) * r, -edge, edge), z: clamp(p.z + Math.sin(a) * r, -edge, edge) };
+    return { x: clamp(p.x + Math.cos(a) * r, -edge, edge), y: p.y, z: clamp(p.z + Math.sin(a) * r, -edge, edge) };
   }
 }
 

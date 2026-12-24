@@ -41,7 +41,8 @@ export function coat(v: number, surface: Surface | null, share: number): number 
 }
 
 /** What someone stands on, or null for the landscape's own ground. Roads lie on top of any paint. */
-export function surfaceAt(map: GameMap, x: number, z: number): Surface | null {
+export function surfaceAt(map: GameMap, x: number, z: number, near?: number): Surface | null {
+  if (map.level) return map.level.surfaceAt(x, z, near);
   if (!map.ground) return null;
   const n = map.samples;
   const at = (v: number) => clamp(Math.round(((v + map.size / 2) / map.size) * (n - 1)), 0, n - 1);

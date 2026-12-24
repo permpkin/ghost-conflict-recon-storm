@@ -6,7 +6,7 @@ export type FindPicture = (texture: string) => Picture;
 
 type Matrix = number[][];
 /** From Z up and Y ahead, like weapons and scenery, to Y up and Z back. */
-const PROP: Matrix = [[1, 0, 0], [0, 0, 1], [0, -1, 0]];
+export const PROP: Matrix = [[1, 0, 0], [0, 0, 1], [0, -1, 0]];
 /** Characters face the other way, and are in centimetres. */
 const PERSON: Matrix = [[-0.01, 0, 0], [0, 0, 0.01], [0, 0.01, 0]];
 
@@ -17,7 +17,7 @@ const unit = (v: number[]) => {
 };
 
 /** Triangles grouped by picture, with one vertex for each different corner. */
-function primitives(glb: Glb, shape: Shape, axes: Matrix, picture: FindPicture, weights?: { joints: number[][]; shares: number[][] }): object[] {
+export function primitives(glb: Glb, shape: Shape, axes: Matrix, picture: FindPicture, weights?: { joints: number[][]; shares: number[][] }): object[] {
   const byTexture = Map.groupBy(shape.parts.filter((p) => p.texture), (p) => p.texture!);
   return [...byTexture].map(([texture, parts]) => {
     const seen = new Map<string, number>();

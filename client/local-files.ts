@@ -9,7 +9,7 @@ export const AT_HOME = import.meta.env.DEV || import.meta.env.MODE === "home";
 const FOLDER = "/local/ghost-recon";
 
 /** The file, or null when it was never converted. */
-async function fetchLocal(name: string, magic: string): Promise<ArrayBuffer | null> {
+export async function fetchLocal(name: string, magic: string): Promise<ArrayBuffer | null> {
   if (!AT_HOME) return null;
   const response = await fetch(`${FOLDER}/${name}`);
   if (!response.ok) return null;
@@ -23,6 +23,13 @@ export async function loadLocalModel(name: string): Promise<GLTF | null> {
   if (!bytes) return null;
   const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
   return new GLTFLoader().parseAsync(bytes, "");
+}
+
+/** Levels converted from the original, if any. They only play on a server that has their files too. */
+export async function listLevels(): Promise<{ id: string; name: string }[]> {
+  if (import.meta.env.MODE !== "home") return [];
+  const bytes = await fetchLocal("levels/index.json", "[");
+  return bytes ? (JSON.parse(new TextDecoder().decode(bytes)) as { id: string; name: string }[]) : [];
 }
 
 export async function loadLocalPicture(name: string): Promise<ImageBitmap | null> {

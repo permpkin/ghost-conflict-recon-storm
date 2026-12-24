@@ -1,3 +1,4 @@
+import { isLevelId } from "../shared/level";
 import { BUILT_IN_IDS, isBuiltIn, isSavedId } from "../shared/maps";
 import { cleanName, isRoomCode, matchSize, MODES, type Mode, VISITS, type Visit } from "../shared/protocol";
 import { accountOf, handleAuth, handleMe, handleSignOut } from "./accounts";
@@ -13,6 +14,7 @@ export interface Env extends SignInSettings {
   MATCH: DurableObjectNamespace<Match>;
   MAPS: R2Bucket;
   DB: D1Database;
+  ASSETS: Fetcher;
   /** Saves and reports, per address. */
   MAP_WRITES: RateLimit;
   /** Joining matches and signing in, per address. */
@@ -27,7 +29,7 @@ async function joinMatch(request: Request, env: Env, url: URL, room: string): Pr
   }
   if (!isRoomCode(room)) return new Response("Bad room code", { status: 400 });
   const map = url.searchParams.get("map") || BUILT_IN_IDS[0];
-  if (!isBuiltIn(map) && !isSavedId(map)) return new Response("Bad map", { status: 400 });
+  if (!isBuiltIn(map) && !isSavedId(map) && !isLevelId(map)) return new Response("Bad map", { status: 400 });
 
   const asked = url.searchParams;
   const visit = VISITS.find((v) => v === asked.get("visit")) ?? ("private" satisfies Visit);

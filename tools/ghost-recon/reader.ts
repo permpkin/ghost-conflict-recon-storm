@@ -30,6 +30,12 @@ export class Reader {
     return Array.from({ length: count }, () => this.float());
   }
 
+  /** Numbers that only matter for looks. Broken ones become 0. */
+  looseFloats(count: number): number[] {
+    this.check(count, 4);
+    return Array.from({ length: count }, () => this.view.getFloat32(this.skip(4), true)).map((v) => (Number.isFinite(v) ? v : 0));
+  }
+
   shorts(count: number): number[] {
     this.check(count, 2);
     return Array.from({ length: count }, () => this.view.getUint16(this.skip(2), true));

@@ -65,6 +65,8 @@ export class Sightings {
     // Most far-off enemies are behind a rise. One ray well above both heads settles that for all the others.
     const over = (p: Vec3) => ({ ...p, y: p.y + 1.5 });
     if (isBehindHill(this.map, over(eyePosition(w.body)), over(targets[0]))) return false;
+    const { level } = this.map;
+    if (level && distance2d(w.body, targets[0]) > level.info.fog.far) return false;
     return this.viewPoints(w).some((from) => targets.some((to) => hasLineOfSight(this.map, from, to)));
   }
 

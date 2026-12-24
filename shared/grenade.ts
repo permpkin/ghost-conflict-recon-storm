@@ -72,7 +72,7 @@ export function stepGrenade(map: GameMap, g: Grenade, vehicles: readonly { state
     const at = pointAlong(g.p, dir, hit.t);
     g.p = pointAlong(g.p, dir, travel);
     left -= travel / speed;
-    const n = hit.box ? boxNormal(hit.box, at) : groundNormal(map, at);
+    const n = hit.normal ?? (hit.box ? boxNormal(hit.box, at) : groundNormal(map, at));
     const into = g.v.x * n.x + g.v.y * n.y + g.v.z * n.z;
     // Soft landings stop dead instead of buzzing on the spot.
     const back = into < -0.9 ? -into * BOUNCE : 0;
@@ -80,7 +80,7 @@ export function stepGrenade(map: GameMap, g: Grenade, vehicles: readonly { state
     g.v.y = (g.v.y - n.y * into) * GRIP + n.y * back;
     g.v.z = (g.v.z - n.z * into) * GRIP + n.z * back;
   }
-  const floor = terrainHeight(map, g.p.x, g.p.z) + SIZE;
+  const floor = terrainHeight(map, g.p.x, g.p.z, g.p.y) + SIZE;
   if (g.p.y < floor) g.p.y = floor;
 }
 

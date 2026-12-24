@@ -27,7 +27,7 @@ terminals and open http://localhost:5173.
 
 ## Original Ghost Recon models
 
-If you own Ghost Recon (2001), the game can show its soldiers, weapons, animations, trees and grass.
+If you own Ghost Recon (2001), the game can show its soldiers, weapons, animations, trees and grass, and you can play its levels.
 
 1. Copy the game's `Data` folder to `TEMP_DATA` and its `Mods` folder to `TEMP_MODS`, both next to this file.
 2. Run `npm run convert`. It writes to `.local/assets` and needs repeating only when the lists below change.
@@ -38,7 +38,21 @@ If you own Ghost Recon (2001), the game can show its soldiers, weapons, animatio
   so the public game keeps its own look.
 - **Which ones are used** is listed in `client/model-list.ts` and `client/motion-list.ts`.
 - **Without them**, or for anything missing, everything keeps its own look. Palms and vehicles always do.
-- `tools/ghost-recon/` reads the original formats: `.chr`, `.qob`, `.pob` and `.map` models, `.bmf` motions and `.rsb` textures.
+- `tools/ghost-recon/` reads the original formats: `.chr`, `.qob`, `.pob` and `.map` models, `.bmf` motions, `.rsb` textures,
+  and `.mis` and `.env` missions.
+
+### Levels
+
+The 15 missions and 6 multiplayer maps are in the map menu under "Ghost Recon". The training ground is left out.
+
+- **What comes across:** the level's own shapes, textures, baked light, sky, fog and time of day, where the squad starts,
+  the enemies and their patrols, plants to hide in, and trees that can be felled.
+- **What doesn't:** objectives and scripts, reinforcements, and vehicles. Doors stand open. Multiplayer maps have no enemies
+  of their own, so `levels.ts` spreads some out. Shells leave no craters on these levels.
+- **How they work:** other maps have one height for each spot. A level is a set of triangles (`shared/level.ts`), so there can
+  be tunnels, bridges and several storeys. It comes with a list of every place to walk that can be reached from the start
+  (`tools/ghost-recon/walk.ts`), which the AI uses to find its way (`shared/level-nav.ts`).
+- The server reads the same files as the browser, so levels are only offered with `npm start`.
 
 ## How it works
 

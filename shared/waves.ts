@@ -4,7 +4,7 @@ import { type Fleet, VehicleStatus } from "./fleet";
 import { type GameMap, hasLineOfSight, MAX_WADE, type Spawn, terrainHeight, waterDepth } from "./map";
 import { MAX_ENEMIES } from "./map-file";
 import { clamp, distance2d, headingTo, lerp } from "./math";
-import { NavGrid, type Point } from "./nav";
+import { type Nav, navFor, type Point } from "./nav";
 import { SQUAD_SIZE, type WaveRow, type WaveTraits } from "./protocol";
 import { Life, type Role, TICK_RATE } from "./soldier";
 import { type VehicleKind, VEHICLES } from "./vehicle";
@@ -102,11 +102,13 @@ export interface Entries {
 /** Marked places, or good ones around the squad for whatever isn't marked. */
 export function findEntries(map: GameMap): Entries {
   const start = waveStart(map);
-  const marked = (by: "foot" | "vehicle") => map.entries.filter((e) => e.by === by).map(({ x, z }) => ({ x, z }));
-  const drive = new NavGrid(map, DRIVE_ROOM);
+  const marked = (by: "foot" | "vehicle") => map.entries.filter((e) => e.by === by).map(({ x, y, z }): Point => ({ x, y, z }));
   const foot = marked("foot");
+  // Levels have no way in for vehicles, so there every wave walks.
+  if (map.level) return { foot: foot.length > 0 ? foot : [map.spawns[1]], vehicles: [] };
   const vehicles = marked("vehicle");
-  if (foot.length === 0) foot.push(...edgePlaces(map, new NavGrid(map), start, 0));
+  const drive = navFor(map, DRIVE_ROOM);
+  if (foot.length === 0) foot.push(...edgePlaces(map, navFor(map), start, 0));
   if (foot.length === 0) foot.push(map.spawns[1]);
   if (vehicles.length === 0) vehicles.push(...edgePlaces(map, drive, start, 4));
   return {
@@ -119,7 +121,7 @@ export function findEntries(map: GameMap): Entries {
 const FIELD = 240;
 
 /** Up to one place in each of twelve directions, on fairly level ground with `room` metres clear around it. */
-function edgePlaces(map: GameMap, nav: NavGrid, start: Point, room: number): Point[] {
+function edgePlaces(map: GameMap, nav: Nav, start: Point, room: number): Point[] {
   const reachable = nav.reachable(start);
   const fits = (p: Point) => {
     if (distance2d(p, start) < WAVES.keepAway + 5 || !reachable(p, 1)) return false;
@@ -299,7 +301,7 @@ export class WaveDirector {
   }
 
   private inView(at: Point, squad = this.squad()): boolean {
-    const head = { x: at.x, y: terrainHeight(this.map, at.x, at.z) + 1.7, z: at.z };
+    const head = { x: at.x, y: terrainHeight(this.map, at.x, at.z, at.y) + 1.7, z: at.z };
     return squad.some(
       ({ body: b }) => distance2d(b, at) < 90 * this.map.sight && hasLineOfSight(this.map, { x: b.x, y: b.y + 1.6, z: b.z }, head),
     );

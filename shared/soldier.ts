@@ -4,6 +4,7 @@ import {
 } from "./cover";
 import { Dive, DIVE_SPEED, DIVE_TIME, diveDrag, type DiveKind, divePoints, VAULT_CLIMB } from "./dive";
 import { isKnockedDown, land, lyingShare, RISE_TIME, stepImpact } from "./impact";
+import { type Level, LEVEL_STEP } from "./level";
 import { type GameMap, MAX_WADE, raycastWorld, standingHeight, STEP_HEIGHT, terrainHeight, waterDepth } from "./map";
 import { aimDirection, clamp, lerp, pointAlong, type Vec3 } from "./math";
 import { solidsAround } from "./solids";
@@ -280,6 +281,8 @@ export const has = (buttons: number, flag: number) => (buttons & flag) !== 0;
 
 /** Water deeper than this is too deep to lie down in. */
 const SHALLOW = 0.3;
+/** On levels nobody walks off anything higher than this. */
+const DEEPEST_STEP = 1.6;
 /** How fast they come down from a vault, in metres per second. */
 const VAULT_DROP = 5;
 const SPEED = [4.2, 2.3, 0.8] as const;
@@ -563,9 +566,14 @@ function moveAndCollide(map: GameMap, b: Body): void {
     }
   }
 
+  if (map.level) {
+    const low = vaulting ? b.vaultTop + 0.02 : b.y + LEVEL_STEP;
+    // Whoever lies down is lower than a step, and walls stop them too.
+    stayInside(map.level, b, fromX, fromZ, radius, low, Math.max(b.y + height, low + 0.2));
+  }
   const floor = standingHeight(map, b.x, b.z, b.y);
   if (vaulting) {
-    stepVaultHeight(map, b, terrainHeight(map, b.x, b.z));
+    stepVaultHeight(map, b, terrainHeight(map, b.x, b.z, b.y));
     return;
   }
   b.vy -= 18 * DT;
@@ -576,6 +584,27 @@ function moveAndCollide(map: GameMap, b: Body): void {
     b.y = floor;
     b.vy = 0;
   }
+}
+
+/** Keep someone out of a level's walls, and from walking off where there is no floor to come down on. */
+function stayInside(level: Level, b: Body, fromX: number, fromZ: number, radius: number, low: number, high: number): void {
+  const inside = (x: number, z: number): { x: number; z: number; stuck: number } | null => {
+    const at = { x, z };
+    const stuck = level.pushOut(at, radius, low, high);
+    const floor = level.floorAt(at.x, at.z, b.y);
+    return floor && floor.y < b.y + LEVEL_STEP && floor.y > b.y - DEEPEST_STEP ? { ...at, stuck } : null;
+  };
+  const goal = inside(b.x, b.z);
+  if (goal && goal.stuck < 0.01) {
+    [b.x, b.z] = [goal.x, goal.z];
+    return;
+  }
+  // Slide along the edge, or else stay.
+  const here = inside(fromX, fromZ);
+  if (!here && b.y > level.bottom) return;
+  const ways = [inside(b.x, fromZ), inside(fromX, b.z)].filter((w) => w !== null && w.stuck < 0.01);
+  const next = ways[0] ?? here ?? { x: fromX, z: fromZ };
+  [b.x, b.z] = [next.x, next.z];
 }
 
 /** Up to the top, level across it, then down on the other side. */

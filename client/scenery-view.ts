@@ -99,6 +99,8 @@ export class SceneryView {
     scene: THREE.Scene,
     private readonly zones: Zones,
     private readonly scenery: Scenery,
+    /** Models for trees that name one. */
+    private readonly trees: readonly OriginalTree[] = [],
   ) {
     const lambert = (map: THREE.Texture, flatShading = false) => new THREE.MeshLambertMaterial({ map, flatShading });
     this.materials = {
@@ -245,8 +247,8 @@ export class SceneryView {
     if (piece.boxes.length === 0) return;
 
     let geometry: THREE.BufferGeometry;
-    let material = this.materials[kind];
-    const tree = kind === "trunk" ? originalTree(b) : undefined;
+    let material: OriginalTree["material"] = this.materials[kind];
+    const tree = kind === "trunk" ? this.treeOf(b) : undefined;
     if (tree) {
       geometry = treeGeometry(tree, b, 0, damaged ? standing(piece) / piece.ny : Infinity);
       material = tree.material;
@@ -267,6 +269,10 @@ export class SceneryView {
     t.mesh.castShadow = t.mesh.receiveShadow = true;
     if (kind === "trunk") geometry.userData.straight = geometry.attributes.position.array.slice();
     root.add(t.mesh);
+  }
+
+  private treeOf(b: Box): OriginalTree | undefined {
+    return b.tree ? this.trees[b.tree.model] : originalTree(b);
   }
 
   private makeCrown(b: Box): THREE.Mesh {
@@ -358,7 +364,7 @@ export class SceneryView {
   private makeLog(p: Piece, low: number, high: number): THREE.Group {
     const height = p.whole.hy * 2;
     const middle = ((low + high) / 2 / p.ny) * height;
-    const tree = originalTree(p.whole);
+    const tree = this.treeOf(p.whole);
     const [from, to] = [low / p.ny, high / p.ny];
     const geometry = tree ? treeGeometry(tree, p.whole, from, high === p.ny ? Infinity : to) : trunkGeometry(height, from, to);
     const mesh = new THREE.Mesh(geometry.translate(0, -middle, 0), tree?.material ?? this.materials.trunk);
@@ -639,7 +645,8 @@ function originalTree(b: Box): OriginalTree | undefined {
 /** The part of an original tree between two fractions of the trunk's height. */
 function treeGeometry({ geometry }: OriginalTree, b: Box, from: number, to: number): THREE.BufferGeometry {
   const height = b.hy * 2;
-  const g = geometry.clone().rotateY(b.x + b.z).scale(...new THREE.Vector3().setScalar(height * REACH[b.look as TreeKind]).toArray());
+  const { scale, turn } = b.tree ?? { scale: height * REACH[b.look as TreeKind], turn: b.x + b.z };
+  const g = geometry.clone().rotateY(turn).scale(scale, scale, scale);
   if (from > 0) cutBelow(g, from * height, 1);
   if (to < Infinity) cutBelow(g, to * height, -1);
   return g;
@@ -647,14 +654,16 @@ function treeGeometry({ geometry }: OriginalTree, b: Box, from: number, to: numb
 
 /** Remove what lies below a height, or above it when `side` is -1. */
 function cutBelow(g: THREE.BufferGeometry, height: number, side: 1 | -1): void {
-  const names = ["position", "normal", "uv"] as const;
+  const names = ["position", ...Object.keys(g.attributes).filter((n) => n !== "position")];
   const old = names.map((n) => g.attributes[n]);
-  const out: number[][] = [[], [], []];
+  const out: number[][] = names.map(() => []);
   const index = g.index;
   const corners = index ? index.count : old[0].count;
   const read = (i: number) => old.map((a) => Array.from({ length: a.itemSize }, (_, k) => a.getComponent(index ? index.getX(i) : i, k)));
   const over = (v: number[][]) => (v[0][1] - height) * side;
+  const groups = g.groups.map((group) => ({ ...group, from: 0 }));
   for (let i = 0; i < corners; i += 3) {
+    for (const group of groups) if (group.start === i) group.from = out[0].length / 3;
     const triangle = [read(i), read(i + 1), read(i + 2)];
     const kept = triangle.flatMap((a, k) => {
       const b = triangle[(k + 1) % 3];
@@ -666,6 +675,8 @@ function cutBelow(g: THREE.BufferGeometry, height: number, side: 1 | -1): void {
     for (let k = 2; k < kept.length; k++) for (const v of [kept[0], kept[k - 1], kept[k]]) v.forEach((list, n) => out[n].push(...list));
   }
   g.setIndex(null);
+  g.clearGroups();
+  groups.forEach(({ from, materialIndex }, i) => g.addGroup(from, (groups[i + 1]?.from ?? out[0].length / 3) - from, materialIndex));
   names.forEach((n, k) => g.setAttribute(n, new THREE.Float32BufferAttribute(out[k], old[k].itemSize)));
 }
 

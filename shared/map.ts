@@ -1,4 +1,5 @@
 import type { Crate } from "./kits";
+import type { Level } from "./level";
 import { clamp, type Vec3 } from "./math";
 import { solidsAlong, solidsAround } from "./solids";
 
@@ -21,6 +22,8 @@ export interface Box {
   kind: BoxKind;
   /** Which model or surface to draw, where a kind has several. */
   look?: Look;
+  /** For trees of a converted level: which of its models to draw, how large, and which way it is turned. */
+  tree?: { model: number; scale: number; turn: number };
   /** Index of the breakable object this belongs to. Set by Scenery. */
   piece?: number;
 }
@@ -38,11 +41,13 @@ export interface EnemyZone {
 export interface Route {
   /** What to do at the last point: turn around, or stay there. */
   end: "return" | "stay";
-  points: { x: number; z: number }[];
+  points: { x: number; y?: number; z: number }[];
 }
 
 export interface Spawn {
   x: number;
+  /** Which floor, where a level has several above each other. */
+  y?: number;
   z: number;
   yaw: number;
 }
@@ -63,6 +68,7 @@ export interface VehicleSpawn extends Spawn {
 /** Where enemies arrive in wave mode. */
 export interface WaveEntry {
   x: number;
+  y?: number;
   z: number;
   by: "foot" | "vehicle";
 }
@@ -76,6 +82,8 @@ export interface Foliage {
   rz: number;
   /** Height above the ground. */
   h: number;
+  /** Height of the ground, where a level has several floors above each other. */
+  y?: number;
 }
 
 /** A flat strip drawn on the ground. */
@@ -115,19 +123,27 @@ export interface GameMap {
   stands: Spawn[];
   entries: WaveEntry[];
   crates: Crate[];
+  /** The ground and buildings of a converted level, which take the place of the terrain. */
+  level?: Level;
 }
 
 export interface WorldHit {
   t: number;
   kind: "ground" | BoxKind;
-  /** The solid that was hit, unless it was the ground. */
+  /** The solid that was hit, unless it was the ground or part of a level. */
   box?: Box;
+  /** Which way the surface faces, on levels. */
+  normal?: Vec3;
 }
 
 export const STEP_HEIGHT = 0.4;
 
-/** Terrain height. Interpolates on the same triangles the client draws. */
-export function terrainHeight(map: GameMap, x: number, z: number): number {
+/**
+ * Terrain height. Interpolates on the same triangles the client draws. Levels have floors above each other, and there
+ * it is the highest one that someone with their feet at `near` could step on to.
+ */
+export function terrainHeight(map: GameMap, x: number, z: number, near?: number): number {
+  if (map.level) return map.level.floorAt(x, z, near)?.y ?? map.level.bottom;
   const n = map.samples;
   const cell = map.size / (n - 1);
   const gx = clamp((x + map.size / 2) / cell, 0, n - 1.001);
@@ -155,7 +171,7 @@ export const waterDepth = (map: GameMap, x: number, z: number): number =>
 
 /** Highest surface at or below `feetY` plus one step, so soldiers can stand on low props. */
 export function standingHeight(map: GameMap, x: number, z: number, feetY: number): number {
-  let top = terrainHeight(map, x, z);
+  let top = terrainHeight(map, x, z, feetY);
   for (const b of solidsAround(map, x, z, 0)) {
     const boxTop = b.y + b.hy;
     if (
@@ -240,6 +256,7 @@ export function raycastWorld(map: GameMap, o: Vec3, d: Vec3, max: number): World
     }
     return limit;
   });
+  if (map.level) return map.level.hit(o, d, limit) ?? best;
   const ground = rayTerrain(map, o, d, limit);
   return ground < limit ? { t: ground, kind: "ground" } : best;
 }
@@ -261,8 +278,9 @@ export function panesBetween(map: GameMap, from: Vec3, to: Vec3): Box[] {
   return [...panes];
 }
 
-/** Whether the ground alone blocks the view between two points. */
+/** Whether the ground alone blocks the view between two points. Never on levels, where the ground can also be overhead. */
 export function isBehindHill(map: GameMap, from: Vec3, to: Vec3): boolean {
+  if (map.level) return false;
   const { dir, len } = between(from, to);
   return rayTerrain(map, from, dir, len) < len;
 }
@@ -282,5 +300,5 @@ export function hasLineOfSight(map: GameMap, from: Vec3, to: Vec3): boolean {
     [blocker.boxes, blocker.box] = [map.boxes, b];
     return 0;
   });
-  return clear && rayTerrain(map, from, dir, len) >= len;
+  return clear && (map.level ? map.level.isClear(from, dir, len) : rayTerrain(map, from, dir, len) >= len);
 }

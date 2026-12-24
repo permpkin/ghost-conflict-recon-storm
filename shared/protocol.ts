@@ -42,7 +42,7 @@ export const NOBODY = 0;
 export const SNAPSHOT_EVERY = 2;
 export const MAX_MESSAGE_BYTES = 16_384;
 /** Most AI soldiers one browser runs: a full match with one person in it, and the enemies. */
-const MAX_AI = 128;
+export const MAX_AI = 128;
 
 /** Places for players in a match. AI takes those nobody has. Versus splits them over both sides. */
 export const MATCH_SIZES = [4, 8, 16, 32, 64] as const;
@@ -83,7 +83,7 @@ export interface RosterEntry {
   /** Number of their squad on their side. Placed enemies and waves have none. */
   squad?: number;
   /** Centre and radius the AI patrols. Only enemies in co-op have one. */
-  zone?: { x: number; z: number; radius: number };
+  zone?: { x: number; y?: number; z: number; radius: number };
   /** Carries a radio, and can call in enemies from further away. */
   radio?: boolean;
   /** Index of the map route this enemy follows. */
@@ -179,16 +179,16 @@ export type VehicleRow = [
 ];
 
 /**
- * [soldier, index into ORDERS, player who gave it, x, z, yaw to watch or null, id of the gun or vehicle, seat].
+ * [soldier, index into ORDERS, player who gave it, x, z, yaw to watch or null, id of the gun or vehicle, seat, y or null].
  * Soldiers on plain follow are left out.
  */
-export type OrderRow = [number, number, number, number, number, number | null, number | null, number | null];
+export type OrderRow = [number, number, number, number, number, number | null, number | null, number | null, number | null];
 
 /**
  * What an alerted enemy knows: [soldier, x, z, seconds since a player was there, index into MOODS,
- * seconds until their radio call goes out or null].
+ * seconds until their radio call goes out or null, y on levels or null].
  */
-export type AlertRow = [number, number, number, number, 0 | 1 | 2, number | null];
+export type AlertRow = [number, number, number, number, 0 | 1 | 2, number | null, number | null];
 /** Checking out a noise, looking for a player they lost or were told about, or looking right at one. */
 export const MOODS = ["curious", "hunting", "watching"] as const;
 
@@ -293,8 +293,14 @@ export type SnapMessage = { t: "snap"; tick: number; s: Update<SoldierRow>[]; v:
   Omit<Snapshot, "tick" | "s" | "v">
 >;
 
+/** Stands for a converted level, whose files each player's browser fetches by itself. */
+export interface LevelRef {
+  name: string;
+  level: string;
+}
+
 export type ServerMessage =
-  | { t: "welcome"; you: number; room: string; mode: Mode; size: MatchSize; open: boolean; invite: string; tick: number; map: MapFile }
+  | { t: "welcome"; you: number; room: string; mode: Mode; size: MatchSize; open: boolean; invite: string; tick: number; map: MapFile | LevelRef }
   /** Starts a round. The snapshot after it is complete. */
   | { t: "roster"; round: number; soldiers: RosterEntry[] }
   /** In wave mode, new people take the places of some who are gone. */

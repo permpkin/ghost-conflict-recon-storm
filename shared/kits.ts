@@ -131,6 +131,7 @@ function spotProblem(
   const edge = map.size / 2 - 5;
   if (Math.abs(spot.x) > edge || Math.abs(spot.z) > edge) return "Too close to the edge";
   const blocked = (p: { x: number; z: number }, room: number) =>
+    map.level?.isBlocked(p, room, spot.y + 0.4, spot.y + 1.7) ||
     solidsAround(map, p.x, p.z, room).some(
       (o) =>
         o.y + o.hy > spot.y + 0.4 &&

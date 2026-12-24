@@ -2,6 +2,7 @@ import type { MapFile } from "../shared/map-file";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
 import type { MapInfo, SavedMap } from "../shared/protocol";
 import { ApiError, call } from "./api";
+import { listLevels } from "./local-files";
 
 /** Keys for maps this browser saved without an account. */
 const KEYS = "mapKeys";
@@ -56,9 +57,9 @@ export async function fillMapMenu(select: HTMLSelectElement, chosen: string | nu
   select.replaceChildren(builtIn);
   if (chosen !== null) select.value = chosen;
   if (select.selectedIndex < 0) select.selectedIndex = 0;
-  const saved = await listMaps();
+  const [saved, levels] = await Promise.all([listMaps(), listLevels()]);
   const current = select.value;
-  const groups = [group("My maps", saved.filter((m) => m.mine)), group("Player maps", saved.filter((m) => !m.mine))];
+  const groups = [group("Ghost Recon", levels), group("My maps", saved.filter((m) => m.mine)), group("Player maps", saved.filter((m) => !m.mine))];
   select.replaceChildren(builtIn, ...groups.filter((g) => g.children.length > 0));
   select.value = chosen ?? current;
   // A linked map may be unlisted, or older than the ones listed.

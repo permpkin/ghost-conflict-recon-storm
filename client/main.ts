@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { boardable, poseOf, VehicleStatus } from "../shared/fleet";
 import { GRENADE_BLAST } from "../shared/grenade";
 import { crateInReach, gunInReach, KIT_KINDS, KITS, limitAim, setupSpot } from "../shared/kits";
+import { isLevelId, levelMap } from "../shared/level";
 import { type GameMap, raycastWorld, terrainHeight } from "../shared/map";
 import { buildMap } from "../shared/map-build";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
@@ -59,6 +60,7 @@ import { surfaceAt } from "../shared/surface";
 import { footNoise, isHidden, lightAt, STEALTH, visibility } from "../shared/stealth";
 import { EnemySigns } from "./enemy-signs";
 import { AT_HOME } from "./local-files";
+import { type LevelFiles, loadLevel } from "./level-view";
 import { fetchMap, fillMapMenu, reportMap } from "./maps";
 import { loadMotions } from "./motion";
 import { loadOriginals } from "./originals";
@@ -159,13 +161,13 @@ interface Stage {
   signs: EnemySigns;
 }
 
-function openStage(map: GameMap): Stage {
-  const { scene, sun, zones, reshape } = buildScene(map);
+function openStage(map: GameMap, files?: LevelFiles): Stage {
+  const { scene, sun, zones, reshape } = buildScene(map, files);
   const scenery = new Scenery(map);
   scenery.listen((area, change) => {
     if (typeof change === "string") reshape(area);
   });
-  const sceneryView = new SceneryView(scene, zones, scenery);
+  const sceneryView = new SceneryView(scene, zones, scenery, files?.trees);
   sceneryView.physics.start().catch((error: unknown) => {
     // The match still works: damage is decided by the server, only loose pieces and physical falls are missing.
     console.error("Physics didn't load", error);
@@ -185,7 +187,7 @@ function openStage(map: GameMap): Stage {
     scenery,
     sceneryView,
     effects,
-    glass: new GlassShards(scene, (x, z) => terrainHeight(map, x, z)),
+    glass: new GlassShards(scene, (x, z, y) => terrainHeight(map, x, z, y)),
     leaves: new Leaves(scene, scenery),
     grenades: new GrenadeView(scene, map),
     arsenal: new ArsenalView(scene, zones, map, effects, (at) => {
@@ -223,14 +225,20 @@ let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gren
   buildMap(BUILT_IN[firstMap]()),
 );
 
-function changeMap(next: GameMap): void {
+/** Get a level ready. Returns a function that shows it. */
+async function openLevel(id: string): Promise<() => void> {
+  const files = await loadLevel(id);
+  return () => changeMap(levelMap(files.level), files);
+}
+
+function changeMap(next: GameMap, files?: LevelFiles): void {
   clearViews();
   orders.reset();
   paths.dispose();
   signs.reset();
   sceneryView.physics.dispose();
   disposeScene(scene);
-  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next));
+  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next, files));
 }
 
 // -- Network events ------------------------------------------------------------
@@ -322,7 +330,7 @@ function onEvents(events: GameEvent[]): void {
           view?.fired();
           playShot(e.id, from, e.mounted);
         }
-        effects.shot(from, to, e.hit, e.hit === "ground" ? surfaceAt(map, to.x, to.z) : null);
+        effects.shot(from, to, e.hit, e.hit === "ground" ? surfaceAt(map, to.x, to.z, to.y) : null);
         leaves.shot(from, to, camera.position, roster(e.id)?.team !== myTeam());
         for (const v of carViews) v?.passed(from, to);
         sceneryView.shot(from, to, e.hit, e.mounted ? (KITS[currentPost(e.id)?.gun.kind ?? "turret"].fires.gun?.damage ?? 0) : gunOf(e.id).damage);
@@ -945,8 +953,10 @@ function join(choice: Omit<JoinOptions, "name" | "team" | "invite"> & Partial<Jo
         board.finished(match);
       },
       notice: (text) => hud.addFeed(text),
-      map(file) {
-        changeMap(buildMap(file));
+      async map(given) {
+        const show = "level" in given ? await openLevel(given.level) : () => changeMap(buildMap(given));
+        if (net !== connection) return null;
+        show();
         return scenery;
       },
       roster: onRoster,
@@ -1054,8 +1064,13 @@ fillMapMenu(mapField, linkedMap).then((maps) => {
 async function previewMap(): Promise<void> {
   const id = mapField.value;
   try {
-    const file = await fetchMap(id);
-    if (!net && mapField.value === id) changeMap(buildMap(file));
+    let show: () => void;
+    if (isLevelId(id)) show = await openLevel(id);
+    else {
+      const file = await fetchMap(id);
+      show = () => changeMap(buildMap(file));
+    }
+    if (!net && mapField.value === id) show();
   } catch (error) {
     notice.textContent = error instanceof Error ? error.message : "That map couldn't be loaded";
   }

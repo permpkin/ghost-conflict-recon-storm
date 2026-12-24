@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { LevelInfo } from "../shared/level";
 import type { Biome } from "../shared/map";
 import { daylight, sunDirection, sunHeight } from "../shared/map-build";
 import { clamp, lerp } from "../shared/math";
@@ -85,4 +86,11 @@ export function atmosphere(biome: Biome, hour: number): Atmosphere {
     toSun: new THREE.Vector3(x, y, z).multiplyScalar(64),
     stars: clamp(1 - light * 2.5, 0, 1) * (biome === "city" || biome === "swamp" ? 0.4 : 1),
   };
+}
+
+/** The air of a converted level, which has its own fog. The light in it was painted for a sun high in the sky. */
+export function levelAir({ hour, fog }: LevelInfo): Atmosphere {
+  const air = atmosphere("forest", hour);
+  const toSun = air.toSun.clone().setY(0).normalize().multiplyScalar(0.45).setY(0.9).setLength(air.toSun.length());
+  return { ...air, haze: new THREE.Color(fog.color), near: fog.near, far: fog.far, toSun };
 }

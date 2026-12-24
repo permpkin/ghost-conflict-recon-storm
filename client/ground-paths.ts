@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { closeForDrivers, closeForWalkers, roadsOf, type Traffic } from "../shared/driver";
 import { type GameMap, standingHeight, terrainHeight } from "../shared/map";
 import { distance2d, type Vec3 } from "../shared/math";
-import { NavGrid, type Point, type Waypoint } from "../shared/nav";
+import { type Nav, navFor, type Point, type Waypoint } from "../shared/nav";
 import type { Area } from "../shared/scenery";
 import { VAULT_TOP } from "../shared/vault";
 
@@ -35,9 +35,9 @@ interface Line {
 /** Lines along the ground that show where someone is about to go. Call `draw` every frame for each one wanted. */
 export class GroundPaths {
   private readonly lines = new Map<string, Line>();
-  private readonly walkers: NavGrid;
+  private readonly walkers: Nav;
   /** Built when somebody first drives. */
-  private drivers: NavGrid | null = null;
+  private drivers: Nav | null = null;
   private readonly chevrons = chevronTexture();
   private cars: (Traffic & { id: number })[] = [];
   private guns: readonly Point[] = [];
@@ -49,7 +49,7 @@ export class GroundPaths {
     private readonly scene: THREE.Scene,
     private readonly map: GameMap,
   ) {
-    this.walkers = new NavGrid(map, undefined, undefined, true);
+    this.walkers = navFor(map, undefined, undefined, true);
   }
 
   /** Something broke, so ways may have opened. */

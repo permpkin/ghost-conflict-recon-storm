@@ -1,4 +1,5 @@
-import { type GameMap, rayBox, standingHeight, waterDepth } from "./map";
+import type { Level } from "./level";
+import { type Box, type GameMap, rayBox, standingHeight, waterDepth } from "./map";
 import { aimDirection, clamp, type Vec3 } from "./math";
 import { type Body, BODY_RADIUS, Button, DT, eyePosition, has, type Input, sideOf, Stance } from "./soldier";
 import { solidsAround } from "./solids";
@@ -19,6 +20,8 @@ const REACH = 0.75;
 const PULL_SPEED = 2.2;
 /** Locked to cover, a soldier takes up less room, so they really do sit against it. */
 const TUCKED_RADIUS = 0.24;
+/** Half the thickness of the walls of a level, which are only surfaces. */
+const THIN = 0.04;
 /** Top of the head when crouched, plus a little to spare. */
 const CROUCHED = 1.31;
 const CROUCHED_EYE = 1.12;
@@ -93,11 +96,51 @@ export function solidsNear(map: GameMap, at: Spot, reach: number, vehicles: read
       room: TUCKED_RADIUS, ray: (o, d, max) => rayBox(o, d, b, max),
     });
   }
-  for (const v of vehicles) {
+  for (const v of map.level ? [...vehicles, ...coversOf(map.level)(at.x, at.z, reach)] : vehicles) {
     const wide = Math.max(v.hx, v.hz);
     if (near(v, wide, wide) && v.high > at.y + MIN_TOP && v.low < at.y + 1) out.push(v);
   }
   return out;
+}
+
+/** Side of a tile in metres. */
+const TILE = 8;
+const known = new WeakMap<Level, (x: number, z: number, reach: number) => CoverSolid[]>();
+
+/** Finds the walls of a level to take cover behind around a spot, and some further away. */
+function coversOf(level: Level): (x: number, z: number, reach: number) => CoverSolid[] {
+  const before = known.get(level);
+  if (before) return before;
+  const tiles = new Map<string, CoverSolid[]>();
+  const tile = (v: number) => Math.floor(v / TILE);
+  for (const [x, z, yaw, half, low, high] of level.info.covers) {
+    const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
+    const box: Box = { x: 0, y: (low + high) / 2, z: 0, hx: half, hy: (high - low) / 2, hz: THIN, kind: "wall" };
+    const s: CoverSolid = {
+      x, z, sin, cos, hx: half, hz: THIN, low, high, room: TUCKED_RADIUS,
+      // Turn the ray instead of the wall.
+      ray: (o, d, max) => {
+        const [ox, oz] = toLocal(s, o.x, o.z);
+        return rayBox({ x: ox, y: o.y, z: oz }, { x: d.x * cos - d.z * sin, y: d.y, z: d.x * sin + d.z * cos }, box, max);
+      },
+    };
+    const [wx, wz] = [Math.abs(cos) * half + THIN, Math.abs(sin) * half + THIN];
+    for (let tz = tile(z - wz); tz <= tile(z + wz); tz++) {
+      for (let tx = tile(x - wx); tx <= tile(x + wx); tx++) {
+        const key = `${tx},${tz}`;
+        tiles.set(key, [...(tiles.get(key) ?? []), s]);
+      }
+    }
+  }
+  const find = (x: number, z: number, reach: number) => {
+    const found = new Set<CoverSolid>();
+    for (let tz = tile(z - reach); tz <= tile(z + reach); tz++) {
+      for (let tx = tile(x - reach); tx <= tile(x + reach); tx++) for (const s of tiles.get(`${tx},${tz}`) ?? []) found.add(s);
+    }
+    return [...found];
+  };
+  known.set(level, find);
+  return find;
 }
 
 const standsAt = (s: CoverSolid, y: number) => s.low <= y + 0.45 && s.high >= y + MIN_TOP;
@@ -269,9 +312,9 @@ export function choosePeek(b: Body, face: Face, solids: readonly CoverSolid[], i
  * The place in cover closest to `aim`, on a side of it that faces `from`. Near an end it snaps to the end,
  * which is where a soldier can lean out.
  */
-export function coverSpot(map: GameMap, aim: { x: number; z: number }, from: { x: number; z: number }, reach: number, vehicles: readonly CoverSolid[] = []): CoverSpot | null {
+export function coverSpot(map: GameMap, aim: { x: number; y?: number; z: number }, from: { x: number; z: number }, reach: number, vehicles: readonly CoverSolid[] = []): CoverSpot | null {
   const ground = (x: number, z: number, near: number) => standingHeight(map, x, z, near);
-  const base = ground(aim.x, aim.z, -Infinity);
+  const base = ground(aim.x, aim.z, map.level ? (aim.y ?? Infinity) : -Infinity);
   const solids = solidsNear(map, { ...aim, y: base }, reach + 1.8, vehicles);
   let best: (CoverSpot & { d: number }) | null = null;
   for (const s of solids) {
@@ -316,6 +359,7 @@ function tidy(map: GameMap, solids: readonly CoverSolid[], s: CoverSolid, p: Spo
   if (Math.abs(x) > edge || Math.abs(z) > edge || waterDepth(map, x, z) > 0.6) return null;
   const y = standingHeight(map, x, z, p.y);
   if (Math.abs(y - p.y) > 0.5) return null;
+  if (map.level && (map.level.placeAt(x - face.nx * 0.45, z - face.nz * 0.45, y, 0.5) === null || map.level.isBlocked({ x, z }, s.room - 0.06, y + 0.4, y + 1.1))) return null;
   if (solids.some((o) => o.low < y + 1.1 && contains(o, x, z, o.room - 0.04)) || !hasRoom(solids, { x, y, z }, face)) return null;
   const { top } = faceOf(solids, s, { x, y, z }, null) ?? face;
   return top < MIN_TOP ? null : { x, y, z, nx: face.nx, nz: face.nz, top };
