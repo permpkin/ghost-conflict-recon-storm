@@ -90,5 +90,11 @@ export function swamp(): MapFile {
   scatter(file, {
     seed: 19, count: 165, kinds: ["cypress", "cypress", "cypress", "dead", "oak"], gap: 5, keepOut, allowed: offPath,
   });
+  // Supply crates, as a reward for reaching the enemy.
+  file.items.push(
+    item("supply", -3.5, -12.5, { kit: "turret", turn: 0 }),
+    item("supply", -50, 5, { kit: "mortar", turn: 1 }),
+    item("supply", 47, -3, { kit: "turret", turn: 0 }),
+  );
   return file;
 }

@@ -3,6 +3,7 @@ import { Dive, DIVE_TIME, type DiveKind, type DivePose, divePose } from "../shar
 import { type GameMap, standingHeight } from "../shared/map";
 import { RISE_TIME } from "../shared/impact";
 import { aimDirection, angleDelta, damp } from "../shared/math";
+import type { KitKind } from "../shared/kits";
 import type { RosterEntry } from "../shared/protocol";
 import { Button, gunIn, has, Life, type LifeId, type Slot, sideOf, slotOf, Stance, type StanceId } from "../shared/soldier";
 import { pointBone, solveLimb } from "./limb";
@@ -34,6 +35,8 @@ export interface SoldierState {
   coverX: number;
   coverZ: number;
   /** Set in a vehicle seat. Position is then the floor under the seat. */
+  /** World positions of the right and left hand on a gun this soldier is manning. */
+  hands?: [THREE.Vector3, THREE.Vector3];
   ride?: { q: THREE.Quaternion; yaw: number; driving: boolean };
 }
 
@@ -90,6 +93,8 @@ export class SoldierView {
   private readonly feet: Record<"R" | "L", Foot>;
   private started = false;
   private ride: SoldierState["ride"];
+  private hands: SoldierState["hands"];
+  private pack: { kit: KitKind; model: THREE.Object3D } | null = null;
   /** Turn away from the seat while shooting. */
   private seatTurn = 0;
   private phase = 0;
@@ -147,6 +152,14 @@ export class SoldierView {
     this.raisedFor = 1.3;
   }
 
+  /** Show a kit from a supply crate on the back, or nothing. */
+  carry(kit: KitKind | null, model: (kit: KitKind) => THREE.Object3D): void {
+    if (kit === (this.pack?.kit ?? null)) return;
+    if (this.pack) this.group.remove(this.pack.model);
+    this.pack = kit && { kit, model: model(kit) };
+    if (this.pack) this.group.add(this.pack.model);
+  }
+
   tossed(): void {
     this.tossedFor = 0;
   }
@@ -169,6 +182,7 @@ export class SoldierView {
       return;
     }
     this.ride = state.ride;
+    this.hands = state.hands;
     const s = state.ride ? this.sit(dt, state, state.ride) : state;
     this.stepDive(s);
     if (!state.ride) this.track(dt, s);
@@ -179,7 +193,7 @@ export class SoldierView {
     const sprint = up && has(s.buttons, Button.Sprint) && speed > 4.6 && s.stance === Stance.Stand;
 
     this.raisedFor -= dt;
-    const raise = up && !sprint && s.dive === Dive.None && !has(s.buttons, Button.Throw) && (has(s.buttons, Button.Aim) || this.raisedFor > 0 || s.stance === Stance.Prone);
+    const raise = up && !sprint && !s.hands && s.dive === Dive.None && !has(s.buttons, Button.Throw) && (has(s.buttons, Button.Aim) || this.raisedFor > 0 || s.stance === Stance.Prone);
     this.raised = damp(this.raised, raise ? 1 : 0, 11, dt);
     this.sprinting = damp(this.sprinting, sprint ? 1 : 0, 9, dt);
     this.side = damp(this.side, sideOf(s.buttons), 10, dt);
@@ -197,7 +211,13 @@ export class SoldierView {
     this.poseWeapon(s);
     this.poseArms();
     if (!s.ride) this.ragdoll.update(dt, moodOf(s), 1 - s.knock / RISE_TIME, this.pose, this.weapon, this.gun.muzzle, this.group);
-    this.stowGun();
+    this.stow(this.held === 0 ? 1 : 0);
+    if (s.hands) this.stow(this.held);
+    if (this.pack) {
+      const { chest } = this.pose;
+      this.pack.model.position.set(0, 0.02, this.backZ).applyQuaternion(chest.q).add(chest.p);
+      this.pack.model.quaternion.copy(chest.q);
+    }
     this.rig.apply(this.pose);
   }
 
@@ -518,11 +538,11 @@ export class SoldierView {
   }
 
   /** The main weapon hangs across the back and the pistol sits on the hip. */
-  private stowGun(): void {
+  private stow(slot: Slot): void {
     const { hips, chest } = this.pose;
-    const { model } = this.guns[this.held === 0 ? 1 : 0];
+    const { model } = this.guns[slot];
     model.visible = true;
-    if (this.held === 0) {
+    if (slot === 1) {
       model.position.set(0.225, 0.07, 0).applyQuaternion(hips.q).add(hips.p);
       model.quaternion.copy(hips.q).multiply(new THREE.Quaternion().setFromAxisAngle(X, -1.45));
     } else {
@@ -559,6 +579,7 @@ export class SoldierView {
       const root = boneOffset(`arm${k}`).applyQuaternion(chest.q).add(chest.p);
       const target = support.clone().lerp(trigger, isTrigger);
       if (this.ride?.driving) target.copy(STEERING_WHEEL).add(new THREE.Vector3(out * 0.17, 0.03, 0.04));
+      if (this.hands) target.copy(this.group.worldToLocal(this.hands[k === "R" ? 0 : 1].clone()));
       const pole = new THREE.Vector3(out * (0.45 + 0.35 * isTrigger), -1, 0.25);
       const arm = solveLimb(root, target, ARM.upper, ARM.lower, pole);
       const upper = this.pose[`arm${k}`];

@@ -1,4 +1,5 @@
 import { ITEM_KINDS, ITEMS, type ItemKind, type MapItem, type Turn } from "./items";
+import { KIT_KINDS } from "./kits";
 import { type Biome, BIOMES, type EnemyZone, type Guard, type Route, type Spawn, type VehicleSpawn } from "./map";
 import { clamp } from "./math";
 import { VEHICLES } from "./vehicle";
@@ -37,6 +38,7 @@ export const LIMITS = {
   items: 600,
   zones: 16,
   vehicles: 8,
+  crates: 8,
   routes: 12,
   routePoints: [2, 16],
   relief: [4, 60],
@@ -181,5 +183,6 @@ function parseItem(o: Record<string, unknown>, at: (v: unknown) => number): MapI
   return {
     kind, x: at(o.x), z: at(o.z), turn: choice<Turn>(o.turn, [0, 1, 2, 3], "Bad direction"),
     w: span(o.w, spec.w), d: span(o.d, spec.d), h,
+    ...(kind === "supply" ? { kit: choice(o.kit, KIT_KINDS, "Bad supply crate") } : {}),
   };
 }

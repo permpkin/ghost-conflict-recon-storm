@@ -15,7 +15,7 @@ interface Material {
   bullets: number;
 }
 
-/** Kinds that are missing here never break. */
+/** Kinds that are missing here never break: rocks and supply crates. */
 export const MATERIALS: Partial<Record<BoxKind, Material>> = {
   wall: { hp: 400, cell: [0.7, 0.55], span: 1.6, ram: 45_000, bullets: 1 },
   brick: { hp: 130, cell: [0.5, 0.36], span: 1.1, ram: 12_000, bullets: 1 },
@@ -33,7 +33,7 @@ export const MATERIALS: Partial<Record<BoxKind, Material>> = {
 const STRUCTURAL: ReadonlySet<BoxKind> = new Set(["wall", "brick", "fence", "metal", "roof", "glass"]);
 const TOUCH = 0.06;
 /** Things that only rest on the ground. Everything else has footings that reach below any crater. */
-const RESTING: ReadonlySet<BoxKind> = new Set(["crate", "barrel"]);
+const RESTING: ReadonlySet<BoxKind> = new Set(["crate", "barrel", "supply"]);
 export const FOOTING = MAX_DIG + 0.1;
 
 export interface Area {

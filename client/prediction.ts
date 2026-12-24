@@ -1,4 +1,5 @@
 import { Dive } from "../shared/dive";
+import { type Emplacement, KITS, stepAside, stepGunner } from "../shared/kits";
 import type { GameMap } from "../shared/map";
 import { lerp } from "../shared/math";
 import type { OwnState } from "../shared/protocol";
@@ -16,6 +17,9 @@ export class Predictor {
   ride: { driving: boolean; speed: number } | null = null;
   /** Vehicles to walk around. */
   obstacles: { pose: Pose; kind: VehicleKind }[] = [];
+  /** Guns to walk around, and the one we are manning. */
+  guns: readonly Emplacement[] = [];
+  post: { gun: Emplacement; rounds: number } | null = null;
   private previous: Body | null = null;
   private pending: Input[] = [];
   /** Leftover correction, faded out so small errors don't show as jumps. */
@@ -37,11 +41,19 @@ export class Predictor {
 
   private advance(body: Body, input: Input): boolean {
     const role = this.roleOf(this.soldier!);
-    const { ride } = this;
+    const { ride, post } = this;
+    if (post) {
+      const fired = stepGunner(this.map, body, post.gun, post.rounds, input);
+      if (fired) body.spread += KITS[post.gun.kind].fires.gun?.kick ?? 0;
+      return fired;
+    }
     const fired = ride
       ? stepRider(body, role, input, ride.speed, ride.driving)
       : stepBody(this.map, body, role, input).fired;
-    if (!ride) for (const o of this.obstacles) pushClear(body, o.pose, o.kind);
+    if (!ride) {
+      for (const o of this.obstacles) pushClear(body, o.pose, o.kind);
+      for (const g of this.guns) stepAside(body, g);
+    }
     if (fired) applyKick(body, role);
     return fired;
   }

@@ -210,6 +210,8 @@ export interface Body {
   grenades: number;
   /** Seconds the current throw has been held. */
   windup: number;
+  /** 1 while carrying a kit from a supply crate, which is too heavy to sprint with. */
+  load: 0 | 1;
 }
 
 export function createBody(role: Role, x: number, y: number, z: number, yaw: number): Body {
@@ -249,6 +251,7 @@ export function createBody(role: Role, x: number, y: number, z: number, yaw: num
     coverZ: 0,
     grenades: GRENADES,
     windup: 0,
+    load: 0,
   };
 }
 
@@ -363,7 +366,7 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input): { fired
   stepImpact(b);
   let input = raw;
   if (isKnockedDown(b)) input = { ...raw, mx: 0, mz: 0, buttons: raw.buttons & NO_CONTROL };
-  else if (b.stagger > 0) input = { ...raw, buttons: raw.buttons & ~Button.Sprint };
+  else if (b.stagger > 0 || b.load === 1) input = { ...raw, buttons: raw.buttons & ~Button.Sprint };
   const depth = waterDepth(map, b.x, b.z);
   stepDive(b, input.stance, depth);
   if (b.dive !== Dive.None) {

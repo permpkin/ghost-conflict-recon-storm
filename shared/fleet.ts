@@ -140,12 +140,12 @@ export class Fleet {
 
   // -- Getting in and out ------------------------------------------------------
 
-  /** Get out when riding, otherwise get into the nearest vehicle in reach. */
-  toggle(s: Soldier): void {
+  /** Get out when riding, otherwise get into the nearest vehicle in reach. Returns false when there is none. */
+  toggle(s: Soldier): boolean {
     const ride = this.rideOf(s.id);
     if (ride) {
       this.leave(s, ride);
-      return;
+      return true;
     }
     let best: Vehicle | null = null;
     let bestGap = BOARD_RANGE;
@@ -158,6 +158,7 @@ export class Fleet {
       }
     }
     if (best) this.board(s, best);
+    return best !== null;
   }
 
   private board(s: Soldier, v: Vehicle): void {

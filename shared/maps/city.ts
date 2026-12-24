@@ -107,5 +107,12 @@ export function city(): MapFile {
   const keepOut = [{ x: 0, z: -4, r: 10 }, { x: 0, z: 70, r: 12 }, { x: 0, z: -72, r: 12 }];
   scatter(file, { seed: 3, count: 26, kinds: ["dead", "dead", "oak"], gap: 9, keepOut });
   scatter(file, { seed: 9, count: 16, kinds: ["rock"], gap: 9, keepOut });
+  // Supply crates, as a reward for reaching the enemy.
+  file.items.push(
+    item("supply", 3, 2, { kit: "turret", turn: 0 }),
+    item("supply", -50, -32, { kit: "mortar", turn: 0 }),
+    item("supply", 48, 28, { kit: "turret", turn: 1 }),
+    item("supply", 38, -48, { kit: "mortar", turn: 1 }),
+  );
   return file;
 }

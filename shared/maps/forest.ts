@@ -87,6 +87,12 @@ export function forest(): MapFile {
     seed: 31, count: 210, kinds: ["pine", "pine", "pine", "pine", "oak", "dead"], gap: 4.6, keepOut,
     allowed: (x, z) => offTrack(x, z) && (noise(x / 22 + 90, z / 22 + 17) > 0.38 || rimAt(size, x, z) > 0),
   });
+  // Supply crates, as a reward for reaching the enemy.
+  file.items.push(
+    item("supply", 1, -14, { kit: "turret", turn: 0 }),
+    item("supply", -49, -17.5, { kit: "mortar", turn: 1 }),
+    item("supply", 47, 15.5, { kit: "turret", turn: 1 }),
+  );
   return file;
 }
 

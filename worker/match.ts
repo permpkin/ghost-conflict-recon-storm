@@ -344,13 +344,13 @@ export class Match extends DurableObject<Env> {
       a: world.awareness.rows(),
       e: world.takeEvents(),
       v: world.fleet.rows(),
-    } satisfies Omit<Snapshot, keyof Personal | "s">;
+    } satisfies Omit<Snapshot, keyof Personal | "s" | "k">;
     // Most of the snapshot is identical for everyone on a side, so encode that part once per side.
     const heads = new Map<Team | null, string>();
     const headFor = (view: Team | null) => {
       const known = heads.get(view);
       if (known !== undefined) return known;
-      const head = JSON.stringify({ ...shared, s: world.rows(view) }).slice(0, -1);
+      const head = JSON.stringify({ ...shared, s: world.rows(view), k: world.arms(view) }).slice(0, -1);
       heads.set(view, head);
       return head;
     };

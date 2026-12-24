@@ -144,6 +144,18 @@ export const MOODS = ["curious", "hunting", "watching"] as const;
 /** [id, x, y, z] */
 export type GrenadeRow = [number, number, number, number];
 
+/** [id, index into KIT_KINDS, x, y, z, yaw it was set up in, aim yaw, aim pitch, hp 0-1, rounds left, soldier manning it] */
+export type GunRow = [number, number, number, number, number, number, number, number, number, number, number | null];
+
+/** Everything that comes out of supply crates. */
+export interface ArmsState {
+  /** Kits left in each of the map's crates. */
+  stock: number[];
+  /** [soldier, index into KIT_KINDS, rounds] for everyone carrying a kit. */
+  loads: [number, number, number][];
+  guns: GunRow[];
+}
+
 /** A "Go here!" marker. `to` lists the AI soldiers sent there, or the one person it was shown to. */
 export interface Mark {
   id: number;
@@ -157,7 +169,12 @@ export interface Mark {
 }
 
 export type GameEvent =
-  | { k: "shot"; id: number; from: [number, number, number]; to: [number, number, number]; hit: string }
+  /** `mounted` marks a shot from a gun somebody set up, not from their own weapon. */
+  | { k: "shot"; id: number; from: [number, number, number]; to: [number, number, number]; hit: string; mounted?: true }
+  /** A mortar shell left the barrel. Clients fly it themselves. */
+  | { k: "launch"; id: number; from: Vec3; v: Vec3 }
+  /** `kit` is an index into KIT_KINDS. */
+  | { k: "gun"; did: "placed" | "wrecked"; kit: number; at: Vec3 }
   | {
       k: "hit";
       id: number;
@@ -213,6 +230,7 @@ export type ServerMessage =
       a: AlertRow[];
       e: GameEvent[];
       v: VehicleRow[];
+      k: ArmsState;
       me: OwnState | null;
       /** The vehicle this player is driving. */
       car: VehicleState | null;

@@ -1,6 +1,7 @@
+import type { Crate } from "./kits";
 import { clamp, type Vec3 } from "./math";
 
-export type BoxKind = "wall" | "roof" | "metal" | "crate" | "sandbag" | "rock" | "trunk" | "brick" | "fence" | "barrel" | "glass";
+export type BoxKind = "wall" | "roof" | "metal" | "crate" | "sandbag" | "rock" | "trunk" | "brick" | "fence" | "barrel" | "glass" | "supply";
 
 export type TreeKind = "pine" | "oak" | "palm" | "cypress" | "dead";
 export type Look = TreeKind | "timber" | "concrete" | "slab";
@@ -100,6 +101,7 @@ export interface GameMap {
   spawns: [Spawn, Spawn];
   vehicles: VehicleSpawn[];
   routes: Route[];
+  crates: Crate[];
 }
 
 export interface WorldHit {

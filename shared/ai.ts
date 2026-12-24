@@ -2,12 +2,14 @@ import { DRIVE_ROOM, Driver } from "./driver";
 import { Dive, type DiveKind } from "./dive";
 import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
 import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } from "./grenade";
+import { type Emplacement, KIT_KINDS, KITS, lobAim, REACH } from "./kits";
 import { type GameMap, hasLineOfSight, type Route } from "./map";
 import { aimAngles, angleDelta, clamp, distance2d, headingTo, type Vec3 } from "./math";
 import { NavGrid, type Point } from "./nav";
 import {
   type AiInput,
   type AlertRow,
+  type GunRow,
   type GameEvent,
   type GrenadeRow,
   MOODS,
@@ -63,6 +65,12 @@ interface Car {
   /** Metres moved since the last thought. */
   moved: number;
   flat: boolean;
+}
+
+/** A gun somebody set up. */
+interface Post extends Emplacement {
+  gunner: number | null;
+  rounds: number;
 }
 
 interface Command {
@@ -146,6 +154,9 @@ interface Brain {
   nextThrowAt: number;
   /** A throw being wound up. */
   throwing: { from: number; until: number; yaw: number; pitch: number } | null;
+  /** Last time the gun they man had something to do, and the earliest time to man one again. */
+  gunBusyAt: number;
+  nextGunAt: number;
 }
 
 interface Skill {
@@ -194,6 +205,7 @@ export class AiDirector {
   private units: Unit[] = [];
   private given = new Map<number, Command>();
   private cars: Car[] = [];
+  private posts: Post[] = [];
   /** By vehicle id, for vehicles with an enemy crew. */
   private readonly drivers = new Map<number, Driver>();
   /** Same as `nav` with room for a vehicle. Built when somebody first drives. */
@@ -221,6 +233,7 @@ export class AiDirector {
     this.drivers.clear();
     this.units = [];
     this.cars = [];
+    this.posts = [];
   }
 
   /** Something broke: paths may have opened, and cover there may be gone. */
@@ -238,9 +251,9 @@ export class AiDirector {
   /** Gunfire tells squads in earshot, or near the impact, roughly where the shooter is. */
   hear(events: readonly GameEvent[]): void {
     for (const e of events) {
-      if (e.k !== "shot") continue;
-      const from = { x: e.from[0], z: e.from[2] };
-      const impact = { x: e.to[0], z: e.to[2] };
+      if (e.k !== "shot" && e.k !== "launch") continue;
+      const from = e.k === "shot" ? { x: e.from[0], z: e.from[2] } : e.from;
+      const impact = e.k === "shot" ? { x: e.to[0], z: e.to[2] } : from;
       const shooter = this.units[e.id];
       const team = shooter?.team;
       this.firedAt.set(e.id, this.now);
@@ -275,6 +288,7 @@ export class AiDirector {
     grenades: readonly GrenadeRow[] = [],
     teams: readonly Team[] = [0, 1],
     alerts: readonly AlertRow[] = [],
+    arms: readonly GunRow[] = [],
   ): AiInput[] {
     this.now += dt;
     this.plansLeft = 3;
@@ -301,6 +315,7 @@ export class AiDirector {
       seen: r[21] === 1,
       speed: paceOf(before[r[0]], r, dt),
     }));
+    this.posts = arms.map(([, kind, x, y, z, yaw, , , , rounds, gunner]) => ({ kind: KIT_KINDS[kind], x, y, z, yaw, rounds, gunner }));
     this.trackCars(vehicles);
     this.grenades = grenades;
     this.given = new Map(orders.map(([id, kind, by, x, z, yaw]) => [id, { kind: ORDERS[kind], by, x, z, yaw }]));
@@ -338,9 +353,10 @@ export class AiDirector {
     });
     const parked = this.cars.filter((c) => c.moved < 0.1);
     this.nav.setParked(
-      parked.map((c) => c.pose),
+      [...parked.map((c) => c.pose), ...this.posts],
       5,
-      (x, z) => parked.some((c) => outline(c.pose, c.kind, x, z, 0.42).gap < 0),
+      (x, z) =>
+        parked.some((c) => outline(c.pose, c.kind, x, z, 0.42).gap < 0) || this.posts.some((p) => distance2d(p, { x, z }) < 0.7),
     );
   }
 
@@ -388,6 +404,8 @@ export class AiDirector {
         grenades: 2,
         nextThrowAt: this.now + 4 + this.random() * 8,
         throwing: null,
+        gunBusyAt: 0,
+        nextGunAt: 0,
       };
       this.brains.set(u.id, b);
     }
@@ -433,6 +451,8 @@ export class AiDirector {
       return input(STILL, yaw, 0, u.dive === Dive.Slide ? Stance.Prone : Stance.Crouch, 0);
     }
     const escape = this.flee(u, b);
+    const manned = this.posts.find((p) => p.gunner === u.id);
+    if (manned) return escape ? this.quitGun(u, b, manned) : this.manGun(u, b, manned, skill, order);
     if (escape) {
       b.throwing = null;
       return escape;
@@ -445,12 +465,17 @@ export class AiDirector {
     }
     const lift = order.kind === "follow" ? this.findLift(u) : null;
     if (lift) return this.climbIn(u, b, lift);
+    const quiet = this.isQuiet(u, order);
     const post = order.kind === "go" && order.yaw !== null ? this.postOf(u, order) : null;
-    if (post && distance2d(u, post) < 3) return this.watch(u, b, skill, order, post);
+    if (post && distance2d(u, post) < 3) {
+      const gun = quiet ? null : this.findPost(u, b, null, order);
+      return gun ? this.goToPost(u, b, gun) : this.watch(u, b, skill, order, post);
+    }
     const enemy = this.spot(u, b, skill);
     if (b.dash) return this.dashOn(u, b, b.dash);
     const mark = enemy ?? b.lead;
-    const quiet = this.isQuiet(u, order);
+    const gun = quiet ? null : this.findPost(u, b, enemy, order);
+    if (gun) return this.goToPost(u, b, gun);
     if (mark && !quiet && b.nextThrowAt < this.now && this.windUp(u, b, mark)) {
       return input(STILL, b.throwing!.yaw, b.throwing!.pitch, Stance.Stand, 0);
     }
@@ -632,6 +657,89 @@ export class AiDirector {
     return input(STILL, watch, 0, Stance.Crouch, b.lead ? Button.Aim : 0);
   }
 
+  // -- Mounted guns ------------------------------------------------------------
+
+  /** Whether a gun can hit a place from where it stands. */
+  private covers(p: Post, at: Point, team: number): boolean {
+    if (!KITS[p.kind].fires.lob) return distance2d(p, at) < 90 && Math.abs(angleDelta(p.yaw, headingTo(p, at))) < KITS[p.kind].arc;
+    const { radius } = KITS[p.kind].fires.lob!.blast;
+    const close = this.units.some((o) => o.team === team && o.life !== Life.Dead && distance2d(o, at) < radius + 5);
+    return !close && lobAim(p, at) !== null;
+  }
+
+  /** An empty gun nearby worth running to: one that covers the enemy, or any beside a spot this soldier was told to keep. */
+  private findPost(u: Unit, b: Brain, enemy: Unit | null, order: Command): Post | null {
+    if (this.posts.length === 0 || this.now < b.nextGunAt || b.calling || (enemy && distance2d(u, enemy) < 10)) return null;
+    // The same key gets into vehicles and is refused beside someone who needs help.
+    if (this.cars.some((c) => c.usable && outline(c.pose, c.kind, u.x, u.z).gap < BOARD_RANGE + 0.5)) return null;
+    if (this.units.some((o) => o.team === u.team && o.life === Life.Downed && distance2d(o, u) < 3)) return null;
+    const mark = enemy ?? b.lead;
+    const keeps = !u.zone && order.kind !== "follow";
+    const leader = u.zone ? undefined : this.leaderOf(u, order.by);
+    const watch = u.zone || order.kind !== "go" ? null : order.yaw;
+    const centre = order.kind === "go" ? order : keeps ? u : (leader ?? u);
+    const taken = (p: Post, d: number) =>
+      this.units.some((o) => o !== u && o.team === u.team && !o.human && o.life === Life.Active && distance2d(o, p) < d && !this.posts.some((q) => q.gunner === o.id));
+    let best: Post | null = null;
+    let bestD = 16;
+    for (const p of this.posts) {
+      const d = distance2d(u, p);
+      if (p.gunner !== null || p.rounds === 0 || d >= bestD || distance2d(centre, p) > (keeps ? 6 : 16)) continue;
+      if (mark ? !this.covers(p, mark, u.team) : !keeps) continue;
+      if (watch !== null && Math.abs(angleDelta(p.yaw, watch)) > KITS[p.kind].arc) continue;
+      if (taken(p, d)) continue;
+      best = p;
+      bestD = d;
+    }
+    return best;
+  }
+
+  private goToPost(u: Unit, b: Brain, p: Post): Input {
+    b.cover = null;
+    b.gunBusyAt = this.now;
+    if (distance2d(u, p) < REACH - 0.2) return input(STILL, headingTo(u, p), 0, Stance.Stand, this.pressRide(b));
+    return this.advance(u, b, p, { sprint: true });
+  }
+
+  private quitGun(u: Unit, b: Brain, p: Post): Input {
+    b.nextGunAt = this.now + 8;
+    return input(STILL, u.yaw, u.pitch, KITS[p.kind].stance, this.pressRide(b));
+  }
+
+  private manGun(u: Unit, b: Brain, p: Post, skill: Skill, order: Command): Input {
+    b.path = [];
+    b.goal = null;
+    b.cover = null;
+    b.throwing = null;
+    const enemy = this.spot(u, b, skill);
+    if (!u.zone && b.lead && this.now - b.leadAt > LEAD_MEMORY) b.lead = null;
+    const mark = enemy ?? b.lead;
+    const covered = mark !== null && this.covers(p, mark, u.team);
+    const keeps = !u.zone && order.kind !== "follow";
+    if (covered || (keeps && !mark)) b.gunBusyAt = this.now;
+    const leader = u.zone || order.kind === "hold" ? undefined : this.leaderOf(u, order.by);
+    const left = order.kind === "go" ? distance2d(p, order) > 6 : leader !== undefined && distance2d(p, leader) > 18;
+    if (p.rounds === 0 || left || this.now - b.gunBusyAt > 5) return this.quitGun(u, b, p);
+
+    const { stance, fires, pivot } = KITS[p.kind];
+    const quiet = this.isQuiet(u, order);
+    if (fires.lob) {
+      const aim = covered ? lobAim(p, mark) : null;
+      if (!aim) return input(STILL, u.yaw, u.pitch, stance, 0);
+      const laid = Math.abs(angleDelta(u.yaw, aim.yaw)) < 0.03 && Math.abs(u.pitch - aim.pitch) < 0.03;
+      // Don't waste shells on somewhere the enemy left a while ago.
+      return input(STILL, aim.yaw, aim.pitch, stance, laid && !quiet && this.now - b.leadAt < 6 ? Button.Fire : 0);
+    }
+    if (!enemy || !covered) return input(STILL, covered ? headingTo(p, mark) : (order.yaw ?? p.yaw), 0, stance, 0);
+    const aim = this.aimAt(b, skill, { x: p.x, y: p.y + pivot, z: p.z }, enemy);
+    if (this.now > b.burstUntil && this.now > b.nextBurstAt) {
+      b.burstUntil = this.now + 0.8 + this.random() * 0.8;
+      b.nextBurstAt = b.burstUntil + 0.4 + this.random() * 0.6;
+    }
+    const fire = !quiet && this.now - b.spottedAt > skill.reaction && this.now < b.burstUntil && Math.abs(angleDelta(u.yaw, aim.yaw)) < 0.12;
+    return input(STILL, aim.yaw, aim.pitch, stance, fire ? Button.Fire : 0);
+  }
+
   /** Clear view past scenery and any vehicle other than the two soldiers' own. */
   private sees(u: Unit, o: Unit, from: Vec3, to: Vec3): boolean {
     if (!hasLineOfSight(this.map, from, to)) return false;
@@ -801,15 +909,20 @@ export class AiDirector {
 
   // -- Behaviours ------------------------------------------------------------
 
+  /** Aim at an enemy's chest with a wobble that shrinks the longer they are tracked. */
+  private aimAt(b: Brain, skill: Skill, from: Vec3, enemy: Unit): { yaw: number; pitch: number } {
+    const aim = aimAngles(from, chestOf(enemy));
+    const wobble = skill.error * (1 + 1.6 * Math.exp((b.spottedAt - this.now) * 0.8));
+    aim.yaw += Math.sin(this.now * 2.3 + b.wobble) * wobble;
+    aim.pitch += Math.sin(this.now * 3.1 + b.wobble * 2) * wobble * 0.7;
+    return aim;
+  }
+
   private fight(u: Unit, b: Brain, enemy: Unit, skill: Skill, order: Command): Input {
     const d = distance2d(u, enemy);
     const muzzle = { ...headOf(u), y: headOf(u).y - 0.12 };
-    const aim = aimAngles(muzzle, chestOf(enemy));
-    // Wobble shrinks the longer the target is tracked.
+    const aim = this.aimAt(b, skill, muzzle, enemy);
     const tracked = this.now - b.spottedAt;
-    const wobble = skill.error * (1 + 1.6 * Math.exp(-tracked * 0.8));
-    aim.yaw += Math.sin(this.now * 2.3 + b.wobble) * wobble;
-    aim.pitch += Math.sin(this.now * 3.1 + b.wobble * 2) * wobble * 0.7;
 
     if (this.now > b.burstUntil && this.now > b.nextBurstAt) {
       const long = u.sidearm ? 0.6 : u.role === "gunner" ? 1.3 : u.role === "sniper" ? 0.15 : 0.45;

@@ -96,7 +96,13 @@ export class Hud {
     }
   }
 
-  updateWeapon(role: Role | null, body: Body | null, fov: number, aim: { x: number; y: number } | null): void {
+  updateWeapon(
+    role: Role | null,
+    body: Body | null,
+    fov: number,
+    aim: { x: number; y: number } | null,
+    mounted: { name: string; rounds: number; hp: number; reticle: boolean } | null = null,
+  ): void {
     this.reticle.hidden = !body || body.knock > 0 || body.windup > 0 || body.dive !== 0;
     if (!role || !body) {
       setText(this.ammo, "");
@@ -106,11 +112,25 @@ export class Hud {
       setText(this.grenades, "");
       return;
     }
+    if (mounted) {
+      this.reticle.hidden ||= !mounted.reticle;
+      setText(this.weaponName, mounted.name);
+      setText(this.ammo, mounted.rounds ? String(mounted.rounds) : "Empty");
+      setText(this.stance, `Condition ${Math.round(mounted.hp * 100)}%`);
+      setText(this.grenades, "G: leave");
+      setText(this.stowed, "Hold R: pack up");
+      this.drawReticle(body, fov, aim);
+      return;
+    }
     setText(this.weaponName, gunIn(role, body.slot).name);
     setText(this.stowed, `X: ${gunIn(role, body.slot === 0 ? 1 : 0).name}`);
     setText(this.ammo, body.reloading > 0 ? "Reloading" : `${body.ammo} / ${body.reserve}`);
     setText(this.stance, STANCE[body.stance]);
     setText(this.grenades, `Grenades: ${body.grenades}`);
+    this.drawReticle(body, fov, aim);
+  }
+
+  private drawReticle(body: Body, fov: number, aim: { x: number; y: number } | null): void {
     // Reticle arms sit on the edge of the actual bullet cone.
     const gap = (Math.tan(body.spread) / Math.tan((fov * Math.PI) / 360)) * (innerHeight / 2);
     this.reticle.style.translate = `${(aim?.x ?? 0).toFixed(1)}px ${(aim?.y ?? 0).toFixed(1)}px`;

@@ -3,6 +3,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { type GameMap, terrainHeight } from "../../shared/map";
 import { Scenery } from "../../shared/scenery";
 import { createVehicle } from "../../shared/vehicle";
+import { addCrates } from "../arsenal-view";
 import { buildScene, disposeScene, moveSun } from "../scene";
 import { SceneryView } from "../scenery-view";
 import { VehicleView } from "../vehicle-view";
@@ -54,6 +55,7 @@ export class Preview {
       car.group.quaternion.set(q.x, q.y, q.z, q.w);
       scene.add(car.group);
     });
+    addCrates(scene, map);
     this.stage = { scene, sun, view };
     this.draw();
   }

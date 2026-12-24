@@ -1,3 +1,4 @@
+import type { KitKind } from "./kits";
 import type { Box, BoxKind, Look } from "./map";
 
 /** Everything the editor's picker can place, apart from enemies, starts and vehicles. */
@@ -6,7 +7,7 @@ export const ITEM_KINDS = [
   "bush", "grass",
   "house", "hut", "cabin", "block",
   "wall", "brickwall", "fence", "sandbags",
-  "crate", "barrel", "rock", "road",
+  "crate", "barrel", "supply", "rock", "road",
 ] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
@@ -23,6 +24,8 @@ export interface MapItem {
   d: number;
   /** Height in metres, or the number of storeys for buildings. */
   h: number;
+  /** What a supply crate holds. Nothing else has this. */
+  kit?: KitKind;
 }
 
 type Span = readonly [min: number, usual: number, max: number];
@@ -67,6 +70,7 @@ export const ITEMS: Record<ItemKind, ItemSpec> = {
   sandbags: wall("Sandbags", [1.6, 4, 12], 0.9, [0.8, 1.2, 1.6]),
   crate: { label: "Crate", group: "Props", w: [0.6, 1.3, 2.4], d: [0.6, 1.3, 2.4], h: [0.6, 1.2, 2.4] },
   barrel: { label: "Fuel drum", group: "Props", w: fixed(0.62), d: fixed(0.62), h: fixed(1.05) },
+  supply: { label: "Supply crate", group: "Props", w: fixed(1.5), d: fixed(0.8), h: fixed(0.95) },
   road: { label: "Road", group: "Props", w: [2, 7, 12], d: [2, 40, 240], h: fixed(0) },
 };
 
@@ -77,6 +81,7 @@ export const isTree = (kind: ItemKind) => ITEMS[kind].d[2] === 0.4 && ITEMS[kind
 
 export const usualItem = (kind: ItemKind, x: number, z: number, turn: Turn = 0): MapItem => ({
   kind, x, z, turn, w: ITEMS[kind].w[1], d: ITEMS[kind].d[1], h: ITEMS[kind].h[1],
+  ...(kind === "supply" ? { kit: "turret" as const } : {}),
 });
 
 /** Size on the map after turning. */
@@ -124,6 +129,7 @@ export function itemBoxes(item: MapItem, ground: Ground): Box[] {
     }
     case "crate":
     case "barrel":
+    case "supply":
       return [box(kind, ground(x, z) - BURIED, h)];
     default:
       return [box("trunk", ground(x, z) - BURIED, h, kind)];

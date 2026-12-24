@@ -25,8 +25,10 @@ import {
   wallTexture,
 } from "./textures";
 
+/** Supply crates have a model of their own in `arsenal-view.ts`. */
+type Drawn = Exclude<BoxKind, "supply">;
 /** Texture size in metres. */
-const TILE: Record<BoxKind, number> = {
+const TILE: Record<Drawn, number> = {
   wall: 3, roof: 3, metal: 3, crate: 1.3, sandbag: 1.2, rock: 3, trunk: 1, brick: 1, fence: 1, barrel: 1, glass: 1,
 };
 /** What each material turns into: chunk look, chunk size in metres, and how many fill a cell each way. */
@@ -73,7 +75,7 @@ interface Slice {
 /** Draws everything breakable and gives hits, bumps and explosions their physical reaction. */
 export class SceneryView {
   readonly debris: Debris;
-  private readonly materials: Record<BoxKind | "timber" | "concrete", THREE.Material>;
+  private readonly materials: Record<Drawn | "timber" | "concrete", THREE.Material>;
   /** Untouched objects share one mesh per material. This is where each one sits in it. */
   private readonly slices = new Map<number, Slice>();
   private readonly intact = new Map<THREE.Mesh, Uint32Array>();
@@ -120,7 +122,7 @@ export class SceneryView {
 
   private materialOf({ kind, look }: Box): THREE.Material {
     if (look === "timber") return this.materials.timber;
-    return look === "concrete" || look === "slab" ? this.materials.concrete : this.materials[kind];
+    return look === "concrete" || look === "slab" ? this.materials.concrete : this.materials[kind as Drawn];
   }
 
   private buildStatic(): void {
@@ -128,7 +130,7 @@ export class SceneryView {
     const random = seededRandom(4);
     for (const piece of this.scenery.pieces) {
       const { whole } = piece;
-      if (LOOSE.has(whole.kind)) continue;
+      if (LOOSE.has(whole.kind) || whole.kind === "supply") continue;
       const geometry = whole.kind === "rock" ? boulder(whole, random) : boxGeometry(hasFooting(piece) ? withFooting(whole) : whole, whole);
       const material = this.materialOf(whole);
       const list = parts.get(material);
@@ -174,7 +176,8 @@ export class SceneryView {
       this.refreshLoose(thing);
       return;
     }
-    const slice = this.slices.get(p.id)!;
+    const slice = this.slices.get(p.id);
+    if (!slice) return;
     const whole = !p.broken.includes(1);
     const index = slice.mesh.geometry.index!;
     const original = this.intact.get(slice.mesh)!;
@@ -568,7 +571,7 @@ function raggedBricks(p: Piece, cell: number): THREE.BufferGeometry[] {
 }
 
 /** A box whose texture lines up with the object it is part of, at the same density everywhere. */
-function boxGeometry(b: Box, whole: Box, tile = TILE[b.kind], hidden?: boolean[]): THREE.BufferGeometry {
+function boxGeometry(b: Box, whole: Box, tile = TILE[b.kind as Drawn], hidden?: boolean[]): THREE.BufferGeometry {
   const g = new THREE.BoxGeometry(b.hx * 2, b.hy * 2, b.hz * 2).translate(b.x, b.y, b.z);
   const { position: p, normal: n, uv } = g.attributes;
   for (let i = 0; i < p.count; i++) {

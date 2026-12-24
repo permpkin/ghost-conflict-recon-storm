@@ -152,5 +152,12 @@ export function desert(): MapFile {
   ]) {
     add(item("barrel", x, z));
   }
+  // Supply crates, as a reward for reaching the enemy.
+  file.items.push(
+    item("supply", -14.5, -16.5, { kit: "mortar", turn: 1 }),
+    item("supply", 13.5, -17.5, { kit: "turret", turn: 0 }),
+    item("supply", -46.5, -1.5, { kit: "turret", turn: 0 }),
+    item("supply", 46, -28.5, { kit: "mortar", turn: 0 }),
+  );
   return file;
 }

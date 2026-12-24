@@ -1,6 +1,7 @@
 import {
   isTree, ITEM_KINDS, type ItemKind, ITEMS, type ItemSpec, type MapItem, usualItem,
 } from "../../shared/items";
+import { KIT_KINDS, KITS } from "../../shared/kits";
 import { type Biome, BIOMES, type EnemyZone, type Route, type Spawn, type VehicleSpawn } from "../../shared/map";
 import { buildMap, mapProblems } from "../../shared/map-build";
 import { cleanMapName, LIMITS, MAP_SIZES, type MapFile, type MapSize, MAX_ENEMIES, parseMapFile, WHITE } from "../../shared/map-file";
@@ -457,6 +458,9 @@ const metres = (v: number) => `${v} m`;
 
 function itemFields(o: MapItem, edits: boolean): HTMLElement[] {
   const spec = ITEMS[o.kind];
+  if (o.kind === "supply") {
+    return [picker("Holds", o.kit, KIT_KINDS.map((k) => [k, KITS[k].label[0].toUpperCase() + KITS[k].label.slice(1)] as const), (v) => (o.kit = v), edits)];
+  }
   const names = {
     w: spec.group === "Walls" ? "Length" : "Width",
     d: o.kind === "road" ? "Length" : "Depth",

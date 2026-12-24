@@ -1,6 +1,6 @@
 import { footprint, isBuilding, isFoliage, itemBoxes, type MapItem } from "./items";
 import { type Box, type Foliage, type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
-import { countEnemies, type MapFile, MAX_ENEMIES, samplesFor, unpackHeights, WHITE } from "./map-file";
+import { countEnemies, LIMITS, type MapFile, MAX_ENEMIES, samplesFor, unpackHeights, WHITE } from "./map-file";
 import { clamp, lerp, type Vec3 } from "./math";
 import { DRIVE_ROOM } from "./driver";
 import { NavGrid } from "./nav";
@@ -49,6 +49,7 @@ export function buildMap(file: MapFile): GameMap {
     spawns: file.spawns,
     vehicles: file.vehicles,
     routes: file.routes,
+    crates: file.items.flatMap(({ kind, x, z, kit }) => (kind === "supply" && kit ? [{ x, z, kit }] : [])),
   };
   levelBuildings(map, file.items.filter((i) => isBuilding(i.kind)));
   const ground = (x: number, z: number) => terrainHeight(map, x, z);
@@ -108,6 +109,7 @@ export function mapProblems(file: MapFile): string[] {
 
   const out: string[] = [];
   const enemies = countEnemies(file);
+  if (map.crates.length > LIMITS.crates) out.push(`There are ${map.crates.length} supply crates. The limit is ${LIMITS.crates}`);
   if (enemies === 0) out.push("Add at least one enemy zone or enemy spawn point");
   if (enemies > MAX_ENEMIES) out.push(`There are ${enemies} enemies. The limit is ${MAX_ENEMIES}`);
 
@@ -144,6 +146,9 @@ export function mapProblems(file: MapFile): string[] {
     });
     file.guards.forEach((g, i) => {
       if (!reachable(g)) out.push(`Enemy spawn point ${i + 1} ${cutOff}`);
+    });
+    map.crates.forEach((c, i) => {
+      if (!reachable(c, 2)) out.push(`Supply crate ${i + 1} ${cutOff}`);
     });
   }
 

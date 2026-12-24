@@ -198,6 +198,32 @@ export const crateTexture = () =>
     speckle(g, s, r, 24);
   });
 
+/** Painted steel with yellow bands top and bottom, and big stencilled letters when there are any. */
+export const stencilTexture = (text: string) =>
+  texture(128, 23, (g, s, r) => {
+    g.fillStyle = "#46523a";
+    g.fillRect(0, 0, s, s);
+    speckle(g, s, r, 16);
+    g.fillStyle = "#d9b02e";
+    for (const y of [6, s - 18]) g.fillRect(0, y, s, 12);
+    g.fillStyle = "#22261c";
+    for (const y of [6, s - 18]) {
+      for (let x = -12; x < s; x += 24) {
+        g.beginPath();
+        g.moveTo(x, y + 12);
+        g.lineTo(x + 12, y);
+        g.lineTo(x + 24, y);
+        g.lineTo(x + 12, y + 12);
+        g.fill();
+      }
+    }
+    g.fillStyle = "#ece3c0";
+    g.font = "bold 62px 'Arial Narrow', sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(text, s / 2, s / 2 + 3);
+  });
+
 export const sandbagTexture = () =>
   texture(64, 19, (g, s, r) => {
     g.fillStyle = "#7d6a49";

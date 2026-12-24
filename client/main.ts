@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { boardable, poseOf, VehicleStatus } from "../shared/fleet";
 import { GRENADE_BLAST } from "../shared/grenade";
+import { crateInReach, gunInReach, KIT_KINDS, KITS, limitAim, setupSpot } from "../shared/kits";
 import { type GameMap, raycastWorld, terrainHeight } from "../shared/map";
 import { buildMap } from "../shared/map-build";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
@@ -33,6 +34,7 @@ import {
 import { headingOf } from "../shared/quat";
 import { countFlats, isOverturned, seatPoint, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
 import { cellBox, Scenery } from "../shared/scenery";
+import { ArsenalView, gunOfRow } from "./arsenal-view";
 import { Board } from "./board";
 import { Controls } from "./controls";
 import { Effects } from "./effects";
@@ -109,6 +111,7 @@ interface Stage {
   effects: Effects;
   glass: GlassShards;
   grenades: GrenadeView;
+  arsenal: ArsenalView;
   predictor: Predictor;
   driver: DrivePredictor;
   orders: SquadOrders;
@@ -126,15 +129,20 @@ function openStage(map: GameMap): Stage {
     // The match still works: damage is decided by the server, only the loose pieces are missing.
     console.error("Debris physics didn't load", error);
   });
+  const effects = new Effects(scene);
   return {
     map,
     scene,
     sun,
     scenery,
     sceneryView,
-    effects: new Effects(scene),
+    effects,
     glass: new GlassShards(scene, (x, z) => terrainHeight(map, x, z)),
     grenades: new GrenadeView(scene, map),
+    arsenal: new ArsenalView(scene, map, effects, (at) => {
+      const { distance, pan } = heardAt(at);
+      sound.whistle(distance, pan);
+    }),
     predictor: new Predictor(map, (id) => roster(id)?.role ?? "assault"),
     driver: new DrivePredictor(scenery),
     orders: new SquadOrders(scene, {
@@ -155,7 +163,7 @@ function openStage(map: GameMap): Stage {
 const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, scenery, sceneryView, effects, glass, grenades, predictor, driver, orders, calls } = openStage(
+let { map, scene, sun, scenery, sceneryView, effects, glass, grenades, arsenal, predictor, driver, orders, calls } = openStage(
   buildMap(BUILT_IN[firstMap]()),
 );
 
@@ -165,7 +173,7 @@ function changeMap(next: GameMap): void {
   calls.reset();
   sceneryView.debris.dispose();
   disposeScene(scene);
-  ({ map, scene, sun, scenery, sceneryView, effects, glass, grenades, predictor, driver, orders, calls } = openStage(next));
+  ({ map, scene, sun, scenery, sceneryView, effects, glass, grenades, arsenal, predictor, driver, orders, calls } = openStage(next));
 }
 
 // -- Network events ------------------------------------------------------------
@@ -183,6 +191,21 @@ function currentRide(soldier: number | undefined) {
   return { id: row[0], kind: VEHICLE_KINDS[row[1]], seat: row[12].indexOf(soldier!) };
 }
 
+/** The gun a soldier is manning in the newest snapshot. */
+function currentPost(soldier: number | null | undefined) {
+  const row = net?.latest?.k.guns.find((g) => g[10] !== null && g[10] === soldier);
+  return row ? { id: row[0], gun: gunOfRow(row), rounds: row[9], row } : null;
+}
+let lastPost: { id: number; lobs: boolean } | null = null;
+
+/** Take over the gun's aim on sitting down behind it. */
+function followPost(post: ReturnType<typeof currentPost>): void {
+  if (post && post.id !== lastPost?.id) [controls.yaw, controls.pitch] = [post.row[6], post.row[7]];
+  // Up and down set the distance of a mortar, which means nothing afterwards.
+  if (!post && lastPost?.lobs) controls.pitch = 0;
+  lastPost = post && { id: post.id, lobs: KITS[post.gun.kind].fires.lob !== undefined };
+}
+
 function onRoster(soldiers: RosterEntry[]): void {
   clearViews();
   views = soldiers.map((r) => new SoldierView(r, map, net?.mode === "versus"));
@@ -197,7 +220,13 @@ function onOwn(state: OwnState | null): void {
   predictor.ride = ride && { driving: ride.seat === 0, speed: Math.abs(carViews[ride.id]?.speed ?? 0) };
   predictor.obstacles = (net?.latest?.v ?? []).map((v) => ({ pose: poseOf(v), kind: VEHICLE_KINDS[v[1]] }));
   driver.reconcile(ride?.seat === 0 ? ride.id : null, ride?.kind ?? "jeep", net?.latest?.car ?? null, state?.ack ?? 0);
-  if (!predictor.reconcile(state) || !state) return;
+  const post = currentPost(state?.id);
+  predictor.post = post;
+  predictor.guns = (net?.latest?.k.guns ?? []).map(gunOfRow);
+  const switched = predictor.reconcile(state);
+  if (!switched) followPost(post);
+  if (!switched || !state) return;
+  lastPost = post && { id: post.id, lobs: KITS[post.gun.kind].fires.lob !== undefined };
   controls.yaw = state.yaw;
   controls.pitch = state.pitch;
   controls.stance = state.stance;
@@ -215,15 +244,33 @@ function onEvents(events: GameEvent[]): void {
       case "shot": {
         const view = views[e.id];
         const mine = e.id === predictor.soldier;
-        const from = view?.group.visible ? view.muzzleWorld() : new THREE.Vector3(...e.from);
+        if (e.mounted) arsenal.fired(e.id, net!.latest!.k);
+        const from = view?.group.visible && !e.mounted ? view.muzzleWorld() : new THREE.Vector3(...e.from);
         const to = new THREE.Vector3(...e.to);
         if (!mine) {
           view?.fired();
-          playShot(e.id, from);
+          playShot(e.id, from, e.mounted);
         }
         effects.shot(from, to, e.hit);
         for (const v of carViews) v.passed(from, to);
-        sceneryView.shot(from, to, e.hit, gunOf(e.id).damage);
+        sceneryView.shot(from, to, e.hit, e.mounted ? (KITS[currentPost(e.id)?.gun.kind ?? "turret"].fires.gun?.damage ?? 0) : gunOf(e.id).damage);
+        break;
+      }
+      case "launch": {
+        const from = new THREE.Vector3(e.from.x, e.from.y, e.from.z);
+        if (e.id !== predictor.soldier) playShot(e.id, from, true);
+        arsenal.fired(e.id, net!.latest!.k);
+        arsenal.launch(e.from, e.v);
+        break;
+      }
+      case "gun": {
+        const at = new THREE.Vector3(e.at.x, e.at.y + 0.6, e.at.z);
+        const { distance, pan } = heardAt(at);
+        sound.crumble(false, distance, pan);
+        if (e.did === "wrecked") {
+          effects.dust(at, 4);
+          effects.smoke(at, 1);
+        }
         break;
       }
       case "hit": {
@@ -300,8 +347,9 @@ function heardBreaking(what: "tyre" | "glass", at: THREE.Vector3): void {
 
 const gunOf = (id: number) => gunIn(roster(id)?.role ?? "assault", slotOf(states[id]?.buttons ?? 0));
 
-function playShot(id: number, at: THREE.Vector3): void {
+function playShot(id: number, at: THREE.Vector3, mounted = false): void {
   const { distance, pan } = heardAt(at);
+  if (mounted) return sound.shot(currentPost(id)?.gun.kind ?? "turret", distance, pan);
   sound.shot(slotOf(states[id]?.buttons ?? 0) === 1 ? "pistol" : (roster(id)?.role ?? "assault"), distance, pan);
 }
 
@@ -311,6 +359,7 @@ const carOk = (id: number | null) => id !== null && net?.latest?.v[id]?.[11] !==
 
 function tick(): void {
   if (!net?.latest) return;
+  if (predictor.post) Object.assign(controls, limitAim(predictor.post.gun, controls.yaw, controls.pitch));
   const input = { seq: ++seq, ...controls.read() };
   const s = predictor.soldier;
   // The server applies Use as "stand still", so predict it the same way.
@@ -322,7 +371,7 @@ function tick(): void {
   net.sendInput(input);
   if (fired && s !== null) {
     views[s]?.fired();
-    playShot(s, camera.position);
+    playShot(s, camera.position, predictor.post !== null);
   }
 }
 
@@ -332,7 +381,7 @@ const cam = { side: 1, eye: 1.62, back: 2.5, fov: BASE_FOV, yaw: 0, pitch: 0 };
 const VIEW_TWIST = 0.35;
 
 const sightFrom = (body: Body) =>
-  sightOrigin(map, body, cam.side, predictor.ride ? RIDER_CAMERA_RISE : undefined);
+  sightOrigin(map, body, cam.side, predictor.ride || predictor.post ? RIDER_CAMERA_RISE : undefined);
 
 function placeCamera(body: Body, aimFov: number, dt: number): void {
   const aiming = has(controls.read().buttons, Button.Aim);
@@ -392,6 +441,21 @@ function placeChaseCamera(car: CarState, dt: number): void {
   cam.fov = damp(cam.fov, BASE_FOV + 6, 6, dt);
   controls.zoom = 1;
 }
+
+/** Look over a mortar at the ground it would hit. */
+function placeMortarCamera(gun: THREE.Vector3Like, at: THREE.Vector3, dt: number): void {
+  const { yaw } = controls;
+  const pivot = { x: gun.x, y: gun.y + 6, z: gun.z };
+  const back = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+  const wall = raycastWorld(map, pivot, back, 5.2);
+  const p = pointAlong(pivot, back, wall ? Math.max(0, wall.t - 0.3) : 5);
+  camera.position.set(p.x, p.y, p.z);
+  camera.lookAt(at);
+  camera.updateMatrixWorld();
+  cam.fov = damp(cam.fov, has(controls.read().buttons, Button.Aim) ? 24 : 50, 12, dt);
+  controls.zoom = 0.6;
+}
+
 /** Screen offset from the centre to where the gun is really pointing. */
 function reticleOffset(body: Body): { x: number; y: number } {
   const aim = { ...body, yaw: controls.yaw, pitch: controls.pitch };
@@ -472,11 +536,17 @@ function frame(now: number): void {
   } else {
     chase.id = -1;
   }
+  if (net?.latest) arsenal.pose(dt, net.latest.k, states, views);
   views.forEach((v, i) => states[i] && v.update(dt, states[i]));
   sceneryView.update(dt, states, cars);
 
   const alive = own && mine !== null && states[mine]?.life === Life.Active;
-  if (alive && car && ride.seat === 0) {
+  const post = alive ? predictor.post : null;
+  const impact = arsenal.target(post?.gun ?? null, controls.yaw, controls.pitch);
+  arsenal.plan(alive && !post && !ride ? plannedSpot(own, mine) : null);
+  if (post && impact) {
+    placeMortarCamera(post.gun, impact, dt);
+  } else if (alive && car && ride.seat === 0) {
     placeChaseCamera(car, dt);
   } else if (alive) {
     placeCamera(own, gunIn(roster(mine)?.role ?? "assault", own.slot).aimFov, dt);
@@ -499,12 +569,21 @@ function frame(now: number): void {
   const thrown = net?.grenades() ?? [];
   grenades.update(dt, thrown, throwing, cars);
   effects.update(dt);
+  arsenal.update(dt, net?.latest?.k ?? null, camera, now);
   glass.update(dt);
   updateEngine();
   updateHud(alive ? own : null, thrown);
   orders.update(camera, alive ? sightLine(own) : null, states);
   calls.update(dt, camera, net?.phase === "playing" ? net.alerts : [], states);
   renderer.render(scene, camera);
+}
+
+/** Where the kit we carry would go, or null when we carry none. */
+function plannedSpot(own: Body, mine: number) {
+  const load = net?.latest?.k.loads.find((l) => l[0] === mine);
+  if (!load || own.load === 0) return null;
+  const aim = { ...own, yaw: controls.yaw };
+  return setupSpot(map, aim, KIT_KINDS[load[1]], predictor.guns, predictor.obstacles);
 }
 
 /** Only the loudest running engine is heard. */
@@ -530,7 +609,7 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   const ride = own && currentRide(mine ?? undefined);
   const driving = ride?.seat === 0;
   const armed = driving ? null : own;
-  hud.updateWeapon(own && mine !== null ? (roster(mine)?.role ?? null) : null, armed, cam.fov, armed ? reticleOffset(armed) : null);
+  hud.updateWeapon(own && mine !== null ? (roster(mine)?.role ?? null) : null, armed, cam.fov, armed ? reticleOffset(armed) : null, armed && mountedPanel());
   if (driving) hud.updateDriving(VEHICLES[ride.kind].name, carViews[ride.id]?.speed ?? 0, net.latest.v[ride.id][10], countFlats(net.latest.v[ride.id][13]));
   const foes = states.filter((s, i) => roster(i)?.team !== team && !s.hidden);
   const heard = own ? net.heard.map(([turn, d]) => heardSpot(own, turn, d)) : [];
@@ -542,6 +621,13 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   board.update({ free: !controls.captured, held: controls.scoreboard });
   const danger = own && thrown.some(([, x, , z]) => Math.hypot(x - own.x, z - own.z) < GRENADE_BLAST.radius + 1);
   hud.setPrompt(danger ? "Grenade!" : promptFor(own, mine));
+}
+
+function mountedPanel() {
+  const post = predictor.post && currentPost(predictor.soldier);
+  if (!post) return null;
+  const { label, fires } = KITS[post.gun.kind];
+  return { name: `Mounted ${label}`, rounds: post.rounds, hp: post.row[8], reticle: fires.gun !== undefined };
 }
 
 /** Where to light the threat ring for an enemy we only know roughly. */
@@ -581,17 +667,32 @@ function promptFor(own: Body | null, mine: number | null): string {
   }
   if (own.knock > 0) return "Knocked down";
   const progress = net.latest.s[mine]?.[12] ?? 0;
+  if (predictor.post) return progress > 0 ? `Packing up ${Math.round(progress * 100)}%` : "";
   if (progress > 0) return `Treating ${Math.round(progress * 100)}%`;
-  const vehicle = vehiclePrompt(own);
+  const near = vehiclePrompt(own) || armsPrompt(own, mine);
   const medic = roster(mine)?.role === "medic";
   for (const r of net.latest.s) {
     if (r[0] === mine || roster(r[0])?.team !== myTeam()) continue;
     if (Math.hypot(r[1] - own.x, r[3] - own.z) > 1.8) continue;
     if (r[7] === Life.Downed) return `Hold G to revive ${label(r[0])}`;
-    if (vehicle) continue;
+    if (near) continue;
     if (medic && r[7] === Life.Active && r[9] < 100) return `Hold G to heal ${label(r[0])}`;
   }
-  return vehicle;
+  return near;
+}
+
+/** What G does with supply crates and guns here, by the same rules as the server. */
+function armsPrompt(own: Body, mine: number): string {
+  const { s, k, v } = net!.latest!;
+  if (boardable(v, own)) return "";
+  const spot = plannedSpot(own, mine);
+  if (spot) return spot.problem ?? `G to set up the ${KITS[spot.kind].label}`;
+  const guns = k.guns.map((g) => ({ ...gunOfRow(g), gunner: g[10] }));
+  const gun = gunInReach(guns, own, ({ gunner }) => gunner === null || (roster(gunner)?.team === myTeam() && s[gunner][10] === 0));
+  if (gun) return `G to man the ${KITS[gun.kind].label}`;
+  const crate = crateInReach(map, own);
+  if (crate < 0) return "";
+  return k.stock[crate] > 0 ? `G to take the ${KITS[map.crates[crate].kit].label}` : "This crate is empty";
 }
 
 function vehiclePrompt(own: Body): string {

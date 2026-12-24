@@ -1,3 +1,4 @@
+import { Arsenal } from "./arsenal";
 import { ALERT, Awareness } from "./awareness";
 import { Dive } from "./dive";
 import { Fleet } from "./fleet";
@@ -17,8 +18,10 @@ import {
   type WorldHit,
 } from "./map";
 import { clamp, distance2d, pointAlong, turnToward, type Vec3 } from "./math";
+import type { Gun } from "./kits";
 import {
   type AiInput,
+  type ArmsState,
   type GameEvent,
   type GrenadeRow,
   type Mark,
@@ -183,6 +186,7 @@ export class World {
   readonly players = new Map<number, Player>();
   soldiers: Soldier[] = [];
   fleet!: Fleet;
+  arsenal!: Arsenal;
   awareness!: Awareness;
   tick = 0;
   round = 0;
@@ -504,6 +508,13 @@ export class World {
       ram: (box, at, velocity, mass, by) => this.ram(box, at, velocity, mass, by),
       explode: (at, by) => this.explode(at, by, VEHICLE_BLAST),
     });
+    this.arsenal = new Arsenal(this.map, this.soldiers, this.fleet, {
+      emit: (e) => this.events.push(e),
+      shoot: (s, view, gun, muzzle) => this.shoot(s, view, { gun, muzzle }),
+      explode: (at, by, blast) => this.explode(at, by, blast),
+      launched: (s, from) => this.awareness.heard(s.team, from, ALERT.hearing),
+      random: this.random,
+    });
     this.awareness = new Awareness(this.soldiers, this.map, this.random, (e) => this.events.push(e));
     this.marks = [];
     this.addSquad(0);
@@ -620,6 +631,7 @@ export class World {
       }
     }
     this.fleet.step();
+    this.arsenal.step();
     this.stepGrenades();
     this.burnFuses();
     this.dropFinishedMarks();
@@ -695,7 +707,11 @@ export class World {
 
   private applyInput(s: Soldier, input: Input, view: number): void {
     const down = isKnockedDown(s.body) || s.body.dive !== Dive.None;
-    if (has(input.buttons & ~s.body.buttons, Button.Ride) && !down && !this.canRevive(s)) this.fleet.toggle(s);
+    const pressed = has(input.buttons & ~s.body.buttons, Button.Ride) && !down;
+    const gun = this.arsenal.gunOf(s.id);
+    if (gun && !pressed) return this.arsenal.control(s, gun, input, view);
+    if (gun) this.arsenal.leave(s);
+    else if (pressed && !this.canRevive(s) && !this.fleet.toggle(s)) this.arsenal.use(s);
     const ride = this.fleet.rideOf(s.id);
     if (ride) {
       s.useProgress = 0;
@@ -709,6 +725,7 @@ export class World {
     const { fired, thrown } = stepBody(this.map, s.body, s.role, applied);
     if (falling > STEALTH.hardLanding && s.body.vy === 0) this.noise(s, s.body, falling * STEALTH.landing);
     this.fleet.keepClear(s.body);
+    this.arsenal.keepClear(s.body);
     if (fired) this.shoot(s, view);
     if (thrown === null) return;
     const body = throwGrenade(this.map, s.body, thrown);
@@ -753,18 +770,19 @@ export class World {
     return true;
   }
 
-  private shoot(s: Soldier, view: number): void {
+  /** Fire the soldier's own weapon, or the gun they are manning. */
+  private shoot(s: Soldier, view: number, mounted?: { gun: Gun; muzzle: Vec3 }): void {
     const { targets, vehicles } = this.rewind(view);
     const b = s.body;
     // Riders see their vehicle where it was drawn, so shoot from there too.
     const ride = this.fleet.rideOf(s.id);
     const seat = ride && vehicles[ride.vehicle.id];
     if (seat) Object.assign(b, seatPoint(seat, ride.vehicle.kind, ride.seat));
-    const muzzle = muzzlePosition(b);
+    const muzzle = mounted?.muzzle ?? muzzlePosition(b);
     let dir = gunDirection(b);
     if (s.controller !== NOBODY) {
       // Players aim along the camera line, so converge the bullet on what the reticle covers.
-      const eye = sightOrigin(this.map, b, undefined, ride ? RIDER_CAMERA_RISE : undefined);
+      const eye = sightOrigin(this.map, b, undefined, ride || mounted ? RIDER_CAMERA_RISE : undefined);
       const sight = this.trace(eye, dir, s, targets, vehicles);
       // Glass doesn't stop the sight line, but a window under the reticle is what they mean to hit.
       const reach = sight.soldier ? sight.t : this.glassAhead(eye, dir, sight.t, vehicles);
@@ -772,7 +790,8 @@ export class World {
       dir = normalize({ x: point.x - muzzle.x, y: point.y - muzzle.y, z: point.z - muzzle.z });
     }
     dir = this.scatter(dir, b.spread);
-    applyKick(b, s.role);
+    if (mounted) b.spread += mounted.gun.kick;
+    else applyKick(b, s.role);
 
     const hit = this.trace(muzzle, dir, s, targets, vehicles);
     const end = pointAlong(muzzle, dir, hit.t);
@@ -781,22 +800,26 @@ export class World {
       id: s.id,
       from: [round(muzzle.x, 2), round(muzzle.y, 2), round(muzzle.z, 2)],
       to: [round(end.x, 2), round(end.y, 2), round(end.z, 2)],
-      hit: hit.soldier ? "flesh" : hit.vehicle ? (hit.vehicle.wheel === null ? "metal" : "tyre") : (hit.world?.kind ?? "none"),
+      hit: hit.soldier ? "flesh" : hit.gun ? "metal" : hit.vehicle ? (hit.vehicle.wheel === null ? "metal" : "tyre") : (hit.world?.kind ?? "none"),
+      ...(mounted && { mounted: true as const }),
     });
     s.firedAt = this.tick;
     this.awareness.heard(s.team, muzzle, ALERT.hearing, end);
     this.fleet.pierce(muzzle, dir, hit.t, vehicles);
-    const weapon = gunIn(s.role, b.slot);
+    const weapon = mounted?.gun ?? gunIn(s.role, b.slot);
     // Standing at a window, the muzzle already pokes through it.
     this.breakGlass(eyePosition(b), muzzle, s);
     this.breakGlass(muzzle, end, s);
     if (hit.soldier) {
       const push = { at: end, dir, force: weapon.impact };
       this.damage(hit.soldier, weapon.damage * ZONE_DAMAGE[hit.zone], hit.zone, s, push);
+    } else if (hit.gun) {
+      this.arsenal.hurt(hit.gun, weapon.damage * 0.5);
     } else if (hit.vehicle) {
       this.fleet.shot(hit.vehicle, weapon.damage, s);
     } else if (hit.world?.box) {
       this.report(this.scenery.hit(hit.world.box, end, dir, weapon.damage), s);
+      this.arsenal.settle();
     }
   }
 
@@ -855,6 +878,8 @@ export class World {
       this.damage(s, blast.damage * share, "body", by, { at: chest, dir, force: 6 * share });
     }
     this.fleet.shock(at, blast.radius, blast.damage, by);
+    this.arsenal.shock(at, blast.radius, blast.damage);
+    this.arsenal.settle();
     // The fallen don't move on their own, so set them down on the new ground.
     for (const { life, body: b } of this.soldiers) {
       if (life !== Life.Active) b.y = Math.min(b.y, standingHeight(this.map, b.x, b.z, b.y));
@@ -899,6 +924,8 @@ export class World {
     let t = world?.t ?? WEAPON_RANGE;
     const metal = this.fleet.raycast(o, d, t, shooter, vehicles);
     if (metal) t = metal.t;
+    const armour = this.arsenal.raycast(o, d, t, shooter.team);
+    if (armour) t = armour.t;
     let soldier: Soldier | null = null;
     let zone: HitZone = "body";
     for (const other of this.soldiers) {
@@ -910,7 +937,7 @@ export class World {
         zone = hit.zone;
       }
     }
-    return { t, world, soldier, zone, vehicle: soldier ? null : metal };
+    return { t, world, soldier, zone, gun: soldier ? null : (armour?.gun ?? null), vehicle: soldier || armour ? null : metal };
   }
 
   private scatter(d: Vec3, spread: number): Vec3 {
@@ -1062,6 +1089,14 @@ export class World {
       out.push([(Math.round(turn) + 8) % 8, Math.ceil(d / 11) * 11]);
     }
     return out;
+  }
+
+  /** Crates, carried kits and guns, without giving away who in hiding mans or carries one. */
+  arms(view: Team | null = null): ArmsState {
+    return this.arsenal.state((id) => {
+      const s = this.soldiers[id];
+      return view !== null && s.team !== view && !this.sightings.sees(view, id, this.tick);
+    });
   }
 
   private fullRow(s: Soldier): SoldierRow {

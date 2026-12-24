@@ -1,3 +1,4 @@
+import type { KitKind } from "../shared/kits";
 import type { Role } from "../shared/soldier";
 
 interface Voice {
@@ -6,7 +7,11 @@ interface Voice {
   gain: number;
 }
 
-const VOICE: Record<Role | "pistol", Voice> = {
+type Voices = Role | "pistol" | KitKind;
+
+const VOICE: Record<Voices, Voice> = {
+  turret: { tone: 850, length: 0.22, gain: 0.5 },
+  mortar: { tone: 330, length: 0.4, gain: 0.8 },
   pistol: { tone: 2100, length: 0.11, gain: 0.24 },
   assault: { tone: 1500, length: 0.16, gain: 0.32 },
   medic: { tone: 1900, length: 0.13, gain: 0.28 },
@@ -63,7 +68,7 @@ export class Sound {
   }
 
   /** `pan` runs from -1 (left) to 1 (right). */
-  shot(gun: Role | "pistol", distance: number, pan: number): void {
+  shot(gun: Voices, distance: number, pan: number): void {
     this.burst(VOICE[gun], distance, pan);
   }
 
@@ -75,6 +80,11 @@ export class Sound {
   /** Placeholder for an enemy yelling to the others: two rough, falling syllables. */
   shout(distance: number, pan: number): void {
     [0, 0.2].forEach((wait, i) => this.voice(330 - i * 50, 0.17 + i * 0.1, wait, distance, pan));
+  }
+
+  /** A shell coming down. */
+  whistle(distance: number, pan: number): void {
+    this.voice(1500, 1.2, 0, distance, pan);
   }
 
   private voice(pitch: number, length: number, wait: number, distance: number, pan: number): void {
