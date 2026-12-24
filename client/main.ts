@@ -809,6 +809,7 @@ function promptFor(own: Body | null, mine: number | null): string {
 
 function coverPrompt(own: Body): string {
   if (cover.run) return "Space to stop";
+  if (cover.vault) return "Space to vault";
   if (cover.offer) return own.cover ? "Space to move to that cover" : "Space to take cover";
   if (!own.cover) return "";
   // Looking at the cover with no way past it.

@@ -122,6 +122,9 @@ vehicles, and draw routes for them. Work in progress is kept in the browser unti
 - **Taking cover:** `client/cover-move.ts` marks the spot in reach and runs the soldier there on Space, by sending normal
   movement inputs. `Button.Cover` then stays on for as long as the soldier wants to be locked, and `stepBody` keeps them
   against the cover, head down, until they aim or fire. AI soldiers use the same button.
+- **Vaulting:** `shared/vault.ts` decides what can be crossed: up to 1.3 m high and 1.4 m deep, with room to land.
+  `Button.Vault` starts it, and it runs as a kind of dive in `stepBody`, so hits follow the pose. `NavGrid` can include
+  vaults in its paths, marked `over`, which runs to cover, AI soldiers and the lines on the ground all use.
 - **Hits:** `shared/impact.ts` turns each hit into a push. Off-centre hits twist the torso, and shots
   follow the twisted gun. Enough push in a short time knocks a soldier down.
 - **Guns:** everyone carries a pistol besides their main weapon. `gunIn()` gives the one in hand, and

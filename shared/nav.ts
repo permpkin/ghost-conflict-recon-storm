@@ -1,11 +1,24 @@
 import { type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
 import type { Area } from "./scenery";
+import { findVault, VAULT_TOP } from "./vault";
 
 export interface Point {
   x: number;
   z: number;
 }
 
+/** A step on the way somewhere. */
+export interface Waypoint extends Point {
+  /** Reached by vaulting over what lies between it and the step before. */
+  over?: boolean;
+}
+
+/** What a vault costs on top of its length, in metres of walking. Low enough that they rarely run round something instead. */
+const VAULT_COST = 0.5;
+/** From the middle of the last open square to the obstacle, at most. */
+const VAULT_RUN_UP = 1.45;
+
+const TILE = 8;
 const STEEP_COST = 8;
 
 /** Rise per metre of the ground, across about the length of a wheelbase. */
@@ -25,6 +38,9 @@ export class NavGrid {
   private readonly from: Int32Array;
   private readonly stamp: Uint32Array;
   private readonly closed: Uint32Array;
+  /** Squares that a vault leads to, by where it starts, and how each square was reached in the current search. */
+  private readonly hops = new Map<number, { to: number; cost: number }[]>();
+  private readonly hopped: Uint8Array;
   private run = 0;
   /** Cells closed for now by parked vehicles. */
   private parked: number[] = [];
@@ -35,6 +51,8 @@ export class NavGrid {
     private readonly pad = 0.42,
     /** Rise per metre above which ground counts as steep. */
     private readonly maxGrade = Infinity,
+    /** Whether whoever uses this can climb over low things. */
+    private readonly vaults = false,
   ) {
     this.n = Math.floor(map.size);
     this.half = map.size / 2;
@@ -45,6 +63,7 @@ export class NavGrid {
     this.from = new Int32Array(cells);
     this.stamp = new Uint32Array(cells);
     this.closed = new Uint32Array(cells);
+    this.hopped = new Uint8Array(cells);
     this.refresh({ minX: -this.half, maxX: this.half, minZ: -this.half, maxZ: this.half });
   }
 
@@ -83,6 +102,51 @@ export class NavGrid {
         }
       }
     }
+    if (this.vaults) this.findHops(minX - 3, maxX + 3, minZ - 3, maxZ + 3);
+  }
+
+  /** Work in tiles, so that each square is only checked against the few solids near it. */
+  private findHops(minX: number, maxX: number, minZ: number, maxZ: number): void {
+    for (let z = minZ; z <= maxZ; z += TILE) {
+      for (let x = minX; x <= maxX; x += TILE) {
+        const middle = TILE / 2;
+        const boxes = this.map.boxes.filter(
+          (b) => Math.abs(b.x - x - middle) < b.hx + middle + 4.5 && Math.abs(b.z - z - middle) < b.hz + middle + 4.5,
+        );
+        const near = { ...this.map, boxes };
+        for (let dz = 0; dz < TILE && z + dz <= maxZ; dz++) {
+          for (let dx = 0; dx < TILE && x + dx <= maxX; dx++) this.findHopsFrom(near, this.index(x + dx + 0.5, z + dz + 0.5));
+        }
+      }
+    }
+  }
+
+  private findHopsFrom(map: GameMap, i: number): void {
+    const { blocked, n } = this;
+    if (i < 0) return;
+    this.hops.delete(i);
+    if (blocked[i] || map.boxes.length === 0) return;
+    const from = this.point(i);
+    const at = { ...from, y: terrainHeight(map, from.x, from.z) };
+    const found: { to: number; cost: number }[] = [];
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      // Something as narrow as a drum is quicker to sidestep, and so is the very end of a wall.
+      const [ahead, side] = [i + dx + dz * n, dz + dx * n];
+      if (!blocked[ahead] || !blocked[ahead + side] || !blocked[ahead - side]) continue;
+      const seen = findVault(map, at, dx, dz, [], VAULT_RUN_UP, VAULT_TOP);
+      if (!seen) continue;
+      // The ground may slope on the way there, so measure again from right beside it.
+      const beside = { x: at.x + dx * (seen.gap - 0.4), z: at.z + dz * (seen.gap - 0.4) };
+      const vault = findVault(map, { ...beside, y: terrainHeight(map, beside.x, beside.z) }, dx, dz, [], VAULT_RUN_UP, VAULT_TOP - 0.05);
+      if (!vault) continue;
+      const to = this.index(vault.land.x, vault.land.z);
+      // Coming down at the near edge of a closed square, the next one is where they can walk on.
+      const open = [to, to + dx + dz * n].find((c) => !blocked[c]);
+      if (open === undefined) continue;
+      const p = this.point(open);
+      found.push({ to: open, cost: Math.hypot(p.x - from.x, p.z - from.z) + VAULT_COST });
+    }
+    if (found.length > 0) this.hops.set(i, found);
   }
 
   private index(x: number, z: number): number {
@@ -175,7 +239,7 @@ export class NavGrid {
   }
 
   /** Waypoints from `a` to `b`, excluding the start, or null when unreachable. */
-  findPath(a: Point, b: Point): Point[] | null {
+  findPath(a: Point, b: Point): Waypoint[] | null {
     const startAt = this.nearestOpen(a);
     const goalAt = this.nearestOpen(b);
     if (!startAt || !goalAt) return null;
@@ -192,8 +256,17 @@ export class NavGrid {
       return Math.max(dx, dz) + 0.414 * Math.min(dx, dz);
     };
     const open = new MinHeap();
+    const reach = (next: number, cur: number, c: number, hop: 0 | 1) => {
+      if (stamp[next] === run && c >= cost[next]) return;
+      stamp[next] = run;
+      cost[next] = c;
+      from[next] = cur;
+      this.hopped[next] = hop;
+      open.push(next, c + estimate(next));
+    };
     cost[start] = 0;
     from[start] = -1;
+    this.hopped[start] = 0;
     stamp[start] = run;
     open.push(start, estimate(start));
     for (let cur = open.pop(); cur !== undefined; cur = open.pop()) {
@@ -206,34 +279,51 @@ export class NavGrid {
           // The map edge is always blocked, so rows never wrap.
           if ((dx === 0 && dz === 0) || blocked[next] || closed[next] === run) continue;
           if (dx !== 0 && dz !== 0 && (blocked[cur + dx] || blocked[cur + dz * n])) continue;
-          const c = cost[cur] + (dx !== 0 && dz !== 0 ? 1.414 : 1) * (steep[next] ? STEEP_COST : 1);
-          if (stamp[next] === run && c >= cost[next]) continue;
-          stamp[next] = run;
-          cost[next] = c;
-          from[next] = cur;
-          open.push(next, c + estimate(next));
+          reach(next, cur, cost[cur] + (dx !== 0 && dz !== 0 ? 1.414 : 1) * (steep[next] ? STEEP_COST : 1), 0);
         }
+      }
+      for (const { to, cost: c } of this.hops.get(cur) ?? []) {
+        if (!blocked[to] && closed[to] !== run) reach(to, cur, cost[cur] + c, 1);
       }
     }
     return null;
   }
 
-  private smooth(a: Point, goal: number, end: Point): Point[] {
-    const cells: Point[] = [end];
-    for (let i = this.from[goal]; i !== -1; i = this.from[i]) cells.push(this.point(i));
+  private smooth(a: Point, goal: number, end: Point): Waypoint[] {
+    const step = (i: number, p: Point): Waypoint => (this.hopped[i] ? { x: p.x, z: p.z, over: true } : p);
+    const cells: Waypoint[] = [step(goal, end)];
+    for (let i = this.from[goal]; i !== -1; i = this.from[i]) cells.push(step(i, this.point(i)));
     cells.reverse();
-    const path: Point[] = [];
+    const path: Waypoint[] = [];
     let at = a;
     let i = 0;
     while (i < cells.length) {
       let far = i;
-      while (far + 1 < cells.length && this.walkable(at, cells[far + 1])) far++;
+      while (!cells[i].over && far + 1 < cells.length && !cells[far + 1].over && this.walkable(at, cells[far + 1])) far++;
       at = cells[far];
       path.push(at);
       i = far + 1;
     }
     return path;
   }
+}
+
+/**
+ * Take off the steps of a path that are done with: those within `near`, and those before a vault when already standing
+ * between the run-up and the obstacle. The last step stays unless `whole` is set.
+ */
+export function dropPassed(at: Point, path: Waypoint[], near: number, whole: boolean): void {
+  const over = path.findIndex((p) => p.over);
+  if (over > 0 && over < 4 && isBetween(at, path[over - 1], path[over])) path.splice(0, over);
+  while (path.length > (whole ? 0 : 1) && Math.hypot(at.x - path[0].x, at.z - path[0].z) < near) path.shift();
+}
+
+function isBetween(at: Point, a: Point, b: Point): boolean {
+  const [gx, gz] = [b.x - a.x, b.z - a.z];
+  const [dx, dz] = [at.x - a.x, at.z - a.z];
+  const length = Math.hypot(gx, gz);
+  const along = (dx * gx + dz * gz) / length;
+  return along > 0 && along < length && Math.abs(dx * gz - dz * gx) / length < 0.8;
 }
 
 class MinHeap {

@@ -1,11 +1,13 @@
 import * as THREE from "three";
 import { catches, Cover, coverSpot, type CoverSolid, type CoverSpot, GRAB } from "../shared/cover";
+import { Dive } from "../shared/dive";
 import { closeForWalkers, type Traffic } from "../shared/driver";
 import { type GameMap, raycastWorld } from "../shared/map";
 import { angleDelta, clamp, distance2d, headingTo, pointAlong, type Vec3 } from "../shared/math";
-import { NavGrid, type Point } from "../shared/nav";
+import { dropPassed, NavGrid, type Point, type Waypoint } from "../shared/nav";
 import type { Area } from "../shared/scenery";
-import { type Body, Button, DT, has, type Input, isSprinting, Stance } from "../shared/soldier";
+import { type Body, Button, DT, has, type Input, isSprinting, moveDirection, Stance } from "../shared/soldier";
+import { findVault, VAULT_REACH } from "../shared/vault";
 
 /** How far away cover can be picked with the reticle, and the longest way there. */
 const RANGE = 24;
@@ -15,6 +17,9 @@ const LOOK_EVERY = 0.1;
 const CHECK_EVERY = 0.5;
 /** Pulling back from cover for this long lets go of it. */
 const PULL_AWAY = 0.45;
+/** How far ahead something to vault over is offered, in seconds at the current speed, and how long a press waits for it. */
+const VAULT_AHEAD = 0.35;
+const VAULT_WAIT = 0.7;
 /** Give up when this long goes by without getting anywhere. */
 const PATIENCE = 0.9;
 export const COVER_COLOR = "#ffa23e";
@@ -23,12 +28,12 @@ const INTERRUPTS = Button.Aim | Button.Fire | Button.Throw | Button.Use;
 
 interface Offer {
   spot: CoverSpot;
-  path: Point[];
+  path: Waypoint[];
 }
 
 interface Run {
   spot: CoverSpot;
-  path: Point[];
+  path: Waypoint[];
   checkAt: number;
   /** What the player was holding when it started. Only something new interrupts. */
   held: number;
@@ -42,6 +47,10 @@ export class CoverMove {
   /** Where pressing the key would lead. */
   offer: Offer | null = null;
   run: Run | null = null;
+  /** Whether pressing the key would vault over something ahead. */
+  vault = false;
+  /** Seconds left to get close enough for a vault that was asked for. */
+  private hop = 0;
   private locked = false;
   /** Crouched when last seen in cover. */
   private low = false;
@@ -59,7 +68,7 @@ export class CoverMove {
     /** Told when cover is left behind, with the stance that suits the moment. */
     private readonly onLeave: (low: boolean) => void,
   ) {
-    this.nav = new NavGrid(map);
+    this.nav = new NavGrid(map, undefined, undefined, true);
     scene.add(this.marker.group);
   }
 
@@ -71,7 +80,8 @@ export class CoverMove {
   reset(body: Body | null): void {
     this.offer = this.run = null;
     this.locked = this.wanted = body !== null && body.cover !== Cover.None;
-    this.pulling = this.turn = 0;
+    this.pulling = this.turn = this.hop = 0;
+    this.vault = false;
   }
 
   /** Look for cover under the reticle, or right beside the player. `body` is null while they can't use any. */
@@ -79,7 +89,7 @@ export class CoverMove {
     this.clock += dt;
     const facing = this.run && body ? angleDelta(sight ? Math.atan2(-sight.dir.x, -sight.dir.z) : body.yaw, body.yaw) : 0;
     this.turn += angleDelta(this.turn, facing) * (1 - Math.exp(-14 * dt));
-    if (!body || !sight || body.knock > 0) {
+    if (!body || !sight || body.knock > 0 || body.dive !== Dive.None) {
       this.offer = null;
     } else if (!this.run && this.clock >= this.lookAt) {
       this.lookAt = this.clock + LOOK_EVERY;
@@ -102,13 +112,17 @@ export class CoverMove {
     if (this.offer && distance2d(this.offer.spot, spot) < 0.3) return;
     closeForWalkers(this.nav, cars, guns);
     const path = distance2d(spot, body) < 1.5 ? [] : this.nav.findPath(body, spot);
-    this.offer = path && lengthOf(body, path) < LONGEST ? { spot, path: [...path.slice(0, -1), spot] } : null;
+    this.offer = path && lengthOf(body, path) < LONGEST ? { spot, path: [...path.slice(0, -1), { x: spot.x, z: spot.z, over: path.at(-1)?.over }] } : null;
   }
 
-  /** The key: go to the marked cover, stop going there, or leave the cover we are in. */
+  /** The key: go over what is ahead, go to the marked cover, stop going there, or leave the cover we are in. */
   press(input: Input): void {
     if (this.run) {
       this.run = null;
+    } else if (this.vault) {
+      this.hop = VAULT_WAIT;
+      this.offer = null;
+      this.wanted = false;
     } else if (this.offer) {
       const { spot, path } = this.offer;
       this.run = {
@@ -124,12 +138,26 @@ export class CoverMove {
 
   /** What to send this tick, with the run and the lock worked in. */
   steer(raw: Input, body: Body | null, covers: readonly CoverSolid[]): Input {
-    if (!body) return raw;
+    if (!body) {
+      this.vault = false;
+      return raw;
+    }
+    this.vault = !this.run && this.canVault(raw, body, covers);
     this.follow(raw, body);
     const run = this.run;
     if (run && this.interrupted(run, raw, body, covers)) this.run = null;
+    if (this.hop > 0) return { ...raw, buttons: raw.buttons | Button.Vault };
     if (!this.run) return this.wanted ? { ...raw, buttons: raw.buttons | Button.Cover } : raw;
     return this.advance(this.run, raw, body, covers);
+  }
+
+  /** Something low ahead of where they are running, or behind the cover they push against. */
+  private canVault(raw: Input, body: Body, covers: readonly CoverSolid[]): boolean {
+    const moving = raw.mx !== 0 || raw.mz !== 0;
+    this.hop = moving && body.dive === Dive.None ? Math.max(0, this.hop - DT) : 0;
+    if (!moving || body.dive !== Dive.None || body.knock > 0 || body.windup > 0 || raw.stance === Stance.Prone) return false;
+    const go = moveDirection(raw);
+    return findVault(this.map, body, go.x, go.z, covers, VAULT_REACH + Math.hypot(body.vx, body.vz) * VAULT_AHEAD) !== null;
   }
 
   /** Way the body faces on screen, compared with the view. */
@@ -156,7 +184,7 @@ export class CoverMove {
     }
     if (this.locked && !this.run && (!held || !this.wanted)) {
       // The cover broke, drove off or was left. Stay as low as it kept us, unless we ran.
-      if (raw.stance !== Stance.Prone && !has(raw.buttons, Button.Sprint)) this.onLeave(this.low);
+      if (raw.stance !== Stance.Prone && !has(raw.buttons, Button.Sprint)) this.onLeave(this.low && this.hop === 0 && body.dive !== Dive.Vault);
       this.wanted = false;
     }
     this.locked = held && this.wanted;
@@ -171,6 +199,7 @@ export class CoverMove {
     const pressed = raw.buttons & INTERRUPTS;
     if (pressed & ~run.held) return true;
     run.held &= pressed;
+    if (body.dive === Dive.Vault) return false;
     if (body.knock > 0 || raw.stance === Stance.Prone) return true;
     run.still = distance2d(body, run.last) > 0.25 ? 0 : run.still + DT;
     if (run.still === 0) run.last = { x: body.x, z: body.z };
@@ -184,17 +213,17 @@ export class CoverMove {
   }
 
   private advance(run: Run, raw: Input, body: Body, covers: readonly CoverSolid[]): Input {
-    while (run.path.length > 1 && distance2d(body, run.path[0]) < 0.6) run.path.shift();
+    dropPassed(body, run.path, 0.6, false);
     const gap = distance2d(body, run.spot);
-    const next = run.path[0] ?? run.spot;
+    const next: Waypoint = run.path[0] ?? run.spot;
     const yaw = headingTo(body, next);
     // Don't grab something else that is closer on the way.
-    const close = run.path.length <= 1 && gap < GRAB && catches(this.map, body, run.spot, covers);
+    const close = run.path.length <= 1 && gap < GRAB && !next.over && catches(this.map, body, run.spot, covers);
     if (close) this.wanted = true;
     const kept = raw.buttons & (Button.LeftShoulder | Button.Sidearm | Button.Reload);
     return {
       ...raw, yaw, pitch: 0, mx: 0, mz: close ? clamp(gap / 0.4, 0.2, 1) : 1, stance: Stance.Stand,
-      buttons: kept | (close ? Button.Cover : Button.Sprint),
+      buttons: kept | (close ? Button.Cover : Button.Sprint) | (next.over ? Button.Vault : 0),
     };
   }
 }

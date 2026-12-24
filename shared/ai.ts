@@ -6,7 +6,7 @@ import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } f
 import { type Emplacement, KIT_KINDS, KITS, lobAim, REACH } from "./kits";
 import { type GameMap, hasLineOfSight, type Route, standingHeight } from "./map";
 import { aimAngles, angleDelta, clamp, distance2d, headingTo, lerp, type Vec3 } from "./math";
-import { NavGrid, type Point } from "./nav";
+import { dropPassed, NavGrid, type Point, type Waypoint } from "./nav";
 import { type Command, followOrder } from "./orders";
 import {
   type AiInput,
@@ -26,7 +26,7 @@ import { headingOf } from "./quat";
 import { joinRoute, type Leg, nextLeg } from "./route";
 import type { Area } from "./scenery";
 import { foliageBetween, isHidden, lightAt, STEALTH, visibility } from "./stealth";
-import { bodyPoints, Button, eyePosition, type Input, Life, slotOf, Stance, type StanceId } from "./soldier";
+import { bodyPoints, Button, eyePosition, type Input, Life, moveDirection, slotOf, Stance, type StanceId } from "./soldier";
 import { isOverturned, outline, type Pose, rayVehicle, VEHICLE_KINDS, vehicleCover, type VehicleKind, VEHICLES } from "./vehicle";
 
 /** The AI thinks ten times a second. The server repeats the last input in between. */
@@ -108,7 +108,7 @@ interface Look {
 }
 
 interface Brain {
-  path: Point[];
+  path: Waypoint[];
   goal: Point | null;
   replanAt: number;
   target: number | null;
@@ -262,7 +262,7 @@ export class AiDirector {
     private readonly map: GameMap,
     private readonly random: () => number = Math.random,
   ) {
-    this.nav = new NavGrid(map);
+    this.nav = new NavGrid(map, undefined, undefined, true);
   }
 
   reset(): void {
@@ -380,6 +380,7 @@ export class AiDirector {
       if (u.zone) this.recall(b, known.get(u.id));
       if (b.cover && !this.stillStands(u, b.cover)) this.dropCover(b);
       const input = this.control(u, this.given.get(u.id) ?? NO_ORDER);
+      if (goesOver(u, b, input)) input.buttons |= Button.Vault;
       this.pickGun(u, b);
       if (b.sidearm) input.buttons |= Button.Sidearm;
       b.ranSince = input.buttons & Button.Sprint ? (b.ranSince ?? this.now) : null;
@@ -497,7 +498,8 @@ export class AiDirector {
     if (u.dive !== Dive.None) {
       // Nothing to do but land, ready to face the enemy.
       const yaw = b.lead ? headingTo(u, b.lead) : u.yaw;
-      return input(STILL, yaw, 0, u.dive === Dive.Slide ? Stance.Prone : Stance.Crouch, 0);
+      const stance = u.dive === Dive.Slide ? Stance.Prone : u.dive === Dive.Roll ? Stance.Crouch : Stance.Stand;
+      return input(STILL, yaw, 0, stance, 0);
     }
     const escape = this.flee(u, b);
     const manned = this.posts.find((p) => p.gunner === u.id);
@@ -1516,7 +1518,7 @@ export class AiDirector {
   private moveTo(u: Unit, b: Brain, goal: Point, yaw: number): { mx: number; mz: number } {
     this.plan(u, b, goal);
     // Close in on the exact spot by eye, because the path only knows whole metres.
-    const near = distance2d(u, goal) < 1.5;
+    const near = distance2d(u, goal) < 1.5 && !b.path[0]?.over;
     const next = near ? goal : b.path[0];
     if (!next) return STILL;
     const off = angleDelta(yaw, headingTo(u, next));
@@ -1525,7 +1527,7 @@ export class AiDirector {
   }
 
   private plan(u: Unit, b: Brain, goal: Point): void {
-    while (b.path.length > 0 && distance2d(u, b.path[0]) < 0.5) b.path.shift();
+    dropPassed(u, b.path, 0.5, true);
     const moved = !b.goal || distance2d(b.goal, goal) > 1.2;
     if ((!moved && this.now < b.replanAt) || this.plansLeft <= 0) return;
     this.plansLeft--;
@@ -1540,6 +1542,14 @@ function paceOf(before: Unit | undefined, [, x, , z]: SoldierRow, dt: number): n
   if (!before) return 0;
   const speed = Math.min(20, Math.hypot(x - before.x, z - before.z) / dt);
   return speed === 0 && before.speed < 0.3 ? 0 : (before.speed + speed) / 2;
+}
+
+/** Whether they are walking at something their path goes over. */
+function goesOver(u: Unit, b: Brain, act: Input): boolean {
+  const next = b.path[0];
+  if (!next?.over || (act.mx === 0 && act.mz === 0)) return false;
+  const go = moveDirection(act);
+  return Math.abs(angleDelta(headingTo(u, next), Math.atan2(-go.x, -go.z))) < 0.5;
 }
 
 /** Whether cover is on the side a threat is on. */

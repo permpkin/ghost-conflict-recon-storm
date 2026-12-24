@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { closeForDrivers, closeForWalkers, roadsOf, type Traffic } from "../shared/driver";
-import { type GameMap, standingHeight } from "../shared/map";
+import { type GameMap, standingHeight, terrainHeight } from "../shared/map";
 import { distance2d, type Vec3 } from "../shared/math";
-import { NavGrid, type Point } from "../shared/nav";
+import { NavGrid, type Point, type Waypoint } from "../shared/nav";
 import type { Area } from "../shared/scenery";
+import { VAULT_TOP } from "../shared/vault";
 
 /** Seconds a route is kept while its end stays put. */
 const REPLAN = 0.8;
@@ -19,7 +20,7 @@ export interface PathStyle {
   /** For a route that isn't decided yet. */
   faint?: boolean;
   /** The way to go, for callers who know it. It is searched for otherwise. */
-  route?: readonly Point[];
+  route?: readonly Waypoint[];
 }
 
 interface Line {
@@ -50,7 +51,7 @@ export class GroundPaths {
     private readonly scene: THREE.Scene,
     private readonly map: GameMap,
   ) {
-    this.walkers = new NavGrid(map);
+    this.walkers = new NavGrid(map, undefined, undefined, true);
   }
 
   /** Something broke, so ways may have opened. */
@@ -103,7 +104,7 @@ export class GroundPaths {
     this.chevrons.dispose();
   }
 
-  private search(from: Point, to: Point, drive?: number): readonly Point[] {
+  private search(from: Point, to: Point, drive?: number): readonly Waypoint[] {
     this.searched = true;
     if (drive === undefined) {
       closeForWalkers(this.walkers, this.cars, this.guns);
@@ -141,12 +142,12 @@ export class GroundPaths {
   }
 
   /** Drape a ribbon over the ground along the route. */
-  private lay(line: Line, from: Vec3, route: readonly Point[], width: number): void {
-    const steps: Point[] = [{ x: from.x, z: from.z }];
+  private lay(line: Line, from: Vec3, route: readonly Waypoint[], width: number): void {
+    const steps: Waypoint[] = [{ x: from.x, z: from.z }];
     for (const p of route) {
       const a = steps[steps.length - 1];
       const count = Math.max(1, Math.ceil(distance2d(a, p) / STEP));
-      for (let i = 1; i <= count; i++) steps.push({ x: a.x + ((p.x - a.x) * i) / count, z: a.z + ((p.z - a.z) * i) / count });
+      for (let i = 1; i <= count; i++) steps.push({ x: a.x + ((p.x - a.x) * i) / count, z: a.z + ((p.z - a.z) * i) / count, over: p.over });
     }
     line.steps = steps;
     line.reached = 0;
@@ -164,7 +165,8 @@ export class GroundPaths {
       const [a, b] = [steps[Math.max(0, i - 1)], steps[Math.min(steps.length - 1, i + 1)]];
       const len = distance2d(a, b) || 1;
       const [sx, sz] = [((a.z - b.z) / len) * (width / 2), ((b.x - a.x) / len) * (width / 2)];
-      y = standingHeight(this.map, p.x, p.z, y);
+      // Up and over what will be vaulted.
+      y = standingHeight(this.map, p.x, p.z, p.over ? Math.max(y, terrainHeight(this.map, p.x, p.z) + VAULT_TOP) : y);
       for (const [n, side] of [-1, 1].entries()) {
         const [x, z] = [p.x + sx * side, p.z + sz * side];
         position.set([x, standingHeight(this.map, x, z, y) + LIFT, z], i * 6 + n * 3);

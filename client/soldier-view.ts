@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { Dive, DIVE_TIME, type DiveKind, type DivePose, divePose } from "../shared/dive";
+import { Dive, DIVE_TIME, type DiveKind, type DivePose, divePose, VAULT_CLIMB } from "../shared/dive";
 import { type GameMap, standingHeight } from "../shared/map";
 import { RISE_TIME } from "../shared/impact";
 import { aimDirection, angleDelta, damp } from "../shared/math";
@@ -116,7 +116,7 @@ export class SoldierView {
   private tossedFor = Infinity;
   private recoil = 0;
   /** The dive being drawn, and how much of the pose it decides. */
-  private dive: DivePose & { kind: DiveKind; share: number } = { ...divePose(Dive.Roll, 0), kind: Dive.None, share: 0 };
+  private dive: DivePose & { kind: DiveKind; share: number; progress: number } = { ...divePose(Dive.Roll, 0), kind: Dive.None, share: 0, progress: 0 };
   private readonly ragdoll: Ragdoll;
   private breath = Math.random() * 10;
 
@@ -282,7 +282,7 @@ export class SoldierView {
     const progress = Math.min(1, s.diveTime / DIVE_TIME[s.dive]);
     const { smoothstep } = THREE.MathUtils;
     this.dive.share = smoothstep(progress, 0, 0.12) * (1 - smoothstep(progress, 0.8, 1));
-    Object.assign(this.dive, divePose(s.dive, progress));
+    Object.assign(this.dive, divePose(s.dive, progress), { progress });
   }
 
   /** Fix the body to its seat and return the aim relative to the vehicle. */
@@ -456,8 +456,9 @@ export class SoldierView {
     chest.p.copy(hang("chest", belly));
     chest.q.slerp(turned(pitch + 0.9 * curl), share);
     head.p.copy(hang("head", chest));
-    // Eyes ahead in a slide, chin on the chest in a roll.
-    head.q.slerp(turned(kind === Dive.Slide ? pitch - 1.1 : pitch + 1.4 * curl), share);
+    // Eyes ahead in a slide or a vault, chin on the chest in a roll.
+    const nod = { [Dive.None]: 0, [Dive.Slide]: pitch - 1.1, [Dive.Roll]: pitch + 1.4 * curl, [Dive.Vault]: 0.25 }[kind];
+    head.q.slerp(turned(nod), share);
   }
 
   private poseLegs(s: SoldierState): void {
@@ -642,6 +643,15 @@ export class SoldierView {
       const reach = (x: number, y: number, z: number) =>
         new THREE.Vector3(-this.side * x, y, z).applyQuaternion(chest.q).add(chest.p);
       support.lerp(reach(0.36, 0.52, 0.3), this.windup).lerp(reach(0.12, 0.38, -0.52), swing);
+    }
+
+    if (this.dive.kind === Dive.Vault) {
+      // The free hand goes down on the top and stays there as the body passes over it.
+      const { progress } = this.dive;
+      const { smoothstep, lerp } = THREE.MathUtils;
+      const above = 0.05 + 0.7 * Math.max(0, 1 - progress / VAULT_CLIMB);
+      const hold = new THREE.Vector3(-this.side * 0.3, above, lerp(-0.45, 0.4, smoothstep(progress, 0.15, 0.7)));
+      support.lerp(hold, smoothstep(progress, 0.05, 0.25) * (1 - smoothstep(progress, 0.6, 0.8)));
     }
 
     for (const k of ["R", "L"] as const) {

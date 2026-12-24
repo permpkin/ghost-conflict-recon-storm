@@ -559,7 +559,7 @@ describe("messages", () => {
       "nope", "[]", "null", '{"t":"in"}',
       '{"t":"in","v":1,"i":[1,5,0,0,0,0,0]}',
       '{"t":"in","v":1,"i":[1,null,0,0,0,0,0]}',
-      '{"t":"in","v":1,"i":[1,0,0,0,0,4096,0]}',
+      '{"t":"in","v":1,"i":[1,0,0,0,0,8192,0]}',
       '{"t":"in","v":1,"i":[1,0,0,0,0,0,7]}',
       '{"t":"ai","i":[[1]]}', '{"t":"switch","id":-1}', '{"t":"order","order":"x","to":null}',
       '{"t":"order","order":"hold"}', '{"t":"team","team":2}', '{"t":"remove"}', '{"t":"report","id":"1"}', '{"t":"mark","x":1,"y":0,"z":null,"to":null,"yaw":null}', '{"t":"mark","x":1,"y":0,"z":2,"to":null}', '{"t":"mark","x":1,"y":0,"z":2,"to":null,"yaw":1e9}', '{"t":"mark","x":1,"y":0,"z":2,"to":"all","yaw":null}',

@@ -2,10 +2,11 @@ import {
   bodyRadius, choosePeek, Cover, COVER_LEAN, coverFor, type CoverKind, type CoverSolid, isClear, kindOf, type Peek, riseFor,
   settleCover, slideAlong,
 } from "./cover";
-import { Dive, DIVE_SPEED, DIVE_TIME, diveDrag, type DiveKind, divePoints } from "./dive";
+import { Dive, DIVE_SPEED, DIVE_TIME, diveDrag, type DiveKind, divePoints, VAULT_CLIMB } from "./dive";
 import { isKnockedDown, land, lyingShare, RISE_TIME, stepImpact } from "./impact";
-import { type GameMap, MAX_WADE, raycastWorld, standingHeight, STEP_HEIGHT, waterDepth } from "./map";
+import { type GameMap, MAX_WADE, raycastWorld, standingHeight, STEP_HEIGHT, terrainHeight, waterDepth } from "./map";
 import { aimDirection, clamp, lerp, pointAlong, type Vec3 } from "./math";
+import { findVault, isOver } from "./vault";
 
 export const TICK_RATE = 30;
 export const DT = 1 / TICK_RATE;
@@ -31,8 +32,10 @@ export const Button = {
   Sidearm: 1024,
   /** On for as long as they want to be locked to the cover beside them. */
   Cover: 2048,
+  /** Go over whatever low thing they are moving toward, as soon as it is close enough. */
+  Vault: 4096,
 } as const;
-export const ALL_BUTTONS = 4095;
+export const ALL_BUTTONS = 8191;
 export const GRENADES = 3;
 
 export const Stance = { Stand: 0, Crouch: 1, Prone: 2 } as const;
@@ -209,6 +212,8 @@ export interface Body {
   dive: DiveKind;
   /** Seconds into the dive. */
   diveTime: number;
+  /** World height of what they are vaulting over. */
+  vaultTop: number;
   /** Locked to cover that is low, so they must keep down, or high enough to stand behind. */
   cover: CoverKind;
   peek: Peek;
@@ -257,6 +262,7 @@ export function createBody(role: Role, x: number, y: number, z: number, yaw: num
     fall: 0,
     dive: Dive.None,
     diveTime: 0,
+    vaultTop: 0,
     cover: Cover.None,
     peek: 0,
     rise: 0,
@@ -273,6 +279,8 @@ export const has = (buttons: number, flag: number) => (buttons & flag) !== 0;
 
 /** Water deeper than this is too deep to lie down in. */
 const SHALLOW = 0.3;
+/** How fast they come down from a vault, in metres per second. */
+const VAULT_DROP = 5;
 const SPEED = [4.2, 2.3, 0.8] as const;
 const SPREAD_SCALE = [1, 0.7, 0.45] as const;
 
@@ -345,7 +353,7 @@ function stepThrow(b: Body, input: Input): number | null {
 function stepDive(b: Body, wanted: StanceId, depth: number): void {
   if (b.dive !== Dive.None) {
     b.diveTime += DT;
-    if (b.diveTime < DIVE_TIME[b.dive] && !isKnockedDown(b) && depth <= SHALLOW) return;
+    if (b.diveTime < DIVE_TIME[b.dive] && !isKnockedDown(b) && (depth <= SHALLOW || b.dive === Dive.Vault)) return;
     b.dive = Dive.None;
     b.diveTime = 0;
     return;
@@ -354,6 +362,28 @@ function stepDive(b: Body, wanted: StanceId, depth: number): void {
   if (!free || b.stance !== Stance.Stand || wanted === Stance.Stand || Math.hypot(b.vx, b.vz) < DIVE_SPEED) return;
   b.dive = wanted === Stance.Prone ? Dive.Slide : Dive.Roll;
   b.fall = Math.atan2(-b.vx, -b.vz);
+}
+
+/** Leave the ground to get over something. The speed is set so that the move ends right at the landing. */
+function startVault(map: GameMap, b: Body, input: Input, vehicles: readonly CoverSolid[]): void {
+  const moving = input.mx !== 0 || input.mz !== 0;
+  if (!has(input.buttons, Button.Vault) || !moving || b.dive !== Dive.None || isKnockedDown(b)) return;
+  if (input.stance === Stance.Prone || b.stance === Stance.Prone || b.windup > 0 || b.vy !== 0) return;
+  const go = moveDirection(input);
+  const vault = findVault(map, b, go.x, go.z, vehicles);
+  if (!vault) return;
+  b.dive = Dive.Vault;
+  b.diveTime = 0;
+  b.vaultTop = vault.top;
+  b.fall = Math.atan2(-vault.nx, -vault.nz);
+  b.vx = (vault.nx * vault.length) / DIVE_TIME[Dive.Vault];
+  b.vz = (vault.nz * vault.length) / DIVE_TIME[Dive.Vault];
+}
+
+/** Where the movement keys point in the world. */
+export function moveDirection({ mx, mz, yaw }: Pick<Input, "mx" | "mz" | "yaw">): { x: number; z: number } {
+  const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
+  return { x: mx * cos - mz * sin, z: -mx * sin - mz * cos };
 }
 
 /** Put one gun away and take out the other. */
@@ -413,6 +443,7 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input, vehicles
   if (isKnockedDown(b)) input = { ...raw, mx: 0, mz: 0, buttons: raw.buttons & NO_CONTROL };
   else if (b.stagger > 0 || b.load === 1) input = { ...raw, buttons: raw.buttons & ~Button.Sprint };
   const depth = waterDepth(map, b.x, b.z);
+  startVault(map, b, input, vehicles);
   const lock = stepLock(map, b, input, vehicles);
   const face = lock.held?.face ?? null;
   input = lock.input;
@@ -443,12 +474,9 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input, vehicles
   if (has(input.buttons, Button.Lean)) speed *= 0.6;
   if (b.stagger > 0) speed *= 0.45;
   speed *= 1 - 0.55 * Math.min(1, depth / MAX_WADE);
-  const sin = Math.sin(b.yaw);
-  const cos = Math.cos(b.yaw);
   // Stumbling feet can't stop the push of a hit straight away.
   const grip = 1 - Math.exp(-(b.stagger > 0 || isKnockedDown(b) ? 4 : 11) * DT);
-  const moveX = mx * cos - mz * sin;
-  const moveZ = -mx * sin - mz * cos;
+  const { x: moveX, z: moveZ } = moveDirection({ mx, mz, yaw: b.yaw });
   if (face) {
     slideAlong(b, face, moveX, moveZ, speed, grip);
   } else if (b.dive === Dive.None) {
@@ -470,7 +498,7 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input, vehicles
   if (rise === 0 && Math.abs(b.rise) < 0.004) b.rise = 0;
   const [fromX, fromZ] = [b.x, b.z];
   moveAndCollide(map, b);
-  if (b.dive !== Dive.None) {
+  if (b.dive === Dive.Slide || b.dive === Dive.Roll) {
     // Whatever stops the body takes its momentum too.
     const went = Math.hypot(b.x - fromX, b.z - fromZ) / DT;
     const share = Math.min(1, went / Math.max(1e-6, Math.hypot(b.vx, b.vz)));
@@ -510,8 +538,10 @@ function moveAndCollide(map: GameMap, b: Body): void {
 
   const radius = bodyRadius(b);
   const height = eyeHeight(b.stance) + 0.15;
+  const vaulting = b.dive === Dive.Vault;
   for (const box of map.boxes) {
     if (box.y + box.hy <= b.y + STEP_HEIGHT || box.y - box.hy >= b.y + height) continue;
+    if (vaulting && box.y + box.hy <= b.vaultTop + 0.02) continue;
     const dx = b.x - box.x;
     const dz = b.z - box.z;
     const px = clamp(dx, -box.hx, box.hx);
@@ -532,6 +562,10 @@ function moveAndCollide(map: GameMap, b: Body): void {
   }
 
   const floor = standingHeight(map, b.x, b.z, b.y);
+  if (vaulting) {
+    stepVaultHeight(map, b, terrainHeight(map, b.x, b.z));
+    return;
+  }
   b.vy -= 18 * DT;
   b.y += b.vy * DT;
   // Stick to slopes instead of hopping down them.
@@ -540,6 +574,21 @@ function moveAndCollide(map: GameMap, b: Body): void {
     b.y = floor;
     b.vy = 0;
   }
+}
+
+/** Up to the top, level across it, then down on the other side. */
+function stepVaultHeight(map: GameMap, b: Body, ground: number): void {
+  const climb = DIVE_TIME[Dive.Vault] * VAULT_CLIMB;
+  b.vy = 0;
+  if (b.diveTime < climb) {
+    b.y = Math.max(ground, b.y + (b.vaultTop - b.y) * Math.min(1, DT / (climb - b.diveTime)));
+    return;
+  }
+  if (isOver(map, b, b.vaultTop, ground)) return;
+  const floor = standingHeight(map, b.x, b.z, b.y);
+  b.y = Math.max(floor, b.y - VAULT_DROP * DT);
+  // Let go of them still falling when the far side is lower.
+  if (b.y > floor) b.vy = -VAULT_DROP;
 }
 
 function stepWeapon(b: Body, w: Weapon, input: Input, turned: number): boolean {
