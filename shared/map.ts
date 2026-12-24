@@ -58,6 +58,17 @@ export interface VehicleSpawn extends Spawn {
   route?: number;
 }
 
+/** Bushes or tall grass filling an oval. People walk through it, bullets too, but it blocks the view. */
+export interface Foliage {
+  kind: "grass" | "bush";
+  x: number;
+  z: number;
+  rx: number;
+  rz: number;
+  /** Height above the ground. */
+  h: number;
+}
+
 /** A flat strip drawn on the ground. */
 export interface Road {
   x: number;
@@ -83,6 +94,7 @@ export interface GameMap {
   /** What is solid right now. Scenery replaces this array when something breaks. */
   boxes: Box[];
   roads: Road[];
+  foliage: Foliage[];
   zones: EnemyZone[];
   guards: Guard[];
   spawns: [Spawn, Spawn];

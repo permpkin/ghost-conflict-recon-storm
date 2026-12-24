@@ -118,7 +118,7 @@ describe("enemies on a route", () => {
   it("leave it when they notice something and come back afterwards", () => {
     const { w, run, enemies: [e] } = play(buildMap(field({ routes: [{ end: "return", points: line }], guards: [{ x: -30, z: 3, yaw: 0, route: 0 }] })));
     run(5);
-    w.awareness.heard(0, { x: e.body.x, z: e.body.z - 18 }, e.body);
+    w.awareness.heard(0, { ...e.body, z: e.body.z - 18 }, 48);
     let far = 0;
     run(12, () => (far = Math.max(far, Math.abs(e.body.z))));
     expect(far).toBeGreaterThan(8);
@@ -175,6 +175,8 @@ describe("enemy crews", () => {
       out = Math.max(out, enemies.filter((e) => !car.seats.includes(e.id)).length);
     });
     expect(out).toBe(3);
+    // Nobody is left to keep the fight going.
+    for (const s of w.soldiers) if (s.team === 0 && s !== player) s.life = Life.Dead;
     Object.assign(player.body, { x: 0, z: 75 });
     run(45);
     expect(car.seats.filter((s) => s !== null)).toHaveLength(3);

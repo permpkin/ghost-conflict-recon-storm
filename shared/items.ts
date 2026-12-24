@@ -3,6 +3,7 @@ import type { Box, BoxKind, Look } from "./map";
 /** Everything the editor's picker can place, apart from enemies, starts and vehicles. */
 export const ITEM_KINDS = [
   "pine", "oak", "palm", "cypress", "dead",
+  "bush", "grass",
   "house", "hut", "cabin", "block",
   "wall", "brickwall", "fence", "sandbags",
   "crate", "barrel", "rock", "road",
@@ -28,7 +29,7 @@ type Span = readonly [min: number, usual: number, max: number];
 
 export interface ItemSpec {
   label: string;
-  group: "Trees and rocks" | "Buildings" | "Walls" | "Props";
+  group: "Trees and rocks" | "Foliage" | "Buildings" | "Walls" | "Props";
   w: Span;
   d: Span;
   h: Span;
@@ -54,6 +55,8 @@ export const ITEMS: Record<ItemKind, ItemSpec> = {
   cypress: tree("Swamp cypress", 5, 8, 12),
   dead: tree("Dead tree", 3, 5, 8),
   rock: { label: "Rock", group: "Trees and rocks", w: [0.8, 2.6, 6], d: [0.8, 2.2, 6], h: [0.4, 1.6, 4] },
+  bush: { label: "Bushes", group: "Foliage", w: [1.2, 2.8, 6], d: [1.2, 2.6, 6], h: [0.8, 1.5, 2.4] },
+  grass: { label: "Tall grass", group: "Foliage", w: [2, 6, 14], d: [2, 5, 14], h: [0.5, 1.25, 2] },
   house: building("House", [5, 8, 16], [5, 7, 14], [1, 1, 2]),
   hut: building("Metal hut", [4, 6, 14], [4, 5, 10], [1, 1, 1]),
   cabin: building("Cabin", [4, 7, 12], [4, 6, 9], [1, 1, 1]),
@@ -68,6 +71,8 @@ export const ITEMS: Record<ItemKind, ItemSpec> = {
 };
 
 export const isBuilding = (kind: ItemKind) => ITEMS[kind].group === "Buildings";
+/** Hides people without stopping them or bullets. */
+export const isFoliage = (kind: ItemKind) => ITEMS[kind].group === "Foliage";
 export const isTree = (kind: ItemKind) => ITEMS[kind].d[2] === 0.4 && ITEMS[kind].group === "Trees and rocks";
 
 export const usualItem = (kind: ItemKind, x: number, z: number, turn: Turn = 0): MapItem => ({
@@ -84,7 +89,7 @@ type Ground = (x: number, z: number) => number;
 const SUNK = 0.8;
 const BURIED = 0.15;
 
-/** The solids an item is made of. Roads have none. */
+/** The solids an item is made of. Roads and foliage have none. */
 export function itemBoxes(item: MapItem, ground: Ground): Box[] {
   const { kind, x, z, h } = item;
   const { w, d } = footprint(item);
@@ -93,6 +98,8 @@ export function itemBoxes(item: MapItem, ground: Ground): Box[] {
   });
   switch (kind) {
     case "road":
+    case "bush":
+    case "grass":
       return [];
     case "house":
       return buildingBoxes(item, ground(x, z) - BURIED, "wall");

@@ -1,4 +1,4 @@
-import { Awareness } from "./awareness";
+import { ALERT, Awareness } from "./awareness";
 import { Fleet } from "./fleet";
 import { type Grenade, GRENADE_BLAST, stepGrenade, throwGrenade } from "./grenade";
 import { applyImpact, isKnockedDown, type Push, RISE_TIME } from "./impact";
@@ -43,6 +43,7 @@ import {
 } from "./protocol";
 import { type Break, Scenery } from "./scenery";
 import { Sightings } from "./sight";
+import { footNoise, isHidden, STEALTH } from "./stealth";
 import {
   applyKick,
   type Body,
@@ -81,6 +82,8 @@ const MAX_REWIND_TICKS = 10;
 const HOST_SILENCE_TICKS = 45;
 const AI_INPUT_EXPIRY_TICKS = 15;
 const AI_TURN_RATE = 7;
+/** How often each player's movement is listened for. */
+const NOISE_TICKS = 5;
 const USE_RANGE = 1.8;
 const REVIVE_SECONDS = { medic: 2.5, other: 6 };
 const HEAL_PER_SECOND = 22;
@@ -130,6 +133,10 @@ export interface Soldier {
   order: { kind: Order; by: number; x: number; z: number };
   aiInput: Input | null;
   aiInputTick: number;
+  /** Tick of the last shot, which gives a hiding soldier away. */
+  firedAt: number;
+  /** Where they were when last listened for. Someone whose connection stalls stands still but keeps their velocity. */
+  trod: { x: number; z: number };
 }
 
 /** What `World` knows about a match that just ended. */
@@ -215,7 +222,7 @@ export class World {
     // Damage belongs to this match, so never share the list of solids.
     this.map = { ...map };
     this.scenery = new Scenery(this.map);
-    this.sightings = new Sightings(this.map);
+    this.sightings = new Sightings(this.map, (id) => this.isHiding(this.soldiers[id]));
     this.startRound();
   }
 
@@ -496,7 +503,7 @@ export class World {
       ram: (box, at, velocity, mass, by) => this.ram(box, at, velocity, mass, by),
       explode: (at, by) => this.explode(at, by, VEHICLE_BLAST),
     });
-    this.awareness = new Awareness(this.soldiers, this.map.size, this.random, (e) => this.events.push(e));
+    this.awareness = new Awareness(this.soldiers, this.map, this.random, (e) => this.events.push(e));
     this.marks = [];
     this.addSquad(0);
     if (this.mode === "versus") this.addSquad(1);
@@ -522,6 +529,8 @@ export class World {
       order: followOrder(NOBODY),
       aiInput: null,
       aiInputTick: 0,
+      firedAt: -Infinity,
+      trod: { x: 0, z: 0 },
     };
     this.soldiers.push(s);
     return s;
@@ -613,10 +622,40 @@ export class World {
     this.stepGrenades();
     this.burnFuses();
     this.dropFinishedMarks();
-    if (this.phase === "playing") this.awareness.step(this.tick);
+    if (this.phase === "playing") {
+      this.stepNoise();
+      this.awareness.step(this.tick);
+    }
     this.remember();
     if (this.mode === "versus") this.sightings.update(this.soldiers, this.tick);
     if (this.phase === "playing") this.checkRoundEnd();
+  }
+
+  private isHiding(s: Soldier): boolean {
+    const { body } = s;
+    const flashed = this.tick - s.firedAt < STEALTH.flash * TICK_RATE;
+    return !this.fleet.rideOf(s.id) && isHidden(this.map, body, body.stance, Math.hypot(body.vx, body.vz), flashed);
+  }
+
+  /** Only placed enemies listen, and those exist only in co-op. */
+  private noise(by: Soldier, at: Vec3, reach: number): void {
+    if (this.mode === "coop") this.awareness.heard(by.team, at, reach);
+  }
+
+  /** Footsteps and engines. AI squad mates tread as quietly as whoever leads them, so theirs don't count. */
+  private stepNoise(): void {
+    for (const s of this.soldiers) {
+      if ((this.tick + s.id) % NOISE_TICKS !== 0 || s.life !== Life.Active || s.controller === NOBODY) continue;
+      const ride = this.fleet.rideOf(s.id);
+      if (!ride) {
+        const reach = distance2d(s.trod, s.body) > 0.05 ? footNoise(this.map, s.body) : 0;
+        s.trod = { x: s.body.x, z: s.body.z };
+        if (reach > 1) this.noise(s, s.body, reach);
+      } else if (ride.seat === 0) {
+        const { x, z } = ride.vehicle.state.v;
+        this.noise(s, s.body, STEALTH.engine + Math.hypot(x, z) * STEALTH.engineSpeed);
+      }
+    }
   }
 
   private stepPlayer(p: Player): void {
@@ -665,7 +704,9 @@ export class World {
     const busy = has(input.buttons, Button.Use) && !down && this.stepUse(s);
     if (!busy) s.useProgress = 0;
     const applied = busy ? { ...input, mx: 0, mz: 0, buttons: input.buttons & ~Button.Fire } : input;
+    const falling = -s.body.vy;
     const { fired, thrown } = stepBody(this.map, s.body, s.role, applied);
+    if (falling > STEALTH.hardLanding && s.body.vy === 0) this.noise(s, s.body, falling * STEALTH.landing);
     this.fleet.keepClear(s.body);
     if (fired) this.shoot(s, view);
     if (thrown === null) return;
@@ -741,7 +782,8 @@ export class World {
       to: [round(end.x, 2), round(end.y, 2), round(end.z, 2)],
       hit: hit.soldier ? "flesh" : hit.vehicle ? (hit.vehicle.wheel === null ? "metal" : "tyre") : (hit.world?.kind ?? "none"),
     });
-    this.awareness.heard(s.team, muzzle, end);
+    s.firedAt = this.tick;
+    this.awareness.heard(s.team, muzzle, ALERT.hearing, end);
     this.fleet.pierce(muzzle, dir, hit.t, vehicles);
     const weapon = gunIn(s.role, b.slot);
     // Standing at a window, the muzzle already pokes through it.
@@ -790,6 +832,7 @@ export class World {
   }
 
   explode(at: Vec3, by: Soldier, blast: Blast = DRUM_BLAST): void {
+    this.noise(by, at, STEALTH.explosion);
     this.events.push({ k: "blast", at: roundVec(at), radius: blast.radius, by: by.id });
     const caught: [Soldier, number][] = [];
     for (const s of this.soldiers) {
@@ -822,6 +865,7 @@ export class World {
     for (const b of breaks) {
       this.events.push({ k: "break", ...b, push: roundVec(b.push), origin: b.origin && roundVec(b.origin) });
       const { x, y, z, kind } = this.scenery.pieces[b.piece].whole;
+      this.noise(by, { x, y, z }, STEALTH.breaking);
       if (kind !== "barrel") continue;
       // Drums set off by another explosion follow a moment later.
       this.fuses.push({ tick: this.tick + (b.origin ? 4 : 0), at: { x, y, z }, by });
@@ -1012,7 +1056,7 @@ export class World {
     for (const s of this.soldiers) {
       if (s.team === view || s.life !== Life.Active || this.sightings.sees(view, s.id, this.tick)) continue;
       const d = distance2d(s.body, me);
-      if (d > HEARING) continue;
+      if (d > HEARING || this.isHiding(s)) continue;
       const turn = Math.atan2(me.x - s.body.x, me.z - s.body.z) / (Math.PI / 4);
       out.push([(Math.round(turn) + 8) % 8, Math.ceil(d / 11) * 11]);
     }

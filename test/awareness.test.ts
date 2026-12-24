@@ -13,7 +13,7 @@ const guard = (x: number, z: number, yaw = 0) => ({ x, z, yaw });
 
 /** Flat, empty ground with one squad member and enemies where the test puts them. The first has the radio. */
 function field(guards: { x: number; z: number; yaw: number }[], boxes: Box[] = [], seed = 3) {
-  const map = { ...desert, sight: 1, heights: new Float32Array(desert.heights.length), boxes, zones: [], guards, vehicles: [] };
+  const map = { ...desert, sight: 1, heights: new Float32Array(desert.heights.length), boxes, zones: [], guards, vehicles: [], foliage: [] };
   const w = new World("coop", seededRandom(seed), map);
   w.addPlayer(1, "A");
   const me = w.soldiers[w.players.get(1)!.soldier!];
@@ -49,7 +49,7 @@ describe("what enemies know", () => {
     const { w, me, foes: [, foe] } = field([guard(80, 80), guard(0, 0)]);
     Object.assign(me.body, { x: 0, z: -30 });
     run(w, 0.5, foe, me);
-    expect(rowOf(w, foe)).toMatchObject({ 1: 0, 2: -30, 4: 1, 5: null });
+    expect(rowOf(w, foe)).toMatchObject({ 1: 0, 2: -30, 4: 2, 5: null });
     me.body.x = 40;
     run(w, 5);
     expect(rowOf(w, foe)!.slice(1, 3)).toEqual([0, -30]);
@@ -94,13 +94,14 @@ describe("what enemies know", () => {
     const events = run(w, ALERT.callTime + 2);
     expect(events).toContainEqual({ k: "radio", id: carrier.id, sent: false });
     expect(events.some((e) => e.k === "radio" && e.sent)).toBe(false);
-    expect(rowOf(w, other)).toBeUndefined();
+    // The other one only heard the explosion.
+    expect(rowOf(w, other)).toMatchObject({ 4: 0, 5: null });
   });
 
   it("starts a carrier's call from a shout, but not from a noise", () => {
     const { w, me, foes: [carrier, other] } = field([guard(0, 0), guard(15, 0)]);
     Object.assign(me.body, { x: 0, z: -30 });
-    w.awareness.heard(0, me.body, me.body);
+    w.awareness.heard(0, me.body, ALERT.hearing);
     expect(rowOf(w, carrier)).toMatchObject({ 4: 0, 5: null });
     run(w, 1.5, other, me);
     expect(rowOf(w, carrier)![5]).not.toBeNull();
@@ -142,7 +143,7 @@ describe("enemies on alert", () => {
     // Seen in the open for a moment, then gone behind the wall and far off to the side.
     Object.assign(me.body, { x: 0, z: -14 });
     play(1);
-    expect(rowOf(w, foe)?.[4]).toBe(1);
+    expect(rowOf(w, foe)?.[4]).toBe(2);
     Object.assign(me.body, { x: 75, z: -75 });
     if (handover) ai = new AiDirector(w.map, seededRandom(1));
     let nearLead = Infinity;

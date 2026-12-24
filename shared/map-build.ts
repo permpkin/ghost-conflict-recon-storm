@@ -1,7 +1,7 @@
-import { footprint, isBuilding, itemBoxes, type MapItem } from "./items";
-import { type Box, type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
+import { footprint, isBuilding, isFoliage, itemBoxes, type MapItem } from "./items";
+import { type Box, type Foliage, type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
 import { countEnemies, type MapFile, MAX_ENEMIES, samplesFor, unpackHeights, WHITE } from "./map-file";
-import { clamp, lerp } from "./math";
+import { clamp, lerp, type Vec3 } from "./math";
 import { DRIVE_ROOM } from "./driver";
 import { NavGrid } from "./nav";
 import { sceneryCost } from "./scenery";
@@ -14,6 +14,14 @@ const smoothstep = (lo: number, hi: number, v: number) => smooth(clamp((v - lo) 
 export const sunHeight = (hour: number) => Math.sin(((hour - 6) / 12) * Math.PI);
 /** 0 at night, 1 in full daylight. */
 export const daylight = (hour: number) => smoothstep(-0.2, 0.25, sunHeight(hour));
+
+/** Unit vector toward the sun, or the moon at night. */
+export function sunDirection(hour: number): Vec3 {
+  const turn = ((hour - 6) / 12) * Math.PI;
+  const [x, y, z] = daylight(hour) > 0.02 ? [Math.cos(turn), Math.max(0.22, sunHeight(hour) * 1.1), -0.6] : [0.55, 0.85, -0.45];
+  const len = Math.hypot(x, y, z);
+  return { x: x / len, y: y / len, z: z / len };
+}
 
 const CLEAR = { desert: 1, forest: 0.8, swamp: 0.68, city: 0.85 } as const;
 
@@ -33,6 +41,9 @@ export function buildMap(file: MapFile): GameMap {
     heights: Float32Array.from(levels, (v) => (v / WHITE) * file.relief),
     boxes: [],
     roads: file.items.filter((i) => i.kind === "road").map((i) => ({ x: i.x, z: i.z, ...footprint(i) })),
+    foliage: file.items.filter((i) => isFoliage(i.kind)).map((i) => ({
+      kind: i.kind as Foliage["kind"], x: i.x, z: i.z, rx: footprint(i).w / 2, rz: footprint(i).d / 2, h: i.h,
+    })),
     zones: file.zones,
     guards: file.guards,
     spawns: file.spawns,

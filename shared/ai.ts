@@ -2,13 +2,14 @@ import { DRIVE_ROOM, Driver } from "./driver";
 import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
 import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } from "./grenade";
 import { type GameMap, hasLineOfSight, type Route } from "./map";
-import { aimAngles, angleDelta, distance2d, headingTo, type Vec3 } from "./math";
+import { aimAngles, angleDelta, clamp, distance2d, headingTo, type Vec3 } from "./math";
 import { NavGrid, type Point } from "./nav";
 import {
   type AiInput,
   type AlertRow,
   type GameEvent,
   type GrenadeRow,
+  MOODS,
   type Order,
   type OrderRow,
   ORDERS,
@@ -20,6 +21,7 @@ import {
 import { headingOf } from "./quat";
 import { joinRoute, type Leg, nextLeg } from "./route";
 import type { Area } from "./scenery";
+import { foliageBetween, isHidden, lightAt, STEALTH, visibility } from "./stealth";
 import { bodyPoints, Button, eyePosition, type Input, Life, slotOf, Stance, type StanceId } from "./soldier";
 import { isOverturned, outline, type Pose, rayVehicle, VEHICLE_KINDS, type VehicleKind, VEHICLES } from "./vehicle";
 
@@ -45,6 +47,8 @@ interface Unit extends RosterEntry {
   lean: number;
   knock: number;
   fall: number;
+  /** Metres per second, smoothed over a few thoughts. */
+  speed: number;
 }
 
 interface Car {
@@ -71,11 +75,21 @@ interface CoverSpot extends Point {
   peek: "stand" | -1 | 1;
 }
 
+interface Look {
+  range: number;
+  hidden: boolean;
+}
+
 interface Brain {
   path: Point[];
   goal: Point | null;
   replanAt: number;
   target: number | null;
+  /** Who the target was before losing sight of them. */
+  lastTarget: number | null;
+  /** How sure they are of having seen someone, up to 1, and who it is. */
+  notice: number;
+  suspect: number | null;
   /** When the target was last in view. */
   seenAt: number;
   spottedAt: number;
@@ -124,11 +138,19 @@ interface Skill {
   reaction: number;
   /** Aim wobble in radians. */
   error: number;
+  /** How quickly they notice someone. */
+  alertness: number;
 }
 
-const SQUAD: Skill = { sight: 75, reaction: 0.45, error: 0.014 };
-const GARRISON: Skill = { sight: 62, reaction: 1.2, error: 0.037 };
+const SQUAD: Skill = { sight: 75, reaction: 0.45, error: 0.014, alertness: 3 };
+const GARRISON: Skill = { sight: 62, reaction: 0.9, error: 0.037, alertness: 1 };
 const FIELD_OF_VIEW = 1.15;
+/** Things straight ahead are noticed twice as fast as things further to the side than this. */
+const FOCUS = 0.6;
+/** Someone lost for a moment is recognised again at once. */
+const RECOGNISE = 1.5;
+/** Seconds after the last shots before a squad goes back to holding its fire for a crouching leader. */
+const CALM_DOWN = 8;
 const HEARING = 48;
 const PISTOL_RANGE = 14;
 const LEAD_MEMORY = 14;
@@ -155,6 +177,11 @@ export class AiDirector {
   /** Same as `nav` with room for a vehicle. Built when somebody first drives. */
   private driveNav: NavGrid | null = null;
   private grenades: readonly GrenadeRow[] = [];
+  /** Last shot of each soldier, and last time each side was in a fight. */
+  private readonly firedAt = new Map<number, number>();
+  private foughtAt: [number, number] = [-Infinity, -Infinity];
+  /** How visible each soldier is, worked out at most once per thought. */
+  private readonly looks = new Map<number, Look>();
   private now = 0;
   private plansLeft = 0;
 
@@ -167,6 +194,8 @@ export class AiDirector {
 
   reset(): void {
     this.brains.clear();
+    this.firedAt.clear();
+    this.foughtAt = [-Infinity, -Infinity];
     this.drivers.clear();
     this.units = [];
     this.cars = [];
@@ -190,7 +219,12 @@ export class AiDirector {
       if (e.k !== "shot") continue;
       const from = { x: e.from[0], z: e.from[2] };
       const impact = { x: e.to[0], z: e.to[2] };
-      const team = this.units[e.id]?.team;
+      const shooter = this.units[e.id];
+      const team = shooter?.team;
+      this.firedAt.set(e.id, this.now);
+      if (shooter?.human) this.foughtAt[shooter.team] = this.now;
+      const near = this.units.some((u) => u.team !== team && (distance2d(u, from) < HEARING || distance2d(u, impact) < 7));
+      if (shooter && near) this.foughtAt[shooter.team === 0 ? 1 : 0] = this.now;
       for (const u of this.units) {
         const brain = this.brains.get(u.id);
         if (!brain || u.zone || u.team === team) continue;
@@ -217,6 +251,8 @@ export class AiDirector {
   ): AiInput[] {
     this.now += dt;
     this.plansLeft = 3;
+    this.looks.clear();
+    const before = this.units;
     this.units = rows.map((r) => ({
       ...roster[r[0]],
       x: r[1],
@@ -234,6 +270,7 @@ export class AiDirector {
       knock: r[17],
       fall: r[18],
       seen: r[21] === 1,
+      speed: paceOf(before[r[0]], r, dt),
     }));
     this.trackCars(vehicles);
     this.grenades = grenades;
@@ -285,6 +322,9 @@ export class AiDirector {
         goal: null,
         replanAt: 0,
         target: null,
+        lastTarget: null,
+        notice: 0,
+        suspect: null,
         seenAt: -Infinity,
         spottedAt: 0,
         lead: null,
@@ -326,10 +366,10 @@ export class AiDirector {
   /** Take over what the server remembers for a placed enemy. Without a row they have given up. */
   private recall(b: Brain, row: AlertRow | undefined): void {
     if (row) {
-      const [, x, z, age, chase, call] = row;
+      const [, x, z, age, mood, call] = row;
       b.lead = { x, z };
       b.leadAt = this.now - age;
-      b.chase = chase === 1;
+      b.chase = MOODS[mood] !== "curious";
       b.calling = call !== null;
     } else if (b.lead) {
       b.lead = null;
@@ -366,10 +406,11 @@ export class AiDirector {
     if (lift) return this.climbIn(u, b, lift);
     const enemy = this.spot(u, b, skill);
     const mark = enemy ?? b.lead;
-    if (mark && b.nextThrowAt < this.now && this.windUp(u, b, mark)) {
+    const quiet = this.isQuiet(u, order);
+    if (mark && !quiet && b.nextThrowAt < this.now && this.windUp(u, b, mark)) {
       return input(STILL, b.throwing!.yaw, b.throwing!.pitch, Stance.Stand, 0);
     }
-    if (enemy) return this.fight(u, b, enemy, skill, order);
+    if (enemy && !quiet) return this.fight(u, b, enemy, skill, order);
     if (b.cover && b.lead && this.now - b.leadAt < COVER_PATIENCE && distance2d(u, b.cover) < 1) {
       const stale = this.now - b.leadAt > 2 && this.shouldPush(u, b, distance2d(u, b.lead), order);
       if (!stale) return this.waitInCover(u, b, b.cover, b.lead);
@@ -517,24 +558,48 @@ export class AiDirector {
     const eye = headOf(u);
     let best: Unit | null = null;
     let bestD = Infinity;
+    // Someone in view who isn't recognised yet, and how much surer of them this moment makes us.
+    let glimpse: Unit | null = null;
+    let surer = 0;
     for (const o of this.units) {
       if (o.team === u.team || o.life !== Life.Active || !o.seen) continue;
       const d = distance2d(u, o);
-      const known = b.target === o.id;
-      // Low stances and distance make soldiers harder to notice.
-      const visible = skill.sight * this.map.sight * (known ? 1.25 : [1, 0.8, 0.5][o.stance]);
-      if (d > visible || d > bestD) continue;
-      const alert = known || b.lead !== null || d < 6;
+      const known = b.target === o.id || (b.lastTarget === o.id && this.now - b.seenAt < RECOGNISE);
+      // Only squads can hide. Placed enemies have no reason to.
+      const look = o.zone ? { range: [1, 0.8, 0.5][o.stance], hidden: false } : this.lookOf(o, u);
+      const close = d <= STEALTH.reveal;
+      if (look.hidden && !close) continue;
+      const wary = known || b.lead !== null;
+      let range = Math.max(skill.sight * this.map.sight * look.range * (known ? 1.25 : wary ? 1.15 : 1), STEALTH.reveal + 0.5);
+      if (d > range || d > bestD) continue;
       const off = Math.abs(angleDelta(u.yaw, headingTo(u, o)));
-      if (off > (alert ? 1.9 : FIELD_OF_VIEW)) continue;
+      if (off > (wary || close ? 1.9 : FIELD_OF_VIEW)) continue;
       if (!this.sees(u, o, eye, headOf(o)) && !this.sees(u, o, eye, chestOf(o))) continue;
-      best = o;
-      bestD = d;
+      if (!o.zone && !close) {
+        range *= Math.exp(-0.4 * foliageBetween(this.map, eye, chestOf(o)));
+        if (d > range) continue;
+      }
+      if (known || o.zone) {
+        best = o;
+        bestD = d;
+        continue;
+      }
+      const rate = (0.35 + 4.5 * (1 - d / range) ** 2) * (off > FOCUS ? 0.5 : 1) * (wary ? 2.2 : 1) * skill.alertness;
+      if (rate <= surer) continue;
+      surer = rate;
+      glimpse = o;
     }
     if (!best) {
-      b.target = null;
-      return null;
+      b.suspect = glimpse?.id ?? null;
+      b.notice = clamp(b.notice + (glimpse ? surer : -0.25) * AI_INTERVAL, 0, 1);
+      if (!glimpse || b.notice < 1) {
+        b.target = null;
+        return null;
+      }
+      best = glimpse;
     }
+    b.notice = 0;
+    b.lastTarget = best.id;
     if (b.target !== best.id) {
       b.target = best.id;
       b.spottedAt = this.now;
@@ -551,6 +616,33 @@ export class AiDirector {
       }
     }
     return best;
+  }
+
+  /** How much someone stands out to `viewer`, as a share of sight range. */
+  private lookOf(o: Unit, viewer: Unit): Look {
+    const known = this.looks.get(o.id);
+    if (known) return known;
+    const flashed = this.now - (this.firedAt.get(o.id) ?? -Infinity) < STEALTH.flash;
+    const seated = this.cars.some((c) => c.seats.includes(o.id));
+    let look: Look = {
+      range: visibility(lightAt(this.map, chestOf(o)), o.stance, o.speed, flashed),
+      hidden: !seated && isHidden(this.map, o, o.stance, o.speed, flashed),
+    };
+    // AI squad mates never give away the player they are sneaking with.
+    const leader = viewer.zone && !o.human && this.isQuiet(o, NO_ORDER) ? this.leaderOf(o, 0) : undefined;
+    if (leader && distance2d(leader, o) < 20) {
+      const lead = this.lookOf(leader, viewer);
+      look = { range: Math.min(look.range, lead.range), hidden: look.hidden || lead.hidden };
+    }
+    this.looks.set(o.id, look);
+    return look;
+  }
+
+  /** Whether this squad member should keep low and hold fire: their leader is crouched or lying, and nobody is shooting. */
+  private isQuiet(u: Unit, order: Command): boolean {
+    if (u.zone || this.now - this.foughtAt[u.team] < CALM_DOWN) return false;
+    const leader = this.leaderOf(u, order.by);
+    return leader !== undefined && leader.stance !== Stance.Stand && !this.cars.some((c) => c.seats.includes(leader.id));
   }
 
   // -- Grenades --------------------------------------------------------------
@@ -755,6 +847,8 @@ export class AiDirector {
       if (go && !b.calling) return this.search(u, b, b.lead);
       return input(STILL, headingTo(u, b.lead), 0, Stance.Crouch, Button.Aim);
     }
+    // Stop and stare at something that might be a person.
+    if (b.suspect !== null && b.notice > 0.35) return input(STILL, headingTo(u, this.units[b.suspect]), 0, Stance.Stand, 0);
     const car = this.ownCar(u);
     if (car) return this.climbIn(u, b, car, true);
     const route = this.routeOf(u);
@@ -777,7 +871,7 @@ export class AiDirector {
     if (b.searching && distance2d(b.searching, lead) > 4) b.searching = null;
     if (!b.searching) {
       const gap = distance2d(u, lead);
-      const step = this.advance(u, b, lead, gap > 18 ? { sprint: true } : { aim: true });
+      const step = this.advance(u, b, lead, gap > 18 && b.chase ? { sprint: true } : { aim: true });
       const stuck = b.path.length === 0 && b.goal !== null && distance2d(b.goal, lead) <= 1.2;
       if (gap > 3 && !stuck) return step;
       b.searching = lead;
@@ -845,7 +939,9 @@ export class AiDirector {
       const post = order.kind === "go" ? this.postOf(u, order) : null;
       const gap = post ? distance2d(u, post) : 0;
       if (post && gap > (b.goal ? 0.8 : 1.6)) {
-        return this.advance(u, b, post, { sprint: gap > 8 && !b.lead, aim: b.lead !== null });
+        const quiet = this.isQuiet(u, order);
+        const stance = quiet ? Stance.Crouch : Stance.Stand;
+        return this.advance(u, b, post, { sprint: gap > 8 && !b.lead && !quiet, aim: b.lead !== null, stance });
       }
       b.goal = null;
       b.path = [];
@@ -865,7 +961,10 @@ export class AiDirector {
     const gap = distance2d(u, spot);
     const settled = b.goal === null;
     if (gap > (settled ? 2.6 : 0.8)) {
-      return this.advance(u, b, spot, { sprint: gap > 9, slow: gap < 2, stance: leader.stance });
+      // Creep along with a leader who is creeping.
+      const quiet = this.isQuiet(u, order);
+      const slow = gap < 2 || (quiet && gap < 9 && leader.speed <= STEALTH.creep);
+      return this.advance(u, b, spot, { sprint: gap > 9 && !quiet, slow, stance: leader.stance });
     }
     b.goal = null;
     b.path = [];
@@ -970,6 +1069,13 @@ export class AiDirector {
     b.replanAt = this.now + 1.5 + this.random();
     b.path = this.nav.findPath(u, goal) ?? [];
   }
+}
+
+/** Speed from how far someone moved. Snapshots and thoughts don't line up, so even it out. */
+function paceOf(before: Unit | undefined, [, x, , z]: SoldierRow, dt: number): number {
+  if (!before) return 0;
+  const speed = Math.min(20, Math.hypot(x - before.x, z - before.z) / dt);
+  return speed === 0 && before.speed < 0.3 ? 0 : (before.speed + speed) / 2;
 }
 
 function peekPose(cover: CoverSpot, hide: boolean): { stance: StanceId; buttons: number } {

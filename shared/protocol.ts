@@ -132,10 +132,12 @@ export type VehicleRow = [
 export type OrderRow = [number, number, number, number, number];
 
 /**
- * What an alerted enemy knows: [soldier, x, z, seconds since a player was there, 1 to go there or 0 for a mere noise,
+ * What an alerted enemy knows: [soldier, x, z, seconds since a player was there, index into MOODS,
  * seconds until their radio call goes out or null].
  */
-export type AlertRow = [number, number, number, number, 0 | 1, number | null];
+export type AlertRow = [number, number, number, number, 0 | 1 | 2, number | null];
+/** Checking out a noise, looking for a player they lost or were told about, or looking right at one. */
+export const MOODS = ["curious", "hunting", "watching"] as const;
 
 /** [id, x, y, z] */
 export type GrenadeRow = [number, number, number, number];

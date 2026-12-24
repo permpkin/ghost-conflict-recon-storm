@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Biome } from "../shared/map";
-import { daylight, sunHeight } from "../shared/map-build";
+import { daylight, sunDirection, sunHeight } from "../shared/map-build";
 import { clamp, lerp } from "../shared/math";
 
 interface Palette {
@@ -70,11 +70,7 @@ export function atmosphere(biome: Biome, hour: number): Atmosphere {
       .lerp(new THREE.Color(day[key]), key === "sun" ? light : 0.06 + light * 0.94)
       .lerp(new THREE.Color(warm), low * share);
   const far = day.far * lerp(0.8, 1, light);
-  const turn = ((hour - 6) / 12) * Math.PI;
-  const toSun =
-    light > 0.02
-      ? new THREE.Vector3(Math.cos(turn), Math.max(0.22, height * 1.1), -0.6)
-      : new THREE.Vector3(0.55, 0.85, -0.45);
+  const { x, y, z } = sunDirection(hour);
   return {
     haze: mix("haze", 0xd08c5e, 0.42),
     zenith: mix("zenith", 0x6e6478, 0.4),
@@ -86,7 +82,7 @@ export function atmosphere(biome: Biome, hour: number): Atmosphere {
     fill: lerp(NIGHT.fill, day.fill, light),
     near: far * 0.13,
     far,
-    toSun: toSun.normalize().multiplyScalar(64),
+    toSun: new THREE.Vector3(x, y, z).multiplyScalar(64),
     stars: clamp(1 - light * 2.5, 0, 1) * (biome === "city" || biome === "swamp" ? 0.4 : 1),
   };
 }

@@ -1,6 +1,7 @@
 import { type GameMap, hasLineOfSight, isBehindHill } from "./map";
-import { aimDirection, type Vec3 } from "./math";
+import { aimDirection, distance2d, type Vec3 } from "./math";
 import type { Team } from "./protocol";
+import { STEALTH } from "./stealth";
 import { type Body, bodyPoints, eyePosition, Life, type LifeId, sightOrigin, TICK_RATE } from "./soldier";
 
 interface Watcher {
@@ -27,7 +28,11 @@ const CAMERA_BACK = 2.5;
 export class Sightings {
   private lastSeen: [Map<number, number>, Map<number, number>] = [new Map(), new Map()];
 
-  constructor(private readonly map: GameMap) {}
+  /** `hidden` tells who is hiding in foliage. */
+  constructor(
+    private readonly map: GameMap,
+    private readonly hidden: (id: number) => boolean,
+  ) {}
 
   reset(): void {
     this.lastSeen = [new Map(), new Map()];
@@ -44,7 +49,14 @@ export class Sightings {
       if ((tick + s.id) % CHECK_TICKS !== 0 || s.life !== Life.Active) continue;
       const team: Team = s.team === 0 ? 1 : 0;
       const targets = targetPoints(s.body);
-      const seen = soldiers.some((w) => w.team === team && w.life !== Life.Dead && this.watches(w, targets));
+      const hidden = this.hidden(s.id);
+      const seen = soldiers.some(
+        (w) =>
+          w.team === team &&
+          w.life !== Life.Dead &&
+          (!hidden || distance2d(w.body, s.body) <= STEALTH.reveal) &&
+          this.watches(w, targets),
+      );
       if (seen) this.lastSeen[team].set(s.id, tick);
     }
   }

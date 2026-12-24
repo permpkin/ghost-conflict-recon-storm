@@ -1,6 +1,7 @@
-import { clamp, distance2d } from "./math";
+import { type GameMap, hasLineOfSight } from "./map";
+import { clamp, distance2d, type Vec3 } from "./math";
 import { type AlertRow, type GameEvent, type RosterEntry, round, type Team } from "./protocol";
-import { type Body, Life, type LifeId, TICK_RATE } from "./soldier";
+import { type Body, eyePosition, Life, type LifeId, TICK_RATE } from "./soldier";
 
 /** Everything that decides how hard enemies are to shake off. Distances in metres, times in seconds. */
 export const ALERT = {
@@ -17,10 +18,10 @@ export const ALERT = {
   callTime: 8,
   callPause: 25,
   radioRange: 70,
-  /** Gunfire is heard this far away, or this close to where the bullet lands. */
+  /** Gunfire is heard this far away. A bullet landing this close is an attack, however far off the shooter is. */
   hearing: 48,
   nearMiss: 7,
-  /** Error in the direction of gunfire, per metre of distance. */
+  /** Error in where a noise came from, per metre of distance. */
   hearingError: 0.15,
 } as const;
 
@@ -28,6 +29,8 @@ export const ALERT = {
 const FRESH_TICKS = 0.5 * TICK_RATE;
 /** Automatic fire doesn't need a new guess for every round. */
 const REHEAR_TICKS = TICK_RATE;
+/** Share of its reach at which a noise still gets through walls. */
+const MUFFLED = 0.6;
 /** Running pace used to allow time for the way there. */
 const PACE = 4;
 /** Keeps guesses off the map edge, which AI can't walk on. */
@@ -68,7 +71,7 @@ export class Awareness {
 
   constructor(
     private readonly soldiers: readonly Member[],
-    private readonly mapSize: number,
+    private readonly map: GameMap,
     private readonly random: () => number,
     private readonly emit: (e: GameEvent) => void,
   ) {}
@@ -84,16 +87,30 @@ export class Awareness {
     this.startCall(s);
   }
 
-  /** Gunfire tells anyone in earshot, or near the impact, roughly where the shooter is. */
-  heard(team: Team, from: Place, impact: Place): void {
+  /**
+   * A noise tells everyone within `reach` roughly where it came from, and they go and check. With `impact`, it was
+   * a shot: whoever it lands near is under attack, so they hunt the shooter and may radio it in.
+   */
+  heard(team: Team, from: Vec3, reach: number, impact?: Place): void {
     for (const s of this.soldiers) {
       if (!canKnow(s) || s.team === team) continue;
       const range = distance2d(s.body, from);
-      if (range > ALERT.hearing && distance2d(s.body, impact) > ALERT.nearMiss) continue;
+      const attacked = impact !== undefined && distance2d(s.body, impact) <= ALERT.nearMiss;
+      if (range > reach && !attacked) continue;
       const known = this.alerts.get(s.id);
-      if (known && this.tick - known.at < REHEAR_TICKS) continue;
-      this.learn(s, this.guess(from, (range * ALERT.hearingError) / 2), this.tick, false);
+      if (known && this.tick - known.at < REHEAR_TICKS && (known.chase || !attacked)) continue;
+      // Walls and hills muffle everything quieter than a shot.
+      if (!impact && range > reach * MUFFLED && !hasLineOfSight(this.map, { ...from, y: from.y + 1 }, eyePosition(s.body))) continue;
+      this.learn(s, this.guess(from, (range * ALERT.hearingError) / 2), this.tick, attacked);
+      if (attacked) this.startCall(s);
     }
+  }
+
+  /** Send one enemy to a place, as if told over the radio. Anything newer they know wins. */
+  inform(s: Member, place: Place): void {
+    const known = this.alerts.get(s.id);
+    if (!canKnow(s) || (known && this.tick - known.at < REHEAR_TICKS)) return;
+    this.learn(s, this.guess(place, ALERT.radioError), this.tick, true);
   }
 
   /** Call when a soldier can no longer act. Stops a call that hasn't gone out. */
@@ -128,7 +145,7 @@ export class Awareness {
         round(a.x, 1),
         round(a.z, 1),
         round((this.tick - a.at) / TICK_RATE, 1),
-        a.chase ? 1 : 0,
+        this.tick - a.seenAt <= FRESH_TICKS ? 2 : a.chase ? 1 : 0,
         call === undefined ? null : round(call / TICK_RATE, 1),
       ];
     });
@@ -187,7 +204,7 @@ export class Awareness {
   private guess(p: Place, error: number): Place {
     const a = this.random() * Math.PI * 2;
     const r = Math.sqrt(this.random()) * error;
-    const edge = this.mapSize / 2 - MARGIN;
+    const edge = this.map.size / 2 - MARGIN;
     return { x: clamp(p.x + Math.cos(a) * r, -edge, edge), z: clamp(p.z + Math.sin(a) * r, -edge, edge) };
   }
 }
