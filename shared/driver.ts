@@ -22,6 +22,20 @@ export interface Traffic {
   pose: Pose;
 }
 
+/** Lead people on foot around parked vehicles and guns that were set up. */
+export function closeForWalkers(nav: NavGrid, cars: readonly Traffic[], guns: readonly Point[]): void {
+  nav.setParked(
+    [...cars.map((c) => c.pose), ...guns],
+    5,
+    (x, z) => cars.some((c) => outline(c.pose, c.kind, x, z, 0.42).gap < 0) || guns.some((g) => distance2d(g, { x, z }) < 0.7),
+  );
+}
+
+/** Lead a driver around other vehicles. */
+export function closeForDrivers(nav: NavGrid, others: readonly Traffic[]): void {
+  nav.setParked(others.map((o) => o.pose), 6, (x, z) => others.some((o) => outline(o.pose, o.kind, x, z).gap < DRIVE_ROOM));
+}
+
 /** An AI at the wheel. It steers by where the vehicle points now, so knocks and flat tyres get corrected. */
 export class Driver {
   /** At the end of a one-way route, or hopelessly stuck. */
@@ -139,7 +153,7 @@ export class Driver {
 
   private plan(pose: Pose, route: Route, others: readonly Traffic[], now: number): void {
     this.replanAt = now + 2;
-    this.nav.setParked(others.map((o) => o.pose), 6, (x, z) => others.some((o) => outline(o.pose, o.kind, x, z).gap < DRIVE_ROOM));
+    closeForDrivers(this.nav, others);
     const path = this.nav.findPath(pose, route.points[this.leg!.to]);
     if (path) this.path = path;
     // Something closed off this point, so carry on to the one after. A lone point is

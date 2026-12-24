@@ -46,6 +46,7 @@ import { Hud } from "./hud";
 import { DrivePredictor, quat } from "./driving";
 import { Menu } from "./menu";
 import { Connection, type JoinOptions } from "./net";
+import { GroundPaths } from "./ground-paths";
 import { SquadOrders } from "./orders";
 import { Predictor } from "./prediction";
 import { ALERT } from "../shared/awareness";
@@ -120,6 +121,7 @@ interface Stage {
   arsenal: ArsenalView;
   predictor: Predictor;
   driver: DrivePredictor;
+  paths: GroundPaths;
   orders: SquadOrders;
   signs: EnemySigns;
 }
@@ -136,6 +138,8 @@ function openStage(map: GameMap): Stage {
     console.error("Physics didn't load", error);
   });
   const effects = new Effects(scene);
+  const paths = new GroundPaths(scene, map);
+  scenery.listen((area) => paths.mapChanged(area));
   return {
     map,
     scene,
@@ -152,6 +156,7 @@ function openStage(map: GameMap): Stage {
     }),
     predictor: new Predictor(map, (id) => roster(id)?.role ?? "assault"),
     driver: new DrivePredictor(scenery),
+    paths,
     orders: new SquadOrders(scene, {
       map,
       net: () => net,
@@ -159,6 +164,7 @@ function openStage(map: GameMap): Stage {
       team: () => myTeam(),
       name: (id) => label(id),
       alert: () => sound.ping(),
+      paths,
     }),
     signs: new EnemySigns(map, {
       chatter: (at) => {
@@ -173,17 +179,18 @@ function openStage(map: GameMap): Stage {
 const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, orders, signs } = openStage(
+let { map, scene, sun, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, orders, signs } = openStage(
   buildMap(BUILT_IN[firstMap]()),
 );
 
 function changeMap(next: GameMap): void {
   clearViews();
   orders.reset();
+  paths.dispose();
   signs.reset();
   sceneryView.physics.dispose();
   disposeScene(scene);
-  ({ map, scene, sun, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, orders, signs } = openStage(next));
+  ({ map, scene, sun, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, orders, signs } = openStage(next));
 }
 
 // -- Network events ------------------------------------------------------------
@@ -608,7 +615,9 @@ function frame(now: number): void {
   updateEngine();
   updateHud(alive ? own : null, thrown);
   updateMeter(dt, alive ? own : null, car ? { driving: ride.seat === 0, speed: carViews[ride.id]?.speed ?? 0 } : null);
+  paths.begin(dt, predictor.obstacles.map((o, id) => ({ ...o, id })), predictor.guns);
   orders.update(camera, alive ? sightLine(own) : null, states);
+  paths.end();
   signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states);
   renderer.render(scene, camera);
 }

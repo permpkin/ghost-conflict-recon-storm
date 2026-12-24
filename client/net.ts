@@ -119,8 +119,12 @@ export class Connection {
     return this.latest?.phase ?? "playing";
   }
 
+  orderRow(soldier: number): OrderRow | undefined {
+    return this.latest?.orders.find((o) => o[0] === soldier);
+  }
+
   orderOf(soldier: number): Order {
-    const row: OrderRow | undefined = this.latest?.orders.find((o) => o[0] === soldier);
+    const row = this.orderRow(soldier);
     return row ? ORDERS[row[1]] : "follow";
   }
 

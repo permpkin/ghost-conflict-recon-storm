@@ -2,8 +2,9 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { type GameMap, raycastWorld, standingHeight } from "../shared/map";
 import { distance2d, pointAlong, type Vec3 } from "../shared/math";
-import type { Mark } from "../shared/protocol";
+import { type Mark, ORDERS } from "../shared/protocol";
 import { eyeHeight, Life } from "../shared/soldier";
+import type { GroundPaths } from "./ground-paths";
 import type { Connection } from "./net";
 import type { SoldierState } from "./soldier-view";
 
@@ -12,6 +13,8 @@ const HOLD_MS = 220;
 const MARK_RANGE = 160;
 /** How long the highlight stays over teammates after scrolling. */
 const SHOW_MS = 2500;
+/** A line to somewhere this close says nothing new. */
+const ARRIVED = 2.5;
 
 /** One color per place in the squad, shared by names, markers and squad cards. */
 const MATE_COLORS = ["#6ec6ff", "#ff9ac1", "#c9a2ff", "#f2f5f7"];
@@ -24,6 +27,7 @@ interface Links {
   team(): 0 | 1;
   name(id: number): string;
   alert(): void;
+  paths: GroundPaths;
 }
 
 /** Choosing who gets orders, and placing and drawing "Go here!" markers. */
@@ -151,12 +155,26 @@ export class SquadOrders {
       place("draft", this.aim, "draft", names, this.facing, hint);
     }
     for (const mark of net.marks) this.showMark(mark, net.you, place);
+    this.drawPaths(net, states);
     for (const [key, pin] of this.pins) {
       if (live.has(key)) continue;
       this.scene.remove(pin.group);
       this.pins.delete(key);
     }
     this.tags.show(tags, camera);
+  }
+
+  /** Lines from each teammate to where they are going, and to where the new marker would send them. */
+  private drawPaths(net: Connection, states: SoldierState[]): void {
+    for (const id of this.mates()) {
+      const s = states[id];
+      const row = net.orderRow(id);
+      if (!s || net.latest?.s[id]?.[10] !== 0) continue;
+      const draft = this.aim !== null && this.isPicked(id);
+      const to = draft ? this.aim : row?.[2] === net.you && ORDERS[row[1]] === "go" ? { x: row[3], z: row[4] } : null;
+      if (!to || distance2d(s, to) < ARRIVED) continue;
+      this.links.paths.draw(`mate${id}`, s, to, { color: mateColor(id), faint: draft });
+    }
   }
 
   /** From the spot toward whatever is under the reticle. */

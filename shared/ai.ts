@@ -1,4 +1,4 @@
-import { DRIVE_ROOM, Driver } from "./driver";
+import { closeForWalkers, DRIVE_ROOM, Driver } from "./driver";
 import { Dive, type DiveKind } from "./dive";
 import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
 import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } from "./grenade";
@@ -366,13 +366,7 @@ export class AiDirector {
     });
     // A new vehicle in the same place gets a new driver.
     for (const r of rows) if (r[11] === VehicleStatus.Gone) this.drivers.delete(r[0]);
-    const parked = this.cars.filter((c) => c.moved < 0.1);
-    this.nav.setParked(
-      [...parked.map((c) => c.pose), ...this.posts],
-      5,
-      (x, z) =>
-        parked.some((c) => outline(c.pose, c.kind, x, z, 0.42).gap < 0) || this.posts.some((p) => distance2d(p, { x, z }) < 0.7),
-    );
+    closeForWalkers(this.nav, this.cars.filter((c) => c.moved < 0.1), this.posts);
   }
 
   private brainOf(u: Unit): Brain {
