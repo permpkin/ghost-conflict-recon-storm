@@ -91,7 +91,7 @@ export interface Entries {
   vehicles: Spawn[];
 }
 
-/** Marked places, or good ones near the edge of the map for whatever isn't marked. */
+/** Marked places, or good ones around the squad for whatever isn't marked. */
 export function findEntries(map: GameMap): Entries {
   const start = waveStart(map);
   const marked = (by: "foot" | "vehicle") => map.entries.filter((e) => e.by === by).map(({ x, z }) => ({ x, z }));
@@ -107,6 +107,9 @@ export function findEntries(map: GameMap): Entries {
   };
 }
 
+/** Largest square that unmarked entries surround, in metres. On larger maps, waves would take minutes to arrive. */
+const FIELD = 240;
+
 /** Up to one place in each of twelve directions, on fairly level ground with `room` metres clear around it. */
 function edgePlaces(map: GameMap, nav: NavGrid, start: Point, room: number): Point[] {
   const reachable = nav.reachable(start);
@@ -120,13 +123,16 @@ function edgePlaces(map: GameMap, nav: NavGrid, start: Point, room: number): Poi
     });
   };
   const out: Point[] = [];
+  const half = Math.min(map.size, FIELD) / 2;
+  const slack = map.size / 2 - half;
+  const middle = { x: clamp(start.x, -slack, slack), z: clamp(start.z, -slack, slack) };
   for (let i = 0; i < 12; i++) {
     const a = (i * Math.PI) / 6;
     const [dx, dz] = [Math.sin(a), Math.cos(a)];
     const stretch = 1 / Math.max(Math.abs(dx), Math.abs(dz));
     for (let inset = 12; inset <= 32; inset += 4) {
-      const r = (map.size / 2 - inset) * stretch;
-      const p = { x: dx * r, z: dz * r };
+      const r = (half - inset) * stretch;
+      const p = { x: middle.x + dx * r, z: middle.z + dz * r };
       if (!fits(p)) continue;
       out.push(p);
       break;

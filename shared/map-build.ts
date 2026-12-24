@@ -1,6 +1,6 @@
 import { footprint, isBuilding, isFoliage, itemBoxes, type MapItem } from "./items";
 import { type Box, type Foliage, type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
-import { countEnemies, LIMITS, type MapFile, MAX_ENEMIES, samplesFor, unpackSamples, WHITE } from "./map-file";
+import { countEnemies, LIMITS, type MapFile, MAX_ENEMIES, MAX_ITEMS, samplesFor, unpackSamples, WHITE } from "./map-file";
 import { clamp, lerp, type Vec3 } from "./math";
 import { DRIVE_ROOM } from "./driver";
 import { NavGrid } from "./nav";
@@ -98,7 +98,7 @@ function levelBuildings(map: GameMap, buildings: readonly MapItem[]): void {
 
 /** Setup steps a map may cost. The largest built-in map needs under half of this. */
 const MAX_COST = 14_000_000;
-/** Not counting windows. */
+/** Solids on a map of up to 240 m, not counting windows. Larger ones may have as many more as they may have objects. */
 const MAX_BOXES = 2500;
 /** Soldiers and vehicles stay this far from the edge. */
 const MARGIN = 8;
@@ -110,7 +110,7 @@ const covers = (b: Box, x: number, z: number, room: number) =>
 export function mapProblems(file: MapFile): string[] {
   const map = buildMap(file);
   const tooMuch = "There are too many buildings or walls, or too many on the same spot";
-  if (map.boxes.filter((b) => b.kind !== "glass").length > MAX_BOXES || sceneryCost(map.boxes, MAX_COST) > MAX_COST) return [tooMuch];
+  if (map.boxes.filter((b) => b.kind !== "glass").length > MAX_BOXES * (MAX_ITEMS[file.size] / MAX_ITEMS[240]) || sceneryCost(map.boxes, MAX_COST) > MAX_COST) return [tooMuch];
 
   const out: string[] = [];
   const enemies = countEnemies(file);
@@ -149,8 +149,12 @@ export function mapProblems(file: MapFile): string[] {
     if (waterDepth(map, c.x, c.z) > MAX_WADE / 2) out.push(`Supply crate ${i + 1} is in deep water`);
   });
 
+  // Laying out a grid takes far longer than searching it, so each kind is made once.
+  const grids: Partial<Record<"foot" | "vehicle", NavGrid>> = {};
+  const reachFrom = (by: "foot" | "vehicle", from: { x: number; z: number }) =>
+    (grids[by] ??= new NavGrid(map, by === "foot" ? undefined : DRIVE_ROOM)).reachable(from);
   if (starts[0]) {
-    const reachable = new NavGrid(map).reachable(file.spawns[0]);
+    const reachable = reachFrom("foot", file.spawns[0]);
     const cutOff = "can't be reached on foot from the team 1 start";
     if (starts[1] && !reachable(file.spawns[1])) out.push(`The team 2 start ${cutOff}`);
     file.zones.forEach((z, i) => {
@@ -166,7 +170,7 @@ export function mapProblems(file: MapFile): string[] {
 
   if (standsFit && starts[0]) {
     const start = waveStart(map);
-    const ways = { foot: new NavGrid(map).reachable(start), vehicle: new NavGrid(map, DRIVE_ROOM).reachable(start) };
+    const ways = { foot: reachFrom("foot", start), vehicle: reachFrom("vehicle", start) };
     file.entries.forEach((e, i) => {
       if (!entriesFit[i]) return;
       const gap = Math.hypot(e.x - start.x, e.z - start.z);
@@ -175,14 +179,14 @@ export function mapProblems(file: MapFile): string[] {
     });
   }
 
-  const cutOff = (from: { x: number; z: number }, route: number | undefined, room: number | undefined, who: string) => {
+  const cutOff = (from: { x: number; z: number }, route: number | undefined, by: "foot" | "vehicle", who: string) => {
     if (route === undefined) return;
-    const reachable = new NavGrid(map, room).reachable(from);
+    const reachable = reachFrom(by, from);
     const at = file.routes[route].points.findIndex((p) => !reachable(p));
     if (at >= 0) out.push(`${who} can't get to point ${at + 1} of route ${route + 1}`);
   };
-  file.zones.forEach((z, i) => cutOff(z, z.route, undefined, `Enemy zone ${i + 1}`));
-  file.guards.forEach((g, i) => cutOff(g, g.route, undefined, `Enemy spawn point ${i + 1}`));
-  file.vehicles.forEach((v, i) => cutOff(v, v.crew ? v.route : undefined, DRIVE_ROOM, `Vehicle ${i + 1} (${v.kind})`));
+  file.zones.forEach((z, i) => cutOff(z, z.route, "foot", `Enemy zone ${i + 1}`));
+  file.guards.forEach((g, i) => cutOff(g, g.route, "foot", `Enemy spawn point ${i + 1}`));
+  file.vehicles.forEach((v, i) => cutOff(v, v.crew ? v.route : undefined, "vehicle", `Vehicle ${i + 1} (${v.kind})`));
   return [...new Set(out)];
 }

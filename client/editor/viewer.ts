@@ -24,7 +24,6 @@ export class Viewer {
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.maxPolarAngle = 1.5;
     this.controls.minDistance = 6;
-    this.controls.maxDistance = 260;
     this.controls.addEventListener("change", () => this.draw());
     new ResizeObserver(() => this.draw()).observe(canvas);
   }
@@ -39,18 +38,20 @@ export class Viewer {
 
   show(map: GameMap): void {
     this.clear();
-    const { scene, sun } = buildScene(map);
-    const view = new SceneryView(scene, new Scenery(map));
+    const { scene, sun, zones } = buildScene(map);
+    const view = new SceneryView(scene, zones, new Scenery(map));
     // The game's fog would hide the ground from up here.
     const fog = scene.fog as THREE.Fog;
     fog.near *= 4;
     fog.far *= 4;
     // Shadows only cover the area around a player in the game. Here they cover more, less sharply.
     const c = sun.shadow.camera;
+    const spread = Math.max(1, map.size / 240);
+    this.controls.maxDistance = 260 * spread;
     c.left = c.bottom = -map.size * 0.6;
     c.right = c.top = map.size * 0.6;
-    c.near = -200;
-    c.far = 300;
+    c.near = -200 * spread;
+    c.far = 300 * spread;
     sun.shadow.mapSize.setScalar(2048);
     moveSun(sun, 0, terrainHeight(map, 0, 0), 0);
     map.vehicles.forEach((v) => {
@@ -60,7 +61,7 @@ export class Viewer {
       car.group.quaternion.set(q.x, q.y, q.z, q.w);
       scene.add(car.group);
     });
-    addCrates(scene, map);
+    addCrates(zones, map);
     this.stage = { scene, sun, view };
     this.draw();
   }

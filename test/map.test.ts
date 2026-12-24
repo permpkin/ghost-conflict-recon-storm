@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { ITEM_KINDS, isBuilding, ITEMS, type MapItem, usualItem } from "../shared/items";
 import { terrainHeight, waterDepth } from "../shared/map";
 import { buildMap, mapProblems } from "../shared/map-build";
-import { LIMITS, type MapFile, parseMapFile, WHITE } from "../shared/map-file";
-import { dab, resample } from "../client/editor/brush";
+import { type MapFile, MAX_ITEMS, parseMapFile, WHITE } from "../shared/map-file";
+import { dab, reframe, reframeLevels } from "../client/editor/brush";
 import { BUILT_IN, BUILT_IN_IDS } from "../shared/maps";
 import { sketch } from "../shared/maps/sketch";
 import { seededRandom } from "../shared/math";
@@ -84,7 +84,7 @@ describe("map files", () => {
       ["item size", { ...good, items: [{ ...item, w: 400 }] }],
       ["item place", { ...good, items: [{ ...item, x: 61 }] }],
       ["half a storey", { ...good, items: [{ ...usualItem("block", 0, 0), h: 2.5 }] }],
-      ["too many items", { ...good, items: Array(LIMITS.items + 1).fill(item) }],
+      ["too many items", { ...good, items: Array(MAX_ITEMS[120] + 1).fill(item) }],
       ["zone count", { ...good, zones: [{ x: 0, z: 0, radius: 5, count: 1.5 }] }],
       ["vehicle", { ...good, vehicles: [{ kind: "tank", x: 0, z: 0, yaw: 0, team: 0 }] }],
     ];
@@ -113,8 +113,8 @@ describe("map files", () => {
   });
 
   it("refuses walls piled up to stall the server, quickly", () => {
-    const items: MapItem[] = Array.from({ length: LIMITS.items }, () => ({ ...usualItem("block", 0, 0), w: 22, d: 18, h: 4 }));
-    const walls: MapItem[] = Array.from({ length: LIMITS.items }, () => ({ ...usualItem("wall", 0, 0), w: 40, h: 4 }));
+    const items: MapItem[] = Array.from({ length: MAX_ITEMS[120] }, () => ({ ...usualItem("block", 0, 0), w: 22, d: 18, h: 4 }));
+    const walls: MapItem[] = Array.from({ length: MAX_ITEMS[120] }, () => ({ ...usualItem("wall", 0, 0), w: 40, h: 4 }));
     for (const pile of [items, walls]) {
       const start = performance.now();
       expect(mapProblems(plain({ items: pile }))[0]).toMatch(/too many/);
@@ -190,9 +190,12 @@ describe("terrain brushes", () => {
     expect(map[0]).toBeLessThan(600);
   });
 
-  it("keep their shape when the map is resized", () => {
+  it("keep the ground in place when the map is resized, and level out new land", () => {
     const ramp = Uint16Array.from({ length: 61 * 61 }, (_, i) => (i % 61) * 1000);
-    const big = resample(ramp, 61, 121);
-    expect([big[0], big[60], big[120], big[121 * 121 - 1]]).toEqual([0, 30000, 60000, 60000]);
+    const big = reframeLevels(ramp, 61, 121, 20);
+    const row = 60 * 121;
+    expect([30, 60, 90].map((x) => big[row + x])).toEqual([0, 30000, 60000]);
+    expect([big[row], big[row + 120], big[0]]).toEqual([30000, 30000, 30000]);
+    expect([...reframe(big, 121, 61)]).toEqual([...ramp]);
   });
 });

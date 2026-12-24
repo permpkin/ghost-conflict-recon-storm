@@ -2,6 +2,7 @@ import { MAX_WADE } from "../../shared/map";
 import { WHITE } from "../../shared/map-file";
 import { clamp, lerp } from "../../shared/math";
 import { splitMix, type Surface, SURFACES } from "../../shared/surface";
+import type { Area } from "../../shared/scenery";
 import type { MapDocument } from "./document";
 
 type Rgb = readonly [number, number, number];
@@ -64,29 +65,65 @@ const DEPTH_COLOURS = Uint32Array.from({ length: 33 }, (_, i) => {
   return ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;
 });
 
+/** Side of a sheet, in samples. */
+const SHEET = 30;
+
+/** A block of samples, both ends included. */
+interface Block {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+}
+
+/** The lines of one square of the map. Kept apart, so that shaping the ground redraws only those it touches. */
+interface Sheet {
+  thin: Path2D;
+  bold: Path2D;
+  shore: Path2D;
+  labels: Label[];
+}
+
 /** The ground as a topographic map: tinted by height, shaded from the north-west, with contour lines and water. */
 export class Topo {
   private readonly picture = document.createElement("canvas");
-  private thin = new Path2D();
-  private bold = new Path2D();
-  private shore = new Path2D();
   private readonly pools = document.createElement("canvas");
-  private labels: Label[] = [];
+  private sheets: Sheet[] = [];
+  private heights = new Float32Array();
 
-  /** Survey the ground again after it or the water changed. */
-  update({ samples: n, levels, ground, body }: MapDocument): void {
-    const heights = Float32Array.from(levels, (v) => (v / WHITE) * body.relief);
-    this.colour(heights, ground, n, body.relief);
-    this.flood(heights, n, body.water);
-    this.trace(heights, n, body.size, contourGap(body.relief), body.water);
+  /** Survey the ground again after it or the water changed. With an `area` in metres, only the ground there did. */
+  update({ samples: n, levels, ground, body }: MapDocument, area?: Area): void {
+    const last = n - 1;
+    const cell = body.size / last;
+    const sample = (v: number) => (v + body.size / 2) / cell;
+    // Slopes are shaded by the samples to either side.
+    const from = (v: number) => clamp(Math.floor(sample(v)) - 1, 0, last);
+    const to = (v: number) => clamp(Math.ceil(sample(v)) + 1, 0, last);
+    const whole = !area || this.picture.width !== n;
+    const block = whole
+      ? { x0: 0, x1: last, z0: 0, z1: last }
+      : { x0: from(area.minX), x1: to(area.maxX), z0: from(area.minZ), z1: to(area.maxZ) };
+    if (whole) {
+      this.heights = new Float32Array(n * n);
+      this.picture.width = this.picture.height = n;
+      this.pools.width = this.pools.height = last * FINE;
+      this.sheets = [];
+    }
+    for (let z = block.z0; z <= block.z1; z++) {
+      for (let i = z * n + block.x0; i <= z * n + block.x1; i++) this.heights[i] = (levels[i] / WHITE) * body.relief;
+    }
+    this.colour(block, ground, n, body.relief);
+    if (body.water !== null) this.flood(block, n, body.water);
+    this.trace(block, n, body.size, contourGap(body.relief), body.water);
   }
 
-  private colour(heights: Float32Array, ground: Uint16Array, n: number, relief: number): void {
-    this.picture.width = this.picture.height = n;
+  private colour({ x0, x1, z0, z1 }: Block, ground: Uint16Array, n: number, relief: number): void {
+    const { heights } = this;
     const g = this.picture.getContext("2d")!;
-    const image = g.createImageData(n, n);
-    for (let z = 0; z < n; z++) {
-      for (let x = 0; x < n; x++) {
+    const image = g.createImageData(x1 - x0 + 1, z1 - z0 + 1);
+    let out = 0;
+    for (let z = z0; z <= z1; z++) {
+      for (let x = x0; x <= x1; x++, out += 4) {
         const i = z * n + x;
         const [left, right] = [heights[z * n + Math.max(0, x - 1)], heights[z * n + Math.min(n - 1, x + 1)]];
         const [up, down] = [heights[Math.max(0, z - 1) * n + x], heights[Math.min(n - 1, z + 1) * n + x]];
@@ -95,45 +132,56 @@ export class Topo {
         const { under, over, cover } = splitMix(ground[i]);
         const coat = (id: number, c: number) => (id === 0 ? bare[c] : lerp(bare[c], SURFACE_LOOK[SURFACES[id - 1]].colour[c], PAINT));
         for (let c = 0; c < 3; c++) {
-          image.data[i * 4 + c] = shade * (ground[i] === 0 ? bare[c] : lerp(coat(under, c), coat(over, c), cover / 255));
+          image.data[out + c] = shade * (ground[i] === 0 ? bare[c] : lerp(coat(under, c), coat(over, c), cover / 255));
         }
-        image.data[i * 4 + 3] = 255;
+        image.data[out + 3] = 255;
       }
     }
-    g.putImageData(image, 0, 0);
+    g.putImageData(image, x0, z0);
   }
 
-  private flood(heights: Float32Array, n: number, water: number | null): void {
-    const side = (n - 1) * FINE;
-    this.pools.width = this.pools.height = side;
-    if (water === null) return;
+  private flood({ x0, x1, z0, z1 }: Block, n: number, water: number): void {
+    const { heights } = this;
+    const [width, height] = [(x1 - x0) * FINE, (z1 - z0) * FINE];
     const g = this.pools.getContext("2d")!;
-    const image = g.createImageData(side, side);
+    const image = g.createImageData(width, height);
     const pixels = new Uint32Array(image.data.buffer);
     const wade = DEPTH_COLOURS.length - 1;
-    for (let pz = 0; pz < side; pz++) {
-      const iz = Math.floor(pz / FINE);
-      const fz = (pz + 0.5) / FINE - iz;
-      for (let px = 0; px < side; px++) {
-        const ix = Math.floor(px / FINE);
-        const fx = (px + 0.5) / FINE - ix;
+    for (let pz = 0; pz < height; pz++) {
+      const iz = z0 + Math.floor(pz / FINE);
+      const fz = (pz + 0.5) / FINE - (iz - z0);
+      for (let px = 0; px < width; px++) {
+        const ix = x0 + Math.floor(px / FINE);
+        const fx = (px + 0.5) / FINE - (ix - x0);
         const i = iz * n + ix;
         const [h10, h01] = [heights[i + 1], heights[i + n]];
         // The same two triangles that the game walks on.
         const h = fx + fz < 1
           ? heights[i] + (h10 - heights[i]) * fx + (h01 - heights[i]) * fz
           : heights[i + n + 1] + (h01 - heights[i + n + 1]) * (1 - fx) + (h10 - heights[i + n + 1]) * (1 - fz);
-        if (h < water) pixels[pz * side + px] = DEPTH_COLOURS[Math.min(wade, Math.floor(((water - h) / MAX_WADE) * wade))];
+        if (h < water) pixels[pz * width + px] = DEPTH_COLOURS[Math.min(wade, Math.floor(((water - h) / MAX_WADE) * wade))];
       }
     }
-    g.putImageData(image, 0, 0);
+    g.putImageData(image, x0 * FINE, z0 * FINE);
   }
 
-  private trace(heights: Float32Array, n: number, size: number, gap: number, water: number | null): void {
-    this.thin = new Path2D();
-    this.bold = new Path2D();
-    this.shore = new Path2D();
-    this.labels = [];
+  /** Draw the lines of every sheet that the block touches. */
+  private trace(block: Block, n: number, size: number, gap: number, water: number | null): void {
+    const perSide = Math.ceil((n - 1) / SHEET);
+    const sheetAt = (i: number) => Math.min(perSide - 1, Math.floor(i / SHEET));
+    for (let z = sheetAt(block.z0); z <= sheetAt(block.z1); z++) {
+      for (let x = sheetAt(block.x0); x <= sheetAt(block.x1); x++) {
+        const sheet: Sheet = { thin: new Path2D(), bold: new Path2D(), shore: new Path2D(), labels: [] };
+        this.sheets[z * perSide + x] = sheet;
+        this.traceSheet(sheet, x * SHEET, z * SHEET, n, size, gap, water);
+      }
+    }
+  }
+
+  private traceSheet(sheet: Sheet, x0: number, z0: number, n: number, size: number, gap: number, water: number | null): void {
+    const { heights } = this;
+    // Includes the labels of this sheet as they are added.
+    const near = this.sheets.flatMap((s) => s.labels);
     const cell = size / (n - 1);
     const place = (i: number) => i * cell - size / 2;
 
@@ -145,22 +193,24 @@ export class Topo {
         const isBold = k % BOLD_EVERY === 0;
         if (crowded && !isBold) continue;
         const [a, b] = crossing(tri, k * gap);
-        const path = isBold ? this.bold : this.thin;
+        const path = isBold ? sheet.bold : sheet.thin;
         path.moveTo(a.x, a.z);
         path.lineTo(b.x, b.z);
         if (!isBold) continue;
         const [x, z] = [(a.x + b.x) / 2, (a.z + b.z) / 2];
         if (Math.hypot(b.x - a.x, b.z - a.z) < cell / 2 || Math.max(Math.abs(x), Math.abs(z)) > size / 2 - 4) continue;
-        if (this.labels.some((l) => Math.hypot(l.x - x, l.z - z) < LABEL_GAP)) continue;
+        if (near.some((l) => Math.hypot(l.x - x, l.z - z) < LABEL_GAP)) continue;
         const turn = Math.atan2(b.z - a.z, b.x - a.x);
         // Never upside down.
         const angle = Math.abs(turn) > Math.PI / 2 ? turn + Math.PI : turn;
-        this.labels.push({ x, z, angle, text: String(Math.round(k * gap * 10) / 10) });
+        const label = { x, z, angle, text: String(Math.round(k * gap * 10) / 10) };
+        sheet.labels.push(label);
+        near.push(label);
       }
     };
 
-    for (let iz = 0; iz < n - 1; iz++) {
-      for (let ix = 0; ix < n - 1; ix++) {
+    for (let iz = z0; iz < Math.min(n - 1, z0 + SHEET); iz++) {
+      for (let ix = x0; ix < Math.min(n - 1, x0 + SHEET); ix++) {
         const i = iz * n + ix;
         const lo = Math.min(heights[i], heights[i + 1], heights[i + n], heights[i + n + 1]);
         const hi = Math.max(heights[i], heights[i + 1], heights[i + n], heights[i + n + 1]);
@@ -174,8 +224,8 @@ export class Topo {
           if (!shored) continue;
           const [from, to] = crossing(tri, water);
           if (!to) continue;
-          this.shore.moveTo(from.x, from.z);
-          this.shore.lineTo(to.x, to.z);
+          sheet.shore.moveTo(from.x, from.z);
+          sheet.shore.lineTo(to.x, to.z);
         }
       }
     }
@@ -186,21 +236,21 @@ export class Topo {
     // Each sample is the middle of a two-metre pixel.
     g.drawImage(this.picture, -size / 2 - 1, -size / 2 - 1, size + 2, size + 2);
     g.drawImage(this.pools, -size / 2, -size / 2, size, size);
-    const line = (path: Path2D, color: string, width: number) => {
+    const line = (path: "thin" | "bold" | "shore", color: string, width: number) => {
       g.strokeStyle = color;
       g.lineWidth = width * px;
-      g.stroke(path);
+      for (const sheet of this.sheets) g.stroke(sheet[path]);
     };
-    line(this.thin, LINE, 0.8);
-    line(this.bold, BOLD, 1.5);
-    line(this.shore, SHORE, 2);
+    line("thin", LINE, 0.8);
+    line("bold", BOLD, 1.5);
+    line("shore", SHORE, 2);
     g.font = `600 ${11 * px}px "Bahnschrift", "Arial Narrow", sans-serif`;
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.lineWidth = 3 * px;
     g.strokeStyle = "rgb(240 230 205 / 0.8)";
     g.fillStyle = "#54301a";
-    for (const { x, z, angle, text } of this.labels) {
+    for (const { x, z, angle, text } of this.sheets.flatMap((s) => s.labels)) {
       g.save();
       g.translate(x, z);
       g.rotate(angle);

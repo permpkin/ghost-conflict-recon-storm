@@ -4,7 +4,7 @@ import type { EnemyZone, Guard, Route, Spawn, VehicleSpawn, WaveEntry } from "..
 import { LIMITS, type MapFile, type MapSize, packSamples, samplesFor, unpackSamples, WHITE } from "../../shared/map-file";
 import { rimAt, sketch } from "../../shared/maps/sketch";
 import { clamp } from "../../shared/math";
-import { nearest, resample } from "./brush";
+import { reframe, reframeLevels } from "./brush";
 
 export type Lists = "items" | "zones" | "guards" | "spawns" | "vehicles" | "stands" | "entries";
 /** One placed thing, or one point of a route. */
@@ -20,6 +20,10 @@ interface State {
 }
 
 const HISTORY = 60;
+/** Metres over which land added around a map evens out. */
+const NEW_LAND = 40;
+/** Room for a squad between its start and the edge of the map. */
+const EDGE_ROOM = 12;
 const VEHICLE_SIZE = { jeep: [1, 2], truck: [1.4, 3.5] } as const;
 export const round = (v: number, digits = 2) => Number(v.toFixed(digits));
 
@@ -112,19 +116,35 @@ export class MapDocument {
 
   metresAt = (x: number, z: number) => (this.levelAt(x, z) / WHITE) * this.body.relief;
 
-  resize(size: MapSize): void {
-    const scale = size / this.body.size;
+  /**
+   * Add land around the map, or cut some off all round. Everything keeps its place, since moving buildings and walls
+   * apart would break up what they form. New land is unpainted. Returns how many things lay on the land cut off and are gone.
+   */
+  resize(size: MapSize): number {
     const [from, to] = [this.samples, samplesFor(size)];
-    this.levels = resample(this.levels, from, to);
-    this.ground = nearest(this.ground, from, to);
+    this.levels = reframeLevels(this.levels, from, to, NEW_LAND / 2);
+    this.ground = reframe(this.ground, from, to);
     this.body.size = size;
-    const { items, zones, guards, spawns, vehicles, routes, stands, entries } = this.body;
-    for (const list of [items, zones, guards, spawns, vehicles, stands, entries, ...routes.map((r) => r.points)]) {
-      for (const o of list) {
-        o.x = round(o.x * scale);
-        o.z = round(o.z * scale);
-      }
+    const { body } = this;
+    let lost = 0;
+    const inside = <T extends { x: number; z: number }>(list: T[]): T[] => {
+      const kept = list.filter((o) => Math.max(Math.abs(o.x), Math.abs(o.z)) <= size / 2);
+      lost += list.length - kept.length;
+      return kept;
+    };
+    body.items = inside(body.items);
+    body.zones = inside(body.zones);
+    body.guards = inside(body.guards);
+    body.vehicles = inside(body.vehicles);
+    body.stands = inside(body.stands);
+    body.entries = inside(body.entries);
+    // Both teams need a start, and travellers refer to routes by number, so these move in from the edge.
+    const edge = size / 2 - EDGE_ROOM;
+    for (const o of [...body.spawns, ...body.routes.flatMap((r) => r.points)]) {
+      o.x = clamp(o.x, -edge, edge);
+      o.z = clamp(o.z, -edge, edge);
     }
+    return lost;
   }
 
   // -- Objects -----------------------------------------------------------------

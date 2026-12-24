@@ -1,6 +1,7 @@
 import type { CoverSolid } from "./cover";
 import { type GameMap, MAX_WADE, standingHeight, STEP_HEIGHT, terrainHeight, waterDepth } from "./map";
 import type { Vec3 } from "./math";
+import { solidsAround } from "./solids";
 
 /** Highest and deepest thing a soldier gets over in one go. */
 export const VAULT_TOP = 1.3;
@@ -41,7 +42,7 @@ export function findVault(
 
   const lane: { from: number; to: number; low: number; high: number }[] = [];
   const furthest = reach + VAULT_DEPTH + LANDING + RADIUS;
-  for (const b of map.boxes) {
+  for (const b of solidsAround(map, at.x, at.z, furthest)) {
     const [far, wide, hf, hw] = alongX ? [(b.x - at.x) * sign, b.z - at.z, b.hx, b.hz] : [(b.z - at.z) * sign, b.x - at.x, b.hz, b.hx];
     if (Math.abs(wide) >= hw + HALF_WIDTH || far + hf <= 0 || far - hf > furthest || b.y + b.hy <= at.y + STEP_HEIGHT) continue;
     lane.push({ from: far - hf, to: far + hf, low: b.y - b.hy, high: b.y + b.hy });
@@ -80,7 +81,7 @@ function isInside(v: CoverSolid, x: number, z: number): boolean {
 export function isOver(map: GameMap, b: { x: number; y: number; z: number; vx: number; vz: number }, top: number, floor: number): boolean {
   const speed = Math.hypot(b.vx, b.vz) || 1;
   const [x, z] = [b.x + (b.vx / speed) * 0.3, b.z + (b.vz / speed) * 0.3];
-  return map.boxes.some((s) => {
+  return solidsAround(map, b.x, b.z, 0.5).some((s) => {
     if (s.y + s.hy > top + 0.02 || s.y + s.hy < floor + STEP_HEIGHT) return false;
     const under = (px: number, pz: number) => Math.abs(px - s.x) < s.hx + 0.05 && Math.abs(pz - s.z) < s.hz + 0.05;
     return under(b.x, b.z) || under(x, z);

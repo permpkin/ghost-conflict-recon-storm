@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Box, BoxKind, Look, TreeKind } from "../shared/map";
 import { seededRandom } from "../shared/math";
 import type { GameEvent } from "../shared/protocol";
+import { solidsAround } from "../shared/solids";
 import { type Break, cellBox, cellIndex, FOOTING, gapTo, hasFooting, type Piece, type Scenery, withFooting } from "../shared/scenery";
 import { Life } from "../shared/soldier";
 import { Debris } from "./debris";
@@ -11,6 +12,7 @@ import { glassMaterial } from "./glass";
 import type { SoldierState } from "./soldier-view";
 import type { CarState } from "./vehicle-view";
 import { Rocker, TreeSway } from "./sway";
+import type { Zones } from "./zones";
 import {
   barkTexture,
   barrelTexture,
@@ -88,11 +90,13 @@ export class SceneryView {
   private readonly ruins = new Map<number, THREE.Group>();
   private readonly loose = new Map<number, LooseThing>();
   private readonly leaves = new Map<TreeKind, THREE.MeshLambertMaterial>();
-  private readonly touching = new Set<string>();
+  /** What each soldier is pushing against, by piece. */
+  private readonly touching: Set<number>[] = [];
   private last: { x: number; z: number }[] = [];
 
   constructor(
-    private readonly scene: THREE.Scene,
+    scene: THREE.Scene,
+    private readonly zones: Zones,
     private readonly scenery: Scenery,
   ) {
     const lambert = (map: THREE.Texture, flatShading = false) => new THREE.MeshLambertMaterial({ map, flatShading });
@@ -133,18 +137,21 @@ export class SceneryView {
   }
 
   private buildStatic(): void {
-    const parts = new Map<THREE.Material, { piece: Piece; geometry: THREE.BufferGeometry }[]>();
+    type Part = { piece: Piece; geometry: THREE.BufferGeometry };
+    const parts = new Map<string, { material: THREE.Material; zone: number; list: Part[] }>();
     const random = seededRandom(4);
     for (const piece of this.scenery.pieces) {
       const { whole } = piece;
       if (LOOSE.has(whole.kind) || whole.kind === "supply") continue;
       const geometry = whole.kind === "rock" ? boulder(whole, random) : boxGeometry(hasFooting(piece) ? withFooting(whole) : whole, whole);
       const material = this.materialOf(whole);
-      const list = parts.get(material);
-      if (list) list.push({ piece, geometry });
-      else parts.set(material, [{ piece, geometry }]);
+      const zone = this.zones.indexAt(whole.x, whole.z);
+      const key = `${zone},${material.id}`;
+      const part = parts.get(key) ?? { material, zone, list: [] };
+      parts.set(key, part);
+      part.list.push({ piece, geometry });
     }
-    for (const [material, list] of parts) {
+    for (const { material, zone, list } of parts.values()) {
       const mesh = new THREE.Mesh(mergeGeometries(list.map((p) => p.geometry)), material);
       mesh.castShadow = mesh.receiveShadow = material !== this.materials.glass;
       let start = 0;
@@ -154,7 +161,7 @@ export class SceneryView {
         start += count;
       }
       this.intact.set(mesh, Uint32Array.from(mesh.geometry.index!.array));
-      this.scene.add(mesh);
+      this.zones.addMesh(zone, mesh);
     }
   }
 
@@ -162,7 +169,8 @@ export class SceneryView {
     const b = piece.whole;
     const root = new THREE.Group();
     root.position.set(b.x, b.y - b.hy, b.z);
-    this.scene.add(root);
+    // Crowns are wider than what they stand on, and lean.
+    this.zones.add(root, b, b.kind === "trunk" ? b.hy * 2 : Math.max(b.hx, b.hz) + 1);
     const kind = b.kind as LooseKind;
     this.loose.set(piece.id, { piece, kind, root, motion: motionFor(b, true), mesh: null, crown: null });
   }
@@ -196,7 +204,7 @@ export class SceneryView {
     if (whole || p.boxes.length === 0) return;
     const ruin = this.ruin(p);
     this.ruins.set(p.id, ruin);
-    this.scene.add(ruin);
+    this.zones.add(ruin, p.whole, Math.max(p.whole.hx, p.whole.hz) + 0.5);
   }
 
   /** What is left of a wall. Cells next to a hole are drawn brick by brick, with some knocked out. */
@@ -427,18 +435,21 @@ export class SceneryView {
       const speed = Math.hypot(vx, vz);
       this.last[i] = { x: s.x, z: s.z };
       if (s.life !== Life.Active || speed > 12) return;
-      for (const t of this.loose.values()) {
+      const before = this.touching[i];
+      const now = (this.touching[i] = new Set<number>());
+      for (const { piece } of solidsAround(this.scenery.map, s.x, s.z, 0.42)) {
+        const t = piece === undefined ? undefined : this.loose.get(piece);
+        if (!t || now.has(t.piece.id)) continue;
         const b = t.piece.whole;
         const [dx, dz] = [b.x - s.x, b.z - s.z];
-        const key = `${i}:${t.piece.id}`;
-        const near = Math.abs(dx) < b.hx + 0.42 && Math.abs(dz) < b.hz + 0.42;
-        if (!near) {
-          this.touching.delete(key);
+        if (Math.abs(dx) >= b.hx + 0.42 || Math.abs(dz) >= b.hz + 0.42) continue;
+        if (before?.has(t.piece.id)) {
+          now.add(t.piece.id);
           continue;
         }
         const into = vx * Math.sign(dx) * (Math.abs(dx) > b.hx ? 1 : 0) + vz * Math.sign(dz) * (Math.abs(dz) > b.hz ? 1 : 0);
-        if (into < 0.4 || this.touching.has(key)) continue;
-        this.touching.add(key);
+        if (into < 0.4) continue;
+        now.add(t.piece.id);
         this.nudge(t.piece.id, s.y + 1.1 - t.root.position.y, vx, vz, speed, BUMP);
       }
     });

@@ -83,6 +83,7 @@ import {
   WEAPON_RANGE,
   ZONE_DAMAGE,
 } from "./soldier";
+import { solidsAround } from "./solids";
 import { type Pose, seatPoint, type VehicleState } from "./vehicle";
 import { type Entries, findEntries, WAVE_VEHICLES, WaveDirector, waveStart, WAVES } from "./waves";
 
@@ -859,7 +860,7 @@ export class World {
       const r = Math.sqrt(this.random()) * radius;
       const x = cx + Math.cos(a) * r;
       const z = cz + Math.sin(a) * r;
-      const blocked = this.map.boxes.some(
+      const blocked = solidsAround(this.map, x, z, 0.6).some(
         (b) => b.kind !== "roof" && Math.abs(x - b.x) < b.hx + 0.6 && Math.abs(z - b.z) < b.hz + 0.6,
       );
       const edge = this.map.size / 2 - MARK_MARGIN;

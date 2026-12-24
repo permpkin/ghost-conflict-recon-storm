@@ -3,6 +3,7 @@ import type { Route, WaveEntry } from "../../shared/map";
 import { clamp, headingTo } from "../../shared/math";
 import { SQUAD_SPACING } from "../../shared/soldier";
 import { joinRoute } from "../../shared/route";
+import type { Area } from "../../shared/scenery";
 import type { MapDocument, Ref } from "./document";
 import { Topo } from "./topo";
 
@@ -41,6 +42,8 @@ export class Artboard {
   private readonly ground = layer();
   private readonly things = layer();
   private readonly stale = { survey: true, ground: true, things: true };
+  /** Where the ground changed since the last survey, or everywhere. */
+  private changed: Area | undefined;
   private view = "";
   private zoom = 1;
   private readonly centre = { x: 0, z: 0 };
@@ -79,7 +82,7 @@ export class Artboard {
 
   zoomAt(e: WheelEvent): void {
     const before = this.toMap(e);
-    this.zoom = clamp(this.zoom * Math.exp(-e.deltaY * 0.0015), 1, 10);
+    this.zoom = clamp(this.zoom * Math.exp(-e.deltaY * 0.0015), 1, Math.max(10, this.doc.body.size / 18));
     const after = this.toMap(e);
     this.pan(before.x - after.x, before.z - after.z);
   }
@@ -89,9 +92,12 @@ export class Artboard {
     this.centre.x = this.centre.z = 0;
   }
 
-  /** The terrain or water changed. */
-  groundChanged(): void {
-    this.stale.survey = this.stale.ground = true;
+  /** The terrain, its paint or the water changed: anywhere, or only the ground in this area. */
+  groundChanged(area?: Area): void {
+    const { stale } = this;
+    // Several changes in one frame are rare enough to survey everything.
+    this.changed = stale.survey ? undefined : area;
+    stale.survey = stale.ground = true;
   }
 
   /** Something placed on the map changed. */
@@ -119,7 +125,7 @@ export class Artboard {
       stale.ground = stale.things = true;
       for (const { canvas: c } of [ground, things]) if (c.width !== width || c.height !== height) Object.assign(c, { width, height });
     }
-    if (stale.survey) topo.update(this.doc);
+    if (stale.survey) topo.update(this.doc, this.changed);
     if (stale.ground) topo.draw(ground, this.doc.body.size, this.aim(ground));
     if (stale.things) this.drawThings(things, this.aim(things));
     stale.survey = stale.ground = stale.things = false;

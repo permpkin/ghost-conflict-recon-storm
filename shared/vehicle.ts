@@ -3,6 +3,7 @@ import { type Box, type GameMap, terrainHeight, waterDepth } from "./map";
 import { clamp, type Vec3 } from "./math";
 import { headingOf, type Quat, rotate, spin, unrotate, yawQuat } from "./quat";
 import { BODY_RADIUS, DT } from "./soldier";
+import { solidsAround } from "./solids";
 import { surfaceAt, WHEEL_DRAG } from "./surface";
 
 export const VEHICLE_KINDS = ["jeep", "truck"] as const;
@@ -462,7 +463,8 @@ function contact(a: Solid, b: Solid): { n: Vec3; depth: number; at: Vec3 } | nul
 function hitProps(map: GameMap, s: VehicleState, spec: VehicleSpec, ram?: Ram): number {
   const reach = Math.hypot(spec.hull.half.x, spec.hull.half.z) + 0.3;
   let knock = 0;
-  for (const b of map.boxes) {
+  // Each contact can move it a little further.
+  for (const b of solidsAround(map, s.x, s.z, reach + 2)) {
     if (!near(b, s, reach)) continue;
     const hit = contact(solidOf(s, spec.hull), { c: b, q: UPRIGHT, half: vec(b.hx, b.hy, b.hz) });
     if (!hit) continue;

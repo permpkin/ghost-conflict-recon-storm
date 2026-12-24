@@ -62,8 +62,12 @@ import { type SoldierState, SoldierView } from "./soldier-view";
 import { Sound } from "./sound";
 import { WAVES } from "../shared/waves";
 import { type CarState, VehicleView } from "./vehicle-view";
+import type { Zones } from "./zones";
 
 const BASE_FOV = 58;
+/** How far soldiers, lying down or thrown about, and vehicles stick out around their middle. In metres. */
+const SOLDIER_REACH = 8;
+const VEHICLE_REACH = 5;
 
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 const menu = document.querySelector<HTMLFormElement>("#menu")!;
@@ -118,6 +122,7 @@ interface Stage {
   map: GameMap;
   scene: THREE.Scene;
   sun: THREE.DirectionalLight;
+  zones: Zones;
   scenery: Scenery;
   sceneryView: SceneryView;
   effects: Effects;
@@ -134,12 +139,12 @@ interface Stage {
 }
 
 function openStage(map: GameMap): Stage {
-  const { scene, sun, reshape } = buildScene(map);
+  const { scene, sun, zones, reshape } = buildScene(map);
   const scenery = new Scenery(map);
   scenery.listen((area, change) => {
     if (typeof change === "string") reshape(area);
   });
-  const sceneryView = new SceneryView(scene, scenery);
+  const sceneryView = new SceneryView(scene, zones, scenery);
   sceneryView.physics.start().catch((error: unknown) => {
     // The match still works: damage is decided by the server, only loose pieces and physical falls are missing.
     console.error("Physics didn't load", error);
@@ -155,13 +160,14 @@ function openStage(map: GameMap): Stage {
     map,
     scene,
     sun,
+    zones,
     scenery,
     sceneryView,
     effects,
     glass: new GlassShards(scene, (x, z) => terrainHeight(map, x, z)),
     leaves: new Leaves(scene, scenery),
     grenades: new GrenadeView(scene, map),
-    arsenal: new ArsenalView(scene, map, effects, (at) => {
+    arsenal: new ArsenalView(scene, zones, map, effects, (at) => {
       const { distance, pan } = heardAt(at);
       sound.whistle(distance, pan);
     }),
@@ -191,7 +197,7 @@ function openStage(map: GameMap): Stage {
 const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(
+let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(
   buildMap(BUILT_IN[firstMap]()),
 );
 
@@ -202,7 +208,7 @@ function changeMap(next: GameMap): void {
   signs.reset();
   sceneryView.physics.dispose();
   disposeScene(scene);
-  ({ map, scene, sun, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next));
+  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next));
 }
 
 // -- Network events ------------------------------------------------------------
@@ -658,7 +664,15 @@ function frame(now: number): void {
   if (own && cover.run) paths.draw("me", own, cover.run.spot, { color: COVER_COLOR, route: cover.run.path });
   paths.end();
   signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states);
+  hideFarAway();
   renderer.render(scene, camera);
+}
+
+/** Leave out the zones of the map, soldiers and vehicles that this view can't show. */
+function hideFarAway(): void {
+  zones.look(camera);
+  views.forEach((v, i) => (v.group.visible &&= zones.shows(states[i] ?? v.group.position, SOLDIER_REACH)));
+  for (const v of carViews) if (v) v.group.visible = zones.shows(v.group.position, VEHICLE_REACH);
 }
 
 /** Where the kit we carry would go, or null when we carry none. */
@@ -1041,6 +1055,7 @@ if (import.meta.env.DEV) {
       get soldiers() { return views; },
       get predictor() { return predictor; },
       get scene() { return scene; },
+      get zones() { return zones; },
       get scenery() { return scenery; },
       get sceneryView() { return sceneryView; },
       controls, renderer, camera,

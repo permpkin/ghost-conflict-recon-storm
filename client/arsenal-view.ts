@@ -9,6 +9,7 @@ import { DT } from "../shared/soldier";
 import type { Effects } from "./effects";
 import { crateModel, type GunModel, gunModel, packModel } from "./kit-models";
 import type { SoldierState, SoldierView } from "./soldier-view";
+import type { Zones } from "./zones";
 
 const READY = 0xe8c530;
 const REFUSED = 0xd5573b;
@@ -30,7 +31,7 @@ interface Flight {
 }
 
 /** Supply crates as a map starts with them. The editor's preview uses this too. */
-export function addCrates(scene: THREE.Scene, map: GameMap): void {
+export function addCrates(zones: Zones, map: GameMap): void {
   const { w, h, d } = ITEMS.supply;
   for (const box of map.boxes) {
     if (box.kind !== "supply") continue;
@@ -38,7 +39,7 @@ export function addCrates(scene: THREE.Scene, map: GameMap): void {
     const model = crateModel(kit, w[1], h[1], d[1]);
     model.position.set(box.x, box.y - box.hy, box.z);
     if (box.hz > box.hx) model.rotation.y = Math.PI / 2;
-    scene.add(model);
+    zones.add(model, box, 2);
   }
 }
 
@@ -55,11 +56,12 @@ export class ArsenalView {
 
   constructor(
     private readonly scene: THREE.Scene,
+    zones: Zones,
     private readonly map: GameMap,
     private readonly effects: Effects,
     private readonly whistle: (at: THREE.Vector3) => void,
   ) {
-    addCrates(scene, map);
+    addCrates(zones, map);
     const diamond = new THREE.SpriteMaterial({ map: diamondTexture(), color: READY, transparent: true, fog: false, depthWrite: false });
     this.marks = map.crates.map(({ x, z }) => {
       const mark = new THREE.Sprite(diamond);

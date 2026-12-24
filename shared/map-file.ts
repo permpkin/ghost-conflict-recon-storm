@@ -34,15 +34,16 @@ export interface MapFile {
 }
 
 /** Side length in metres. One height sample every two metres. */
-export const MAP_SIZES = [120, 180, 240] as const;
+export const MAP_SIZES = [120, 180, 240, 360, 480] as const;
 export type MapSize = (typeof MAP_SIZES)[number];
 export const samplesFor = (size: number) => size / 2 + 1;
+/** Larger maps have room for more objects. */
+export const MAX_ITEMS: Record<MapSize, number> = { 120: 900, 180: 900, 240: 900, 360: 1600, 480: 2400 };
 
 export const WHITE = 65535;
 export const LIMITS = {
-  bytes: 208 * 1024,
+  bytes: 640 * 1024,
   name: 32,
-  items: 900,
   zones: 16,
   vehicles: 8,
   crates: 8,
@@ -153,7 +154,7 @@ export function parseMapFile(value: unknown): { file: MapFile } | { error: strin
         heights: m.heights,
         ground: ground as string | null,
         water: m.water === null ? null : number(m.water, 0, relief, "Bad water level"),
-        items: list(m.items, LIMITS.items, "objects", (o) => parseItem(o, at)),
+        items: list(m.items, MAX_ITEMS[size], "objects", (o) => parseItem(o, at)),
         zones: list(m.zones, LIMITS.zones, "enemy zones", (o) => ({
           x: at(o.x),
           z: at(o.z),

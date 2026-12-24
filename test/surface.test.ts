@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { brushOn, nearest } from "../client/editor/brush";
+import { brushOn } from "../client/editor/brush";
 import { MapDocument } from "../client/editor/document";
 import { usualItem } from "../shared/items";
 import { buildMap } from "../shared/map-build";
-import { LIMITS, type MapFile, packSamples, parseMapFile, samplesFor } from "../shared/map-file";
+import { LIMITS, type MapFile, MAX_ITEMS, packSamples, parseMapFile, samplesFor } from "../shared/map-file";
 import { sketch } from "../shared/maps/sketch";
 import { footNoise } from "../shared/stealth";
 import { coat, mixOf, splitMix, type Surface, surfaceAt, surfaceId } from "../shared/surface";
@@ -49,11 +49,11 @@ describe("painted ground", () => {
     const saved = doc.toFile();
     expect(surfaceAt(buildMap(saved), 0, 0)).toBe("tarmac");
     expect(surfaceAt(buildMap(saved), 40, 0)).toBeNull();
-    doc.resize(240);
-    expect(surfaceAt(buildMap(doc.toFile()), 20, 0)).toBe("tarmac");
+    doc.resize(480);
+    expect(surfaceAt(buildMap(doc.toFile()), 0, 0)).toBe("tarmac");
+    expect(surfaceAt(buildMap(doc.toFile()), 40, 0)).toBeNull();
     doc.undo();
     expect(doc.toFile()).toEqual(field());
-    expect([...nearest(Uint16Array.of(1, 2, 3, 4), 2, 3)]).toEqual([1, 2, 2, 3, 4, 4, 3, 4, 4]);
   });
 
   it("is optional in saved maps, and checked", () => {
@@ -70,8 +70,8 @@ describe("painted ground", () => {
   });
 
   it("fits the upload limit on the largest map, full of objects", () => {
-    const big = sketch({ ...field(), size: 240, height: (x) => 5 + x / 100, paint: () => [["mud", 0.3]] });
-    const items = Array.from({ length: LIMITS.items }, () => ({ ...usualItem("supply", -119.999, -119.999), w: 11.125, d: 11.125, h: 11.125 }));
+    const big = sketch({ ...field(), size: 480, height: (x) => 5 + x / 100, paint: () => [["mud", 0.3]] });
+    const items = Array.from({ length: MAX_ITEMS[480] }, () => ({ ...usualItem("supply", -239.999, -239.999), w: 11.125, d: 11.125, h: 11.125 }));
     expect(JSON.stringify({ ...big, items }).length).toBeLessThan(LIMITS.bytes * 0.95);
   });
 

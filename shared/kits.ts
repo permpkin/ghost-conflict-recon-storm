@@ -2,6 +2,7 @@ import { stepImpact } from "./impact";
 import { type Box, type GameMap, raycastWorld, rayBox, standingHeight, terrainHeight, waterDepth } from "./map";
 import { aimDirection, angleDelta, clamp, distance2d, headingTo, lerp, pointAlong, type Vec3 } from "./math";
 import { type Body, BODY_RADIUS, Button, DT, has, type Input, rayCapsule, Stance, type StanceId } from "./soldier";
+import { solidsAround } from "./solids";
 import { outline, type Pose, type VehicleKind } from "./vehicle";
 
 /** What supply crates can hold. To add another, add it here, to `KITS`, and give it a model in `client/kit-models.ts`. */
@@ -130,7 +131,7 @@ function spotProblem(
   const edge = map.size / 2 - 5;
   if (Math.abs(spot.x) > edge || Math.abs(spot.z) > edge) return "Too close to the edge";
   const blocked = (p: { x: number; z: number }, room: number) =>
-    map.boxes.some(
+    solidsAround(map, p.x, p.z, room).some(
       (o) =>
         o.y + o.hy > spot.y + 0.4 &&
         o.y - o.hy < spot.y + 1.7 &&

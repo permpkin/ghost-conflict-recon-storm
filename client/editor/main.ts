@@ -4,7 +4,7 @@ import {
 import { KIT_KINDS, KITS } from "../../shared/kits";
 import { type Biome, BIOMES, type EnemyZone, type Route, type Spawn, type VehicleSpawn, type WaveEntry, terrainHeight } from "../../shared/map";
 import { buildMap } from "../../shared/map-build";
-import { cleanMapName, LIMITS, MAP_SIZES, type MapFile, type MapSize, MAX_ENEMIES, parseMapFile, WHITE } from "../../shared/map-file";
+import { cleanMapName, LIMITS, MAP_SIZES, type MapFile, type MapSize, MAX_ENEMIES, MAX_ITEMS, parseMapFile, WHITE } from "../../shared/map-file";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../../shared/maps";
 import { ApiError } from "../api";
 import { deleteMap, fetchMap, listMaps, saveMap } from "../maps";
@@ -212,7 +212,7 @@ function hint(): string {
     case "stand":
       return "Click where the squad starts in wave mode. Without this it starts at the team 1 start. R turns it.";
     case "entry":
-      return `Click where waves arrive ${tool.by === "foot" ? "on foot" : "in vehicles"}. Without any, the game picks places near the edge.`;
+      return `Click where waves arrive ${tool.by === "foot" ? "on foot" : "in vehicles"}. Without any, the game picks places around the squad.`;
     default:
       return tool.type === "zone" ? "Click to place. Enemies start at random spots inside." : "Click to place. R turns it.";
   }
@@ -231,7 +231,7 @@ function place(x: number, z: number): boolean {
   };
   switch (tool.type) {
     case "item": {
-      if (body.items.length >= LIMITS.items) return full("objects", LIMITS.items);
+      if (body.items.length >= MAX_ITEMS[body.size]) return full("objects", MAX_ITEMS[body.size]);
       const o = { ...itemFor(tool.kind), ...at };
       const spec = ITEMS[tool.kind];
       if (paints(tool.kind)) Object.assign(o, { w: vary(o.w, spec.w), d: vary(o.d, spec.d), h: vary(o.h, spec.h) });
@@ -424,7 +424,10 @@ function stroke(now: number): void {
     });
   }
   drag.from = pointer;
-  board.groundChanged();
+  board.groundChanged({
+    minX: Math.min(from.x, pointer.x) - radius, maxX: Math.max(from.x, pointer.x) + radius,
+    minZ: Math.min(from.z, pointer.z) - radius, maxZ: Math.max(from.z, pointer.z) + radius,
+  });
   draw();
   requestAnimationFrame(stroke);
 }
@@ -702,7 +705,7 @@ function drawMapSettings(): void {
   const fields = [
     picker("Landscape", body.biome, BIOMES.map((b) => [b, BIOME_LABELS[b]] as const), (v) => (body.biome = v), true),
     slider({ label: "Time of day", value: body.hour, min: 0, max: 24, step: 0.5, show: clock, set: (v) => (body.hour = v) }, true),
-    picker<MapSize>("Size", body.size, MAP_SIZES.map((s) => [s, `${s} × ${s} m`] as const), (v) => doc.resize(v), true),
+    picker<MapSize>("Size", body.size, MAP_SIZES.map((s) => [s, `${s} × ${s} m`] as const), resizeMap, true),
     slider({ label: "Highest", value: body.relief, min: LIMITS.relief[0], max: LIMITS.relief[1], step: 1, show: metres, set: setRelief }, true),
     checkbox("Water", "Enable water", wet, (on) => (body.water = on ? doc.lowGround() : null)),
   ];
@@ -722,6 +725,12 @@ function drawMapSettings(): void {
   const gap = contourGap(body.relief);
   find("legend").textContent = `Contour lines every ${gap} m, bold every ${gap * 5} m`;
   fill(find("map-settings"), fields);
+}
+
+function resizeMap(size: MapSize): void {
+  const lost = doc.resize(size);
+  board.resetView();
+  say(lost > 0 ? `${lost} ${lost === 1 ? "object" : "objects"} on the land cut off ${lost === 1 ? "was" : "were"} removed. Undo brings everything back` : "");
 }
 
 function setRelief(v: number): void {

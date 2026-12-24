@@ -1,18 +1,22 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { type Biome, type Foliage, type GameMap, terrainHeight, waterDepth } from "../shared/map";
+import { type Biome, type Foliage, type GameMap, type Road, terrainHeight, waterDepth } from "../shared/map";
 import { MAX_DIG } from "../shared/ground";
 import { clamp, lerp, seededRandom } from "../shared/math";
 import type { Area } from "../shared/scenery";
+import { solidsAround } from "../shared/solids";
 import { splitMix, surfaceAt, type Surface, SURFACES } from "../shared/surface";
 import { type Atmosphere, atmosphere } from "./atmosphere";
 import { cardGeometry } from "./scenery-view";
 import { coatTextures, grassTexture, groundTexture, leafTexture, rippleTexture, roadTexture, tallGrassTexture } from "./textures";
+import { ZONE, Zones } from "./zones";
 
 /** Ground, sky, plants and light for one map. SceneryView draws everything solid. */
 export function buildScene(map: GameMap): {
   scene: THREE.Scene;
   sun: THREE.DirectionalLight;
+  /** Holds everything on the map that stays in place. */
+  zones: Zones;
   /** Redraw the ground in an area where its height changed. */
   reshape: (area: Area) => void;
 } {
@@ -20,13 +24,12 @@ export function buildScene(map: GameMap): {
   const scene = new THREE.Scene();
   scene.background = air.haze;
   scene.fog = new THREE.Fog(air.haze, air.near, air.far);
-  const ground = terrain(map);
-  const coverings: Covering[] = [];
-  scene.add(sky(air), ground.mesh, new THREE.HemisphereLight(air.sky, air.ground, air.fill));
-  if (map.roads.length > 0) coverings.push(roads(map));
+  const zones = new Zones(scene, map.size, air.far);
+  const reshapeGround = terrain(map, zones);
+  const coverings = [...roads(map, zones), ...plants(map, zones), ...foliage(map, zones)];
+  scene.add(sky(air), new THREE.HemisphereLight(air.sky, air.ground, air.fill));
   if (map.water !== null) scene.add(water(map, map.water, air));
-  const line = treeLine(map);
-  if (line) scene.add(line);
+  treeLine(map, zones);
 
   const sun = new THREE.DirectionalLight(air.sun, air.sunPower);
   sun.userData.offset = air.toSun;
@@ -40,15 +43,11 @@ export function buildScene(map: GameMap): {
   c.far = 140;
   scene.add(sun, sun.target);
 
-  const grass = plants(map);
-  if (grass) coverings.push(grass);
-  coverings.push(...foliage(map));
-  scene.add(...coverings.map((c) => c.mesh));
   const reshape = (area: Area) => {
-    ground.refresh(area);
+    reshapeGround(area);
     for (const c of coverings) settle(c, map, area);
   };
-  return { scene, sun, reshape };
+  return { scene, sun, zones, reshape };
 }
 
 /** Keep the shadow area around the camera's subject. Snapping stops shadow edges crawling. */
@@ -109,7 +108,11 @@ const SKIRT = 170;
 /** Craters are dark with turned earth and soot. Returns a brightness for ground that sank by `depth`. */
 const soot = (depth: number) => 1 - 0.68 * clamp(depth / (MAX_DIG * 0.4), 0, 1);
 
-function terrain(map: GameMap): { mesh: THREE.Mesh; refresh: (area: Area) => void } {
+/**
+ * Adds the ground to the zones. Its pieces share one set of vertices, so there are no seams between them.
+ * Returns a function that redraws an area where the height changed.
+ */
+function terrain(map: GameMap, zones: Zones): (area: Area) => void {
   // One extra ring of vertices carries the edge heights outward.
   const n = map.samples + 2;
   const cell = map.size / (map.samples - 1);
@@ -117,7 +120,8 @@ function terrain(map: GameMap): { mesh: THREE.Mesh; refresh: (area: Area) => voi
   const position = new Float32Array(n * n * 3);
   const uv = new Float32Array(n * n * 2);
   const color = new Float32Array(n * n * 3);
-  const index: number[] = [];
+  const normal = new Float32Array(n * n * 3);
+  const indices = new Map<number, number[]>();
   const undisturbed = map.heights.slice();
   const setVertex = (ix: number, iz: number) => {
     const i = iz * n + ix;
@@ -133,21 +137,54 @@ function terrain(map: GameMap): { mesh: THREE.Mesh; refresh: (area: Area) => voi
     const shade = clamp(1.02 - slope * 0.22, 0.6, 1) * wet * soot(undisturbed[sample] - h);
     color.set([shade, shade * 0.97, shade * 0.92], i * 3);
   };
+  /** Work out the slopes of a block of vertices from the triangles around them. */
+  const setNormals = (x0: number, x1: number, z0: number, z1: number) => {
+    for (let iz = z0; iz <= z1; iz++) normal.fill(0, (iz * n + x0) * 3, (iz * n + x1 + 1) * 3);
+    const add = (a: number, b: number, c: number) => {
+      const [ux, uy, uz] = [0, 1, 2].map((k) => position[b * 3 + k] - position[a * 3 + k]);
+      const [vx, vy, vz] = [0, 1, 2].map((k) => position[c * 3 + k] - position[a * 3 + k]);
+      for (const i of [a, b, c]) {
+        const [ix, iz] = [i % n, Math.floor(i / n)];
+        if (ix < x0 || ix > x1 || iz < z0 || iz > z1) continue;
+        normal[i * 3] += uy * vz - uz * vy;
+        normal[i * 3 + 1] += uz * vx - ux * vz;
+        normal[i * 3 + 2] += ux * vy - uy * vx;
+      }
+    };
+    for (let iz = Math.max(0, z0 - 1); iz <= Math.min(n - 2, z1); iz++) {
+      for (let ix = Math.max(0, x0 - 1); ix <= Math.min(n - 2, x1); ix++) {
+        const i = iz * n + ix;
+        add(i, i + n, i + 1);
+        add(i + 1, i + n, i + n + 1);
+      }
+    }
+    for (let iz = z0; iz <= z1; iz++) {
+      for (let i = iz * n + x0; i <= iz * n + x1; i++) {
+        const length = Math.hypot(normal[i * 3], normal[i * 3 + 1], normal[i * 3 + 2]);
+        for (let k = 0; k < 3; k++) normal[i * 3 + k] /= length;
+      }
+    }
+  };
   for (let iz = 0; iz < n; iz++) {
     for (let ix = 0; ix < n; ix++) {
       const i = iz * n + ix;
       uv.set([place(ix) / 5, place(iz) / 5], i * 2);
       setVertex(ix, iz);
       // Same diagonal as terrainHeight(), so feet meet the surface.
-      if (ix < n - 1 && iz < n - 1) index.push(i, i + n, i + 1, i + 1, i + n, i + n + 1);
+      if (ix === n - 1 || iz === n - 1) continue;
+      const zone = zones.indexAt((place(ix) + place(ix + 1)) / 2, (place(iz) + place(iz + 1)) / 2);
+      const index = indices.get(zone) ?? [];
+      indices.set(zone, index);
+      index.push(i, i + n, i + 1, i + 1, i + n, i + n + 1);
     }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(position, 3));
-  g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-  g.setAttribute("color", new THREE.BufferAttribute(color, 3));
-  g.setIndex(index);
-  g.computeVertexNormals();
+  setNormals(0, n - 1, 0, n - 1);
+  const attributes: Record<string, THREE.BufferAttribute> = {
+    position: new THREE.BufferAttribute(position, 3),
+    normal: new THREE.BufferAttribute(normal, 3),
+    uv: new THREE.BufferAttribute(uv, 2),
+    color: new THREE.BufferAttribute(color, 3),
+  };
   const material = new THREE.MeshLambertMaterial({ map: groundTexture(map.biome), vertexColors: true });
   if (map.ground) {
     const coats = [new Float32Array(n * n * 4), new Float32Array(n * n * 4)];
@@ -158,21 +195,33 @@ function terrain(map: GameMap): { mesh: THREE.Mesh; refresh: (area: Area) => voi
         if (id > 0) coats[(id - 1) >> 2][i * 4 + ((id - 1) & 3)] += share;
       }
     }
-    coats.forEach((c, i) => g.setAttribute(`coat${i}`, new THREE.BufferAttribute(c, 4)));
+    coats.forEach((c, i) => (attributes[`coat${i}`] = new THREE.BufferAttribute(c, 4)));
     showCoats(material);
   }
-  const mesh = new THREE.Mesh(g, material);
-  mesh.receiveShadow = true;
-  const refresh = (area: Area) => {
+  const corner = new THREE.Vector3();
+  for (const [zone, index] of indices) {
+    const g = new THREE.BufferGeometry();
+    for (const [name, a] of Object.entries(attributes)) g.setAttribute(name, a);
+    g.setIndex(index);
+    // Worked out here, because it would otherwise cover every vertex on the map. Leaves room for craters.
+    const box = new THREE.Box3();
+    for (const i of index) box.expandByPoint(corner.fromArray(position, i * 3));
+    g.boundingSphere = box.expandByScalar(MAX_DIG).getBoundingSphere(new THREE.Sphere());
+    const mesh = new THREE.Mesh(g, material);
+    mesh.receiveShadow = true;
+    zones.addMesh(zone, mesh, box);
+  }
+  return (area) => {
     const first = (v: number) => clamp(Math.floor((v + map.size / 2) / cell), 0, n - 1);
     const last = (v: number) => clamp(Math.ceil((v + map.size / 2) / cell) + 2, 0, n - 1);
-    for (let iz = first(area.minZ); iz <= last(area.maxZ); iz++) {
-      for (let ix = first(area.minX); ix <= last(area.maxX); ix++) setVertex(ix, iz);
+    const [x0, x1, z0, z1] = [first(area.minX), last(area.maxX), first(area.minZ), last(area.maxZ)];
+    for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) setVertex(ix, iz);
+    setNormals(x0, x1, z0, z1);
+    for (const name of ["position", "color", "normal"]) {
+      for (let iz = z0; iz <= z1; iz++) attributes[name].addUpdateRange((iz * n + x0) * 3, (x1 - x0 + 1) * 3);
+      attributes[name].needsUpdate = true;
     }
-    for (const name of ["position", "color"]) g.attributes[name].needsUpdate = true;
-    g.computeVertexNormals();
   };
-  return { mesh, refresh };
 }
 
 /** Blend painted surfaces over the ground's own texture. Where two meet, the parts that stand out win. */
@@ -257,28 +306,55 @@ function settle({ mesh, anchors }: Covering, map: GameMap, area: Area): void {
   color.needsUpdate = true;
 }
 
+/** Cut a span where it crosses from one zone into the next. */
+function cutByZone(map: GameMap, middle: number, width: number): { at: number; long: number }[] {
+  const [from, to] = [middle - width / 2, middle + width / 2];
+  const first = Math.floor((from + map.size / 2) / ZONE) + 1;
+  const cuts = [from];
+  for (let line = first * ZONE - map.size / 2; line < to; line += ZONE) cuts.push(line);
+  return cuts.map((start, i) => {
+    const end = cuts[i + 1] ?? to;
+    return { at: (start + end) / 2, long: end - start };
+  }).filter((c) => c.long > 0.01);
+}
+
 /** Strips that follow the ground closely enough to look painted on. */
-function roads(map: GameMap): Covering {
-  const strips = map.roads.map(({ x, z, w, d }, i) => {
+function roads(map: GameMap, zones: Zones): Covering[] {
+  const strips = new Map<number, THREE.BufferGeometry[]>();
+  const strip = (road: Road, layer: number, x: number, z: number, w: number, d: number) => {
     const g = new THREE.PlaneGeometry(w, d, Math.ceil(w), Math.ceil(d)).rotateX(-Math.PI / 2).translate(x, 0, z);
-    const { position: p, uv } = g.attributes;
-    const along = d >= w;
+    const { position: p, normal, uv } = g.attributes;
+    const along = road.d >= road.w;
+    const slope = new THREE.Vector3();
     for (let k = 0; k < p.count; k++) {
       const [px, pz] = [p.getX(k), p.getZ(k)];
       // Crossing roads get slightly different heights, so they don't flicker.
-      p.setY(k, terrainHeight(map, px, pz) + 0.025 + (i % 4) * 0.008);
-      const [across, on] = along ? [(px - x) / w, pz] : [(pz - z) / d, px];
+      p.setY(k, terrainHeight(map, px, pz) + 0.025 + (layer % 4) * 0.008);
+      const [across, on] = along ? [(px - road.x) / road.w, pz] : [(pz - road.z) / road.d, px];
       uv.setXY(k, across + 0.5, on / 6);
+      // From the ground itself, so that the light doesn't change where a strip was cut.
+      slope.set(
+        terrainHeight(map, px - 0.5, pz) - terrainHeight(map, px + 0.5, pz), 1,
+        terrainHeight(map, px, pz - 0.5) - terrainHeight(map, px, pz + 0.5),
+      ).normalize();
+      normal.setXYZ(k, slope.x, slope.y, slope.z);
     }
-    g.computeVertexNormals();
-    return g;
+    const zone = zones.indexAt(x, z);
+    strips.set(zone, [...(strips.get(zone) ?? []), g]);
+  };
+  map.roads.forEach((r, i) => {
+    for (const x of cutByZone(map, r.x, r.w)) for (const z of cutByZone(map, r.z, r.d)) strip(r, i, x.at, z.at, x.long, z.long);
   });
+  if (strips.size === 0) return [];
   const material = new THREE.MeshLambertMaterial({
     map: roadTexture(), vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
-  const mesh = new THREE.Mesh(mergeGeometries(strips), material);
-  const p = mesh.geometry.attributes.position;
-  return covering(mesh, map, (i) => [p.getX(i), p.getZ(i)]);
+  return [...strips].map(([zone, list]) => {
+    const mesh = new THREE.Mesh(mergeGeometries(list), material);
+    zones.addMesh(zone, mesh);
+    const p = mesh.geometry.attributes.position;
+    return covering(mesh, map, (i) => [p.getX(i), p.getZ(i)]);
+  });
 }
 
 function water(map: GameMap, level: number, air: Atmosphere): THREE.Mesh {
@@ -295,69 +371,85 @@ function water(map: GameMap, level: number, air: Atmosphere): THREE.Mesh {
 }
 
 /** Trees in the mist beyond the edge, so wooded maps don't end in a bare plain. */
-function treeLine(map: GameMap): THREE.Mesh | null {
-  if (map.biome !== "forest" && map.biome !== "swamp") return null;
+function treeLine(map: GameMap, zones: Zones): void {
+  if (map.biome !== "forest" && map.biome !== "swamp") return;
   const kind = map.biome === "forest" ? "pine" : "cypress";
   const random = seededRandom(23);
-  const cards: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 420; i++) {
+  const cards = new Map<number, THREE.BufferGeometry[]>();
+  // As dense along a larger map's edge.
+  const count = Math.round(420 * Math.max(1, map.size / 180));
+  for (let i = 0; i < count; i++) {
     const out = map.size / 2 + 2 + random() * 50;
     const along = (random() * 2 - 1) * out;
     const [x, z] = [[along, -out], [along, out], [-out, along], [out, along]][i % 4];
     const h = 8 + random() * 6;
     const card = new THREE.PlaneGeometry(h * 0.55, h).rotateY(Math.atan2(-x, -z) + (random() - 0.5) * 0.6);
-    cards.push(card.translate(x, terrainHeight(map, x, z) + h * 0.47, z));
+    card.translate(x, terrainHeight(map, x, z) + h * 0.47, z);
+    const zone = zones.indexAt(x, z);
+    cards.set(zone, [...(cards.get(zone) ?? []), card]);
   }
-  return new THREE.Mesh(cardGeometry(cards), new THREE.MeshLambertMaterial({ map: leafTexture(kind), alphaTest: 0.4 }));
+  const material = new THREE.MeshLambertMaterial({ map: leafTexture(kind), alphaTest: 0.4 });
+  for (const [zone, list] of cards) zones.addMesh(zone, new THREE.Mesh(cardGeometry(list), material));
 }
 
 /** Nothing grows here. */
 const BARE: readonly (Surface | null)[] = ["mud", "rubble", "sand", "rock", "snow", "tarmac"];
 const TUFTS: Record<Biome, number> = { desert: 1100, forest: 2600, swamp: 2200, city: 260 };
 
-function plants(map: GameMap): Covering | null {
+interface Patch {
+  cards: THREE.BufferGeometry[];
+  /** Where each card grows. */
+  roots: [number, number][];
+}
+
+/** Draw a patch of cards in its zone. */
+function growIn(zones: Zones, zone: number, { cards, roots }: Patch, material: THREE.Material, map: GameMap): Covering {
+  const mesh = new THREE.Mesh(cardGeometry(cards), material);
+  zones.addMesh(zone, mesh);
+  // Four corners to a card. The second half of the mesh repeats every card for its back.
+  return covering(mesh, map, (i) => roots[Math.floor(i / 4) % roots.length]);
+}
+
+function plants(map: GameMap, zones: Zones): Covering[] {
   const random = seededRandom(8);
-  const grass: THREE.BufferGeometry[] = [];
-  const roots: [number, number][] = [];
+  const patches = new Map<number, Patch>();
   const count = Math.round(TUFTS[map.biome] * (map.size / 180) ** 2);
   for (let i = 0; i < count; i++) {
     const x = (random() - 0.5) * (map.size - 16);
     const z = (random() - 0.5) * (map.size - 16);
     const s = 0.35 + random() * 0.55;
     const under = (b: { x: number; z: number }, hx: number, hz: number) => Math.abs(x - b.x) < hx + 0.3 && Math.abs(z - b.z) < hz + 0.3;
-    if (map.boxes.some((b) => under(b, b.hx, b.hz)) || map.roads.some((r) => under(r, r.w / 2, r.d / 2))) continue;
+    if (solidsAround(map, x, z, 0.3).some((b) => under(b, b.hx, b.hz)) || map.roads.some((r) => under(r, r.w / 2, r.d / 2))) continue;
     if (waterDepth(map, x, z) > 0.3 || BARE.includes(surfaceAt(map, x, z))) continue;
+    const zone = zones.indexAt(x, z);
+    const patch = patches.get(zone) ?? { cards: [], roots: [] };
+    patches.set(zone, patch);
     for (const turn of [0, Math.PI / 2]) {
       const card = new THREE.PlaneGeometry(s * 1.3, s);
       card.rotateY(turn + i);
       card.translate(x, terrainHeight(map, x, z) + s * 0.44, z);
-      grass.push(card);
-      roots.push([x, z]);
+      patch.cards.push(card);
+      patch.roots.push([x, z]);
     }
   }
-  if (grass.length === 0) return null;
-  const mesh = new THREE.Mesh(
-    cardGeometry(grass),
-    new THREE.MeshLambertMaterial({ map: grassTexture(map.biome), alphaTest: 0.4, vertexColors: true }),
-  );
-  // Four corners to a card. The second half of the mesh repeats every card for its back.
-  return covering(mesh, map, (i) => roots[Math.floor(i / 4) % roots.length]);
+  if (patches.size === 0) return [];
+  const material = new THREE.MeshLambertMaterial({ map: grassTexture(map.biome), alphaTest: 0.4, vertexColors: true });
+  return [...patches].map(([zone, patch]) => growIn(zones, zone, patch, material, map));
 }
 
-/** Foliage is drawn in squares this wide, so what is off screen costs nothing. */
-const PLOT = 45;
 /** Cards per square metre. */
 const DENSITY = { grass: 1.5, bush: 2.6 } as const;
 
 /** The bushes and tall grass that people hide in. */
-function foliage(map: GameMap): Covering[] {
+function foliage(map: GameMap, zones: Zones): Covering[] {
   const random = seededRandom(31);
-  const plots = new Map<string, { kind: Foliage["kind"]; cards: THREE.BufferGeometry[]; roots: [number, number][] }>();
+  const plots = new Map<string, Patch & { kind: Foliage["kind"]; zone: number }>();
   for (const f of map.foliage) {
-    const key = [f.kind, Math.floor(f.x / PLOT), Math.floor(f.z / PLOT)].join();
-    const plot = plots.get(key) ?? { kind: f.kind, cards: [], roots: [] };
+    const zone = zones.indexAt(f.x, f.z);
+    const key = `${f.kind},${zone}`;
+    const plot = plots.get(key) ?? { kind: f.kind, zone, cards: [], roots: [] };
     plots.set(key, plot);
-    const nearby = map.boxes.filter((b) => Math.abs(b.x - f.x) < b.hx + f.rx && Math.abs(b.z - f.z) < b.hz + f.rz);
+    const nearby = solidsAround(map, f.x, f.z, Math.max(f.rx, f.rz)).filter((b) => Math.abs(b.x - f.x) < b.hx + f.rx && Math.abs(b.z - f.z) < b.hz + f.rz);
     const count = Math.ceil(Math.PI * f.rx * f.rz * DENSITY[f.kind]) + 3;
     for (let i = 0; i < count; i++) {
       const [turn, out] = [random() * Math.PI * 2, Math.sqrt(random())];
@@ -382,8 +474,7 @@ function foliage(map: GameMap): Covering[] {
     grass: seeThrough(new THREE.MeshLambertMaterial({ map: tallGrassTexture(map.biome), alphaTest: 0.4, vertexColors: true })),
     bush: seeThrough(new THREE.MeshLambertMaterial({ map: leafTexture("oak"), color: BUSH[map.biome], alphaTest: 0.4, vertexColors: true })),
   };
-  return [...plots.values()].filter((p) => p.cards.length > 0).map(({ kind, cards, roots }) =>
-    covering(new THREE.Mesh(cardGeometry(cards), material[kind]), map, (i) => roots[Math.floor(i / 4) % roots.length]));
+  return [...plots.values()].filter((p) => p.cards.length > 0).map((p) => growIn(zones, p.zone, p, material[p.kind], map));
 }
 
 /** Tint of the bushes, over the broadleaf texture. */

@@ -6,6 +6,7 @@ import { Dive, DIVE_SPEED, DIVE_TIME, diveDrag, type DiveKind, divePoints, VAULT
 import { isKnockedDown, land, lyingShare, RISE_TIME, stepImpact } from "./impact";
 import { type GameMap, MAX_WADE, raycastWorld, standingHeight, STEP_HEIGHT, terrainHeight, waterDepth } from "./map";
 import { aimDirection, clamp, lerp, pointAlong, type Vec3 } from "./math";
+import { solidsAround } from "./solids";
 import { findVault, isOver } from "./vault";
 
 export const TICK_RATE = 30;
@@ -539,7 +540,8 @@ function moveAndCollide(map: GameMap, b: Body): void {
   const radius = bodyRadius(b);
   const height = eyeHeight(b.stance) + 0.15;
   const vaulting = b.dive === Dive.Vault;
-  for (const box of map.boxes) {
+  // Being pushed out of one solid can move them toward the next.
+  for (const box of solidsAround(map, b.x, b.z, 2)) {
     if (box.y + box.hy <= b.y + STEP_HEIGHT || box.y - box.hy >= b.y + height) continue;
     if (vaulting && box.y + box.hy <= b.vaultTop + 0.02) continue;
     const dx = b.x - box.x;

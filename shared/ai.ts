@@ -1450,7 +1450,7 @@ export class AiDirector {
       // Nobody knows where they are, so search the middle of the map.
       if (!b.goal || this.now > b.wanderAt || distance2d(u, b.goal) < 2) {
         b.wanderAt = this.now + 25;
-        b.goal = this.pointIn({ x: 0, z: 0, radius: this.map.size / 4 });
+        b.goal = this.pointIn({ x: 0, z: 0, radius: Math.min(60, this.map.size / 4) });
         b.path = [];
         b.replanAt = 0;
       }

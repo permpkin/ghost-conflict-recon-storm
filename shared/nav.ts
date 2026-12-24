@@ -1,5 +1,6 @@
 import { type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
 import type { Area } from "./scenery";
+import { solidsAround } from "./solids";
 import { findVault, VAULT_TOP } from "./vault";
 
 export interface Point {
@@ -110,10 +111,7 @@ export class NavGrid {
     for (let z = minZ; z <= maxZ; z += TILE) {
       for (let x = minX; x <= maxX; x += TILE) {
         const middle = TILE / 2;
-        const boxes = this.map.boxes.filter(
-          (b) => Math.abs(b.x - x - middle) < b.hx + middle + 4.5 && Math.abs(b.z - z - middle) < b.hz + middle + 4.5,
-        );
-        const near = { ...this.map, boxes };
+        const near = { ...this.map, boxes: [...solidsAround(this.map, x + middle, z + middle, middle + 4.5)] };
         for (let dz = 0; dz < TILE && z + dz <= maxZ; dz++) {
           for (let dx = 0; dx < TILE && x + dx <= maxX; dx++) this.findHopsFrom(near, this.index(x + dx + 0.5, z + dz + 0.5));
         }

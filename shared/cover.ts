@@ -1,6 +1,7 @@
 import { type GameMap, rayBox, standingHeight, waterDepth } from "./map";
 import { aimDirection, clamp, type Vec3 } from "./math";
 import { type Body, BODY_RADIUS, Button, DT, eyePosition, has, type Input, sideOf, Stance } from "./soldier";
+import { solidsAround } from "./solids";
 
 /** How far away a soldier can catch hold of cover, and how far it may be before they lose it. */
 export const GRAB = 0.9;
@@ -85,7 +86,7 @@ export function solidsNear(map: GameMap, at: Spot, reach: number, vehicles: read
   const near = (s: { x: number; z: number }, hx: number, hz: number) =>
     Math.abs(s.x - at.x) < hx + reach && Math.abs(s.z - at.z) < hz + reach;
   const out: CoverSolid[] = [];
-  for (const b of map.boxes) {
+  for (const b of solidsAround(map, at.x, at.z, reach)) {
     if (b.kind === "glass" || !near(b, b.hx, b.hz) || b.y + b.hy < at.y + MIN_TOP || b.y - b.hy > at.y + 2.2) continue;
     out.push({
       x: b.x, z: b.z, sin: 0, cos: 1, hx: b.hx, hz: b.hz, low: b.y - b.hy, high: b.y + b.hy,

@@ -1,5 +1,6 @@
 import type { Crate } from "./kits";
 import { clamp, type Vec3 } from "./math";
+import { solidsAlong, solidsAround } from "./solids";
 
 export type BoxKind = "wall" | "roof" | "metal" | "crate" | "sandbag" | "rock" | "trunk" | "brick" | "fence" | "barrel" | "glass" | "supply";
 
@@ -155,7 +156,7 @@ export const waterDepth = (map: GameMap, x: number, z: number): number =>
 /** Highest surface at or below `feetY` plus one step, so soldiers can stand on low props. */
 export function standingHeight(map: GameMap, x: number, z: number, feetY: number): number {
   let top = terrainHeight(map, x, z);
-  for (const b of map.boxes) {
+  for (const b of solidsAround(map, x, z, 0)) {
     const boxTop = b.y + b.hy;
     if (
       boxTop > top &&
@@ -213,14 +214,14 @@ function rayTerrain(map: GameMap, o: Vec3, d: Vec3, max: number): number {
 export function raycastWorld(map: GameMap, o: Vec3, d: Vec3, max: number): WorldHit | null {
   let best: WorldHit | null = null;
   let limit = max;
-  for (const b of map.boxes) {
-    if (b.kind === "glass") continue;
-    const t = rayBox(o, d, b, limit);
+  solidsAlong(map, o, d, max, (b) => {
+    const t = b.kind === "glass" ? Infinity : rayBox(o, d, b, limit);
     if (t < limit) {
       limit = t;
       best = { t, kind: b.kind, box: b };
     }
-  }
+    return limit;
+  });
   const ground = rayTerrain(map, o, d, limit);
   return ground < limit ? { t: ground, kind: "ground" } : best;
 }
@@ -234,7 +235,12 @@ function between(from: Vec3, to: Vec3): { dir: Vec3; len: number } {
 /** Window panes that something flying from one point to another goes through. */
 export function panesBetween(map: GameMap, from: Vec3, to: Vec3): Box[] {
   const { dir, len } = between(from, to);
-  return map.boxes.filter((b) => b.kind === "glass" && rayBox(from, dir, b, len) < len);
+  const panes = new Set<Box>();
+  solidsAlong(map, from, dir, len, (b) => {
+    if (b.kind === "glass" && rayBox(from, dir, b, len) < len) panes.add(b);
+    return len;
+  });
+  return [...panes];
 }
 
 /** Whether the ground alone blocks the view between two points. */
@@ -247,5 +253,10 @@ export function hasLineOfSight(map: GameMap, from: Vec3, to: Vec3): boolean {
   const { dir, len } = between(from, to);
   if (len < 0.01) return true;
   // Any hit settles it, and boxes are the cheaper half to check.
-  return !map.boxes.some((b) => b.kind !== "glass" && rayBox(from, dir, b, len) < len) && rayTerrain(map, from, dir, len) >= len;
+  let clear = true;
+  solidsAlong(map, from, dir, len, (b) => {
+    clear = b.kind === "glass" || rayBox(from, dir, b, len) >= len;
+    return clear ? len : 0;
+  });
+  return clear && rayTerrain(map, from, dir, len) >= len;
 }

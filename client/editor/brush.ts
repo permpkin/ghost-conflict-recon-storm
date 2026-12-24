@@ -65,26 +65,28 @@ function around(levels: Uint16Array, n: number, x: number, z: number): number {
   return sum / count;
 }
 
-/** Stretch a square map to another number of samples per side. */
-export function resample(levels: Uint16Array, from: number, to: number): Uint16Array {
-  const out = new Uint16Array(to * to);
-  const scale = (from - 1) / (to - 1);
-  for (let iz = 0; iz < to; iz++) {
-    for (let ix = 0; ix < to; ix++) {
-      const [x, z] = [ix * scale, iz * scale];
-      const [x0, z0] = [Math.min(from - 2, Math.floor(x)), Math.min(from - 2, Math.floor(z))];
-      const [fx, fz] = [x - x0, z - z0];
-      const at = (a: number, b: number) => levels[(z0 + b) * from + x0 + a];
-      out[iz * to + ix] = Math.round(
-        (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fz) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fz,
-      );
-    }
-  }
-  return out;
+/** Cut a square map down to its middle, or put bare ground around it, to reach another number of samples per side. */
+export function reframe(samples: Uint16Array, from: number, to: number): Uint16Array {
+  const shift = (from - to) / 2;
+  const inside = (i: number) => i >= 0 && i < from;
+  return Uint16Array.from({ length: to * to }, (_, i) => {
+    const [x, z] = [(i % to) + shift, Math.floor(i / to) + shift];
+    return inside(x) && inside(z) ? samples[z * from + x] : 0;
+  });
 }
 
-/** Like `resample`, for numbers that can't be averaged. */
-export function nearest(samples: Uint16Array, from: number, to: number): Uint16Array {
-  const at = (i: number) => Math.round((i * (from - 1)) / (to - 1));
-  return Uint16Array.from({ length: to * to }, (_, i) => samples[at(Math.floor(i / to)) * from + at(i % to)]);
+/** Like `reframe`, for heights. Added land starts as high as the old edge and evens out to its average within `blend` samples. */
+export function reframeLevels(levels: Uint16Array, from: number, to: number, blend: number): Uint16Array {
+  const shift = (from - to) / 2;
+  const at = (i: number) => clamp(i + shift, 0, from - 1);
+  let sum = 0;
+  for (let i = 0; i < from; i++) sum += levels[i] + levels[(from - 1) * from + i] + levels[i * from] + levels[i * from + from - 1];
+  const mean = sum / (from * 4);
+  const middle = (to - 1) / 2;
+  return Uint16Array.from({ length: to * to }, (_, i) => {
+    const v = levels[at(Math.floor(i / to)) * from + at(i % to)];
+    const beyond = Math.max(Math.abs((i % to) - middle), Math.abs(Math.floor(i / to) - middle)) - (from - 1) / 2;
+    const t = clamp(beyond / blend, 0, 1);
+    return Math.round(v + (mean - v) * t * t * (3 - 2 * t));
+  });
 }

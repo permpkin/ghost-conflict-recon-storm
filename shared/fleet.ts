@@ -6,6 +6,7 @@ import { followOrder, keepsWheel } from "./orders";
 import { NOBODY, round, type Team, type VehicleRow } from "./protocol";
 import { headingOf, yawQuat } from "./quat";
 import { type Body, BODY_RADIUS, Button, has, type Input, Life, MAX_HP, Stance, stepRider, TICK_RATE } from "./soldier";
+import { solidsAround } from "./solids";
 import {
   applyImpulse,
   cloneVehicle,
@@ -322,7 +323,7 @@ export class Fleet {
     const { x, y, z } = v.state;
     const edge = this.map.size / 2 - 4;
     if (Math.abs(p.x) > edge || Math.abs(p.z) > edge) return false;
-    const blocked = this.map.boxes.some(
+    const blocked = solidsAround(this.map, p.x, p.z, BODY_RADIUS).some(
       (b) =>
         b.kind !== "roof" &&
         Math.abs(p.x - b.x) < b.hx + BODY_RADIUS &&

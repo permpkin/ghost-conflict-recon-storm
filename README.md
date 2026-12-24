@@ -60,7 +60,7 @@ The squad holds out against wave after wave until everyone is down. The result i
 - **Orders:** wave enemies hear every few seconds roughly where the squad is, so hiding never stalls a wave.
   Anyone stuck and out of sight for 45 seconds is sent in again from elsewhere.
 - **Maps** can mark where the squad starts and where waves arrive, on foot or in vehicles (`stands` and `entries`).
-  For anything not marked, `findEntries()` picks places near the edge.
+  For anything not marked, `findEntries()` picks places around the squad.
 
 ## Friends, public matches and accounts
 
@@ -105,6 +105,13 @@ draws it. Work in progress is kept in the browser until you save.
 - **Format:** `shared/map-file.ts` defines a saved map and checks every value in it. `shared/items.ts` lists what
   can be placed and which solids each item is made of. `shared/map-build.ts` turns a file into the world, levels
   the ground under buildings, and lists what makes a map unplayable.
+- **Size:** from 120 to 480 m a side (`MAP_SIZES`), and larger maps may hold more objects (`MAX_ITEMS`). Changing the size
+  in the editor adds or cuts land all round and leaves everything else in place.
+- **Zones:** `client/zones.ts` splits the map into 60 m squares and draws only those close to the camera or in its view this
+  side of the fog, with the soldiers and vehicles there. Put anything that stays in place on the map into `zones`, not
+  into the scene. This is drawing only: the server and the AI keep running the whole map.
+- **Finding solids:** use `solidsAround()` and `solidsAlong()` in `shared/solids.ts` rather than going through all of
+  `map.boxes`, so that large maps cost no more per tick.
 - **Built-in maps** are in `shared/maps/`, in the same format, so the editor can open them.
 - **Storage:** `worker/maps.ts` keeps files in R2 and the list in D1. A map saved while signed in
   belongs to that account and is listed for everyone. A guest's map is unlisted, and only the browser that saved
