@@ -187,7 +187,9 @@ export class SquadOrders {
   }
 
   private pickName(): string {
-    return this.pick === null ? "All team" : this.links.name(this.pick);
+    if (this.pick !== null) return this.links.name(this.pick);
+    const others = this.links.net()?.roster.some((r) => r.team === this.links.team() && !this.links.squad().includes(r.id));
+    return others ? "All squad" : "All team";
   }
 
   /** `sight` is the player's aim line, or null while they can't act. */

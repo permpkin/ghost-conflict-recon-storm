@@ -1,6 +1,6 @@
 # Ghost Conflict: Recon Storm
 
-Browser squad shooter for 1–4 players in co-op or against waves, or up to 8 in versus. AI fills every empty slot.
+Browser squad shooter for up to 64 players, in co-op, against waves or in versus. AI fills every empty slot.
 Built with three.js, Cloudflare Workers and Durable Objects.
 
 ## Run it
@@ -24,6 +24,7 @@ terminals and open http://localhost:5173.
 | `npm test` | Game rules, maps, message validation, AI and sign-in |
 | `npm run test:online` | Real connections, accounts, public matches and maps against a running local server |
 | `npm run typecheck` | Client, shared and Worker code |
+| `npm run load -- 64 versus desert 20` | How a running local server copes with that many simulated players, on that map, for that many seconds |
 
 ## Original Ghost Recon models
 
@@ -65,6 +66,29 @@ their side and sends an input for each AI soldier, in the same form a player wou
 those inputs, so a host can't fake hits or health. If a host leaves or hides their tab, another player on that
 side takes over and the round continues. While a side has no players, the other side's host runs its AI.
 
+## Large matches
+
+- **Size:** whoever opens a room picks 4, 8, 16, 32 or 64 players (`MATCH_SIZES` in `shared/protocol.ts`). Versus starts
+  at 8. A side is made of squads of four. Orders, markers, squad cards and switching soldiers stay within your squad.
+  Co-op and wave enemies grow by half for each extra squad, up to 64 alive at once.
+- **Updates by distance:** `shared/interest.ts` decides how often each player hears about each soldier and vehicle.
+
+  | Distance | Updates per second |
+  | --- | --- |
+  | Up to 45 m | 15 |
+  | Up to 90 m | 7.5 |
+  | Up to 150 m | 3.75 |
+  | Farther | 1.9 |
+
+  Teammates count as twice as far away. Whatever a player aims at gets the full rate at any distance, and so does
+  everything for a player whose browser runs AI. Deaths and other changes of state go out at once.
+- **Fair hits:** soldiers updated less often are drawn a little further in the past. The server works out the same
+  delay for each shooter and target, and checks shots against what the shooter saw.
+- **Messages:** browsers send 30 inputs a second, packed two to a message at 32 players and three at 64, because
+  a Durable Object handles about 1,000 messages a second.
+- **Cost:** a full 64-player match sends about 640 messages a second. Cloudflare bills 20 of them as one request, so
+  the free plan's 100,000 requests a day last roughly 50 minutes.
+
 ## Versus
 
 - First side to win 3 rounds takes the match, or whoever leads after 7. A round lasts up to 5 minutes, then the
@@ -83,7 +107,7 @@ The squad holds out against wave after wave until everyone is down. The result i
   from wave 4 on.
 - **Between waves** there are 20 seconds. The fallen come back, and everyone gets full health and ammunition. Supply crates are refilled.
   Bodies, wrecks and enemy vehicles the squad didn't take are cleared away.
-- **Limit:** at most 24 enemies are alive at once, as in co-op. The rest of a wave follows as they fall. Enemies live in fixed
+- **Limit:** at most 24 enemies are alive at once with one squad, and up to 64 with more, as in co-op. The rest of a wave follows as they fall. Enemies live in fixed
   places in `world.soldiers`, and a `recruits` message tells clients who took over a place. `Soldier.gone` and
   `VehicleStatus.Gone` mark places that are empty.
 - **Orders:** wave enemies hear every few seconds roughly where the squad is, so hiding never stalls a wave.

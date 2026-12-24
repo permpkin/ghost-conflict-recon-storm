@@ -6,14 +6,14 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { AI_INTERVAL, AiDirector } from "../shared/ai";
 import { buildMap } from "../shared/map-build";
-import { inputsPerMessage, type MatchSize, packAi, packInput, type RosterEntry, type ServerMessage, type SoldierRow } from "../shared/protocol";
+import { inputsPerMessage, MATCH_SIZES, packAi, packInput, type RosterEntry, type ServerMessage, type SoldierRow } from "../shared/protocol";
 import { Scenery } from "../shared/scenery";
 import { type Input, TICK_RATE } from "../shared/soldier";
 import { Timeline } from "../shared/timeline";
 
 const [players = "64", mode = "versus", map = "desert", seconds = "20"] = process.argv.slice(2);
 const count = Number(players);
-const size = Math.max(count, mode === "versus" ? 8 : 4);
+const size = MATCH_SIZES.find((n) => n >= Math.max(count, mode === "versus" ? 8 : 4)) ?? 64;
 const server = process.env.ONLINE_URL ?? "ws://localhost:8787";
 const room = `L${Math.random().toString(36).slice(2, 9).toUpperCase()}`;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -78,7 +78,7 @@ class Player {
     if (!latest || this.socket.readyState !== WebSocket.OPEN) return;
     const own = latest.me && orders.get(latest.me.id);
     this.unsent.push({ mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, stance: 0, ...own, seq: ++this.seq });
-    if (this.unsent.length < inputsPerMessage(size as MatchSize)) return;
+    if (this.unsent.length < inputsPerMessage(size)) return;
     this.socket.send(JSON.stringify({ t: "in", i: this.unsent.map(packInput), v: Math.max(0, latest.tick - 2) }));
     this.unsent = [];
   }
@@ -128,6 +128,7 @@ function serverTime(): number | null {
 }
 
 const everyone: Player[] = [];
+console.log(`Room ${room}. Join it in a browser to see the match`);
 for (let i = 0; i < count; i++) {
   everyone.push(new Player(`Load ${i + 1}`));
   await wait(i === 0 ? 1500 : 40);
