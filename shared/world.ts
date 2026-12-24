@@ -7,6 +7,7 @@ import { applyImpact, isKnockedDown, type Push, RISE_TIME } from "./impact";
 import {
   type Box,
   type GameMap,
+  type Spawn,
   hasLineOfSight,
   MAX_WADE,
   panesBetween,
@@ -17,7 +18,7 @@ import {
   waterDepth,
   type WorldHit,
 } from "./map";
-import { clamp, distance2d, pointAlong, turnToward, type Vec3 } from "./math";
+import { clamp, distance2d, headingTo, pointAlong, turnToward, type Vec3 } from "./math";
 import type { Gun } from "./kits";
 import {
   type AiInput,
@@ -44,6 +45,8 @@ import {
   round,
   type SoldierRow,
   type Team,
+  type WaveRow,
+  type WaveTraits,
 } from "./protocol";
 import { type Break, Scenery } from "./scenery";
 import { Sightings } from "./sight";
@@ -54,6 +57,7 @@ import {
   Button,
   createBody,
   DT,
+  GRENADES,
   gunDirection,
   has,
   type HitZone,
@@ -78,6 +82,7 @@ import {
   ZONE_DAMAGE,
 } from "./soldier";
 import { type Pose, seatPoint, type VehicleState } from "./vehicle";
+import { type Entries, findEntries, WAVE_VEHICLES, WaveDirector, waveStart, WAVES } from "./waves";
 
 const BLEED_OUT_TICKS = 60 * TICK_RATE;
 const ROUND_BREAK_TICKS = 8 * TICK_RATE;
@@ -126,6 +131,9 @@ export interface Soldier {
   route?: number;
   /** Id of the vehicle this enemy crews. No other AI may drive it. */
   crew?: number;
+  wave?: WaveTraits;
+  /** Not on the map: a place for an enemy of a later wave. */
+  gone?: boolean;
   body: Body;
   hp: number;
   life: LifeId;
@@ -188,6 +196,10 @@ export class World {
   fleet!: Fleet;
   arsenal!: Arsenal;
   awareness!: Awareness;
+  private waves: WaveDirector | null = null;
+  /** Worked out once, because the ways in don't depend on the round. */
+  private readonly entries: Entries | null;
+  private recruits: RosterEntry[] = [];
   tick = 0;
   round = 0;
   phase: Phase = "playing";
@@ -228,6 +240,7 @@ export class World {
     this.map = { ...map };
     this.scenery = new Scenery(this.map);
     this.sightings = new Sightings(this.map, (id) => this.isHiding(this.soldiers[id]));
+    this.entries = mode === "waves" ? findEntries(this.map) : null;
     this.startRound();
   }
 
@@ -503,11 +516,13 @@ export class World {
     this.fuses = [];
     this.grenades = [];
     this.scenery.reset();
+    // Vehicles with an enemy crew belong to the co-op mission.
+    const parked = this.entries ? this.map.vehicles.filter((v) => !v.crew) : this.map.vehicles;
     this.fleet = new Fleet(this.map, this.soldiers, {
       hurt: (s, amount, by, push) => this.damage(s, amount, "body", by, push),
       ram: (box, at, velocity, mass, by) => this.ram(box, at, velocity, mass, by),
       explode: (at, by) => this.explode(at, by, VEHICLE_BLAST),
-    });
+    }, parked, this.entries ? WAVE_VEHICLES : 0);
     this.arsenal = new Arsenal(this.map, this.soldiers, this.fleet, {
       emit: (e) => this.events.push(e),
       shoot: (s, view, gun, muzzle) => this.shoot(s, view, { gun, muzzle }),
@@ -520,8 +535,13 @@ export class World {
     });
     this.awareness = new Awareness(this.soldiers, this.map, this.random, (e) => this.events.push(e));
     this.marks = [];
-    this.addSquad(0);
-    if (this.mode === "versus") this.addSquad(1);
+    this.recruits = [];
+    this.waves = null;
+    // Sides swap ends every round, because maps aren't symmetrical.
+    const end = (team: Team) => this.map.spawns[(team + this.matchRound - 1) % 2];
+    this.addSquad(0, this.entries ? waveStart(this.map) : end(0));
+    if (this.mode === "versus") this.addSquad(1, end(1));
+    else if (this.entries) this.waves = this.prepareWaves(this.entries);
     else this.addEnemies();
     for (const p of this.players.values()) {
       p.soldier = null;
@@ -530,8 +550,14 @@ export class World {
   }
 
   private addSoldier(team: Team, role: Role, name: string, x: number, z: number, yaw: number): Soldier {
-    const s: Soldier = {
-      id: this.soldiers.length,
+    const s = this.createSoldier(this.soldiers.length, team, role, name, { x, z, yaw });
+    this.soldiers.push(s);
+    return s;
+  }
+
+  private createSoldier(id: number, team: Team, role: Role, name: string, { x, z, yaw }: Spawn): Soldier {
+    return {
+      id,
       team,
       role,
       name,
@@ -547,13 +573,9 @@ export class World {
       firedAt: -Infinity,
       trod: { x: 0, z: 0 },
     };
-    this.soldiers.push(s);
-    return s;
   }
 
-  private addSquad(team: Team): void {
-    // Sides swap ends every round, because maps aren't symmetrical.
-    const spawn = this.map.spawns[(team + this.matchRound - 1) % 2];
+  private addSquad(team: Team, spawn: Spawn): void {
     SQUAD_ROLES.forEach((role, i) =>
       this.addSoldier(team, role, SQUAD_NAMES[team][i], spawn.x + (i - 1.5) * SQUAD_SPACING, spawn.z, spawn.yaw),
     );
@@ -587,6 +609,80 @@ export class World {
     });
   }
 
+  // -- Waves -----------------------------------------------------------------
+
+  private prepareWaves(entries: Entries): WaveDirector {
+    const slots = Array.from({ length: WAVES.alive }, () => {
+      const s = this.addSoldier(1, "assault", "Hostile", 0, 0, 0);
+      s.life = Life.Dead;
+      s.gone = true;
+      return s.id;
+    });
+    return new WaveDirector(this.map, entries, this.soldiers, slots, this.random, {
+      fleet: this.fleet,
+      awareness: this.awareness,
+      people: () => this.players.size,
+      enlist: (id, role, at, traits, crew) => this.enlist(id, role, at, traits, crew),
+      dismiss: (id) => {
+        const s = this.soldiers[id];
+        this.fleet.eject(s);
+        this.arsenal.leave(s);
+        this.awareness.drop(id);
+        s.life = Life.Dead;
+        s.gone = true;
+      },
+      resupply: () => this.resupply(),
+    });
+  }
+
+  private enlist(id: number, role: Role, at: { x: number; z: number }, wave: WaveTraits, crew?: number): void {
+    const { x, z } = crew === undefined ? this.openSpot(at.x, at.z, 5) : at;
+    const s = this.createSoldier(id, 1, role, "Hostile", { x, z, yaw: headingTo(at, waveStart(this.map)) });
+    s.zone = { x: at.x, z: at.z, radius: GUARD_RADIUS };
+    s.wave = wave;
+    this.soldiers[id] = s;
+    if (crew !== undefined) {
+      s.crew = crew;
+      this.fleet.man(s);
+    }
+    this.recruits.push(rosterEntry(s));
+  }
+
+  /** Between waves the whole squad is back on its feet, with full health, ammunition and supply crates. */
+  private resupply(): void {
+    this.arsenal.restock();
+    const start = waveStart(this.map);
+    for (const s of this.soldiers) {
+      if (s.team !== 0) continue;
+      if (s.life === Life.Dead) {
+        s.body = createBody(s.role, 0, 0, 0, start.yaw);
+        const { x, z } = this.openSpot(start.x, start.z, 3);
+        Object.assign(s.body, { x, z, y: terrainHeight(this.map, x, z) });
+        s.order = followOrder(NOBODY);
+        this.recruits.push(rosterEntry(s));
+      } else if (s.life === Life.Downed) {
+        s.body.stance = Stance.Crouch;
+        s.body.knock = RISE_TIME;
+      }
+      s.life = Life.Active;
+      s.hp = MAX_HP;
+      s.body.reserve = gunIn(s.role, s.body.slot).reserve;
+      s.body.stowedReserve = gunIn(s.role, s.body.slot === 0 ? 1 : 0).reserve;
+      s.body.grenades = GRENADES;
+    }
+  }
+
+  /** Who joined since the last call. Players need to know before the next snapshot. */
+  takeRecruits(): RosterEntry[] {
+    const r = this.recruits;
+    this.recruits = [];
+    return r;
+  }
+
+  waveRow(): WaveRow | null {
+    return this.waves?.row() ?? null;
+  }
+
   private enemyRole(): Role {
     const roll = this.random();
     return roll < 0.65 ? "assault" : roll < 0.85 ? "gunner" : "sniper";
@@ -609,9 +705,7 @@ export class World {
   }
 
   roster(): RosterEntry[] {
-    return this.soldiers.map(({ id, team, role, name, zone, radio, route, crew }) => ({
-      id, team, role, name, zone, radio, route, crew,
-    }));
+    return this.soldiers.map(rosterEntry);
   }
 
   // -- Simulation ------------------------------------------------------------
@@ -641,6 +735,8 @@ export class World {
     if (this.phase === "playing") {
       this.stepNoise();
       this.awareness.step(this.tick);
+      this.waves?.step();
+      if (this.waves) this.score[0] = this.waves.number;
     }
     this.remember();
     if (this.mode === "versus") this.sightings.update(this.soldiers, this.tick);
@@ -1022,9 +1118,10 @@ export class World {
   private checkRoundEnd(): void {
     const standing = (t: Team) => this.soldiers.filter((s) => s.team === t && s.life === Life.Active).length;
     const [a, b] = [standing(0), standing(1)];
-    if (a > 0 && b > 0 && this.secondsLeft() !== 0) return;
+    // Waves go on until the squad falls.
+    if (a > 0 && (this.waves || (b > 0 && this.secondsLeft() !== 0))) return;
     this.roundEndTick = this.tick + ROUND_BREAK_TICKS;
-    if (this.mode === "coop") {
+    if (this.mode !== "versus") {
       this.phase = a > 0 ? "won0" : "won1";
       this.over = true;
       return;
@@ -1045,7 +1142,7 @@ export class World {
   result(): Result | null {
     if (!this.over) return null;
     const [a, b] = this.score;
-    const winner = this.mode === "coop" ? (this.phase === "won0" ? 0 : 1) : a === b ? null : a > b ? 0 : 1;
+    const winner = this.mode !== "versus" ? (this.phase === "won0" ? 0 : 1) : a === b ? null : a > b ? 0 : 1;
     const tallies = new Map(
       [...this.tallies].filter(([id, t]) => this.players.has(id) || t.kills + t.downs + t.revives > 0),
     );
@@ -1071,7 +1168,7 @@ export class World {
   /** Every soldier, with enemies that `view` can't see blanked out. */
   rows(view: Team | null = null): SoldierRow[] {
     return this.soldiers.map((s) =>
-      view === null || s.team === view || s.life !== Life.Active || this.sightings.sees(view, s.id, this.tick)
+      !s.gone && (view === null || s.team === view || s.life !== Life.Active || this.sightings.sees(view, s.id, this.tick))
         ? this.fullRow(s)
         : [s.id, 0, 0, 0, 0, 0, 0, s.life, 0, 0, s.controller, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     );
@@ -1162,6 +1259,10 @@ export class World {
     return { ...this.soldiers[p.soldier].body, id: p.soldier, ack: p.ack };
   }
 }
+
+const rosterEntry = ({ id, team, role, name, zone, radio, route, crew, wave }: Soldier): RosterEntry => ({
+  id, team, role, name, zone, radio, route, crew, wave,
+});
 
 const other = (team: Team): Team => (team === 0 ? 1 : 0);
 

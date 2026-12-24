@@ -1,5 +1,5 @@
 import { footprint, isBuilding, isFoliage, type ItemKind, ITEMS, type MapItem, type Turn, usualItem } from "../items";
-import type { Biome, Guard, Route } from "../map";
+import type { Biome, Guard, Route, Spawn, WaveEntry } from "../map";
 import { type MapFile, type MapSize, packHeights, samplesFor, WHITE } from "../map-file";
 import { clamp, distance2d, lerp, seededRandom } from "../math";
 
@@ -9,17 +9,19 @@ export interface Circle {
   r: number;
 }
 
-type Plan = Omit<MapFile, "v" | "heights" | "items" | "guards" | "routes"> & {
+type Plan = Omit<MapFile, "v" | "heights" | "items" | "guards" | "routes" | "stands" | "entries"> & {
   biome: Biome;
   size: MapSize;
   guards?: Guard[];
   routes?: Route[];
+  stands?: Spawn[];
+  entries?: WaveEntry[];
   /** Terrain height in metres. */
   height: (x: number, z: number) => number;
 };
 
 /** A map file with terrain and no objects yet. */
-export function sketch({ height, guards = [], routes = [], ...plan }: Plan): MapFile {
+export function sketch({ height, guards = [], routes = [], stands = [], entries = [], ...plan }: Plan): MapFile {
   const n = samplesFor(plan.size);
   const cell = plan.size / (n - 1);
   const levels = new Uint16Array(n * n);
@@ -29,7 +31,7 @@ export function sketch({ height, guards = [], routes = [], ...plan }: Plan): Map
       levels[iz * n + ix] = Math.round(clamp(h / plan.relief, 0, 1) * WHITE);
     }
   }
-  return { v: 1, ...plan, heights: packHeights(levels), items: [], guards, routes };
+  return { v: 1, ...plan, heights: packHeights(levels), items: [], guards, routes, stands, entries };
 }
 
 const round = (v: number, digits: number) => Number(v.toFixed(digits));

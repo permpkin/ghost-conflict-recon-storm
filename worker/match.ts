@@ -52,6 +52,7 @@ export class Match extends DurableObject<Env> {
   private lastTime = 0;
   private owed = 0;
   private sentRound = 0;
+  private sentScore = 0;
   /** Listed for strangers, who need an account to join. */
   private open = false;
   /** In the link players pass on, so friends can join a public match without an account. */
@@ -268,6 +269,13 @@ export class Match extends DurableObject<Env> {
         this.broadcast({ t: "scenery", rows: world.scenery.state(), ground: world.scenery.groundState() });
         this.listingChanged = true;
       }
+      const recruits = world.takeRecruits();
+      if (recruits.length > 0) this.broadcast({ t: "recruits", soldiers: recruits });
+      // The public list shows which wave a match is in.
+      if (world.score[0] !== this.sentScore) {
+        this.sentScore = world.score[0];
+        this.listingChanged = true;
+      }
       if (world.over !== this.resultSent) {
         this.resultSent = world.over;
         this.finish(world);
@@ -340,6 +348,7 @@ export class Match extends DurableObject<Env> {
       score: world.score,
       over: world.over,
       left: world.secondsLeft(),
+      wave: world.waveRow(),
       g: world.grenadeRows(),
       a: world.awareness.rows(),
       e: world.takeEvents(),

@@ -58,6 +58,7 @@ class TestClient {
     if (m.t === "players") this.players = m.players;
     if (m.t === "notice") this.notices.push(m.text);
     if (m.t === "roster") this.roster = m.soldiers;
+    if (m.t === "recruits") for (const r of m.soldiers) this.roster[r.id] = r;
     if (m.t === "scenery") this.scenery.load(m.rows, m.ground);
     if (m.t !== "snap") return;
     for (const e of m.e) {
@@ -162,6 +163,20 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     console.log(`${c.shots} shots, ${c.hits} hits, phase ${c.latest?.phase}`);
     expect(c.hits).toBeGreaterThanOrEqual(3);
   });
+
+  it("sends waves in, and tells late joiners who is there", async () => {
+    const room = newRoom();
+    const a = connect(room, "waves", true);
+    await wait(1000);
+    expect(a.latest!.wave).toMatchObject({ n: 0, left: 0 });
+    for (let i = 0; i < 40 && !a.latest!.s.some((r) => r[0] >= 4 && r[7] === 0); i++) await wait(500);
+    expect(a.latest!.wave).toMatchObject({ n: 1, next: null });
+    const b = connect(room, "coop");
+    await wait(700);
+    const here = b.latest!.s.filter((r) => r[0] >= 4 && r[21] === 1);
+    expect(here.length).toBeGreaterThan(0);
+    for (const [id] of here) expect(b.roster[id].wave).toEqual(a.roster[id].wave);
+  }, 40_000);
 
   it("disconnects malformed and flooding clients", async () => {
     const bad = connect(newRoom(), "coop");

@@ -1,5 +1,5 @@
 import { LIE_TIME, type Push, RISE_TIME } from "./impact";
-import { type Box, type GameMap, raycastWorld, standingHeight } from "./map";
+import { type Box, type GameMap, raycastWorld, type Spawn, standingHeight, type VehicleSpawn } from "./map";
 import { clamp, distance2d, type Vec3 } from "./math";
 import { NOBODY, round, type Team, type VehicleRow } from "./protocol";
 import { headingOf, yawQuat } from "./quat";
@@ -45,8 +45,10 @@ const TYRE_HP = 60;
 const GLASS_KNOCK = 5;
 const RUN_OVER_COOLDOWN = TICK_RATE / 2;
 
-export const VehicleStatus = { Fine: 0, Burning: 1, Wreck: 2 } as const;
-export type VehicleStatusId = 0 | 1 | 2;
+/** `Gone` is a place in the list that no vehicle uses right now. It is kept far off the map, where nothing meets it. */
+export const VehicleStatus = { Fine: 0, Burning: 1, Wreck: 2, Gone: 3 } as const;
+export type VehicleStatusId = 0 | 1 | 2 | 3;
+const NOWHERE = { x: 9000, z: 9000, yaw: 0 };
 
 export interface Vehicle {
   id: number;
@@ -69,6 +71,8 @@ export interface Vehicle {
   /** Ticks since the driver last steered, and since it last moved. */
   idle: number;
   rest: number;
+  /** Came with a wave. */
+  brought: boolean;
 }
 
 export interface Ride {
@@ -102,11 +106,19 @@ export class Fleet {
     private readonly map: GameMap,
     private readonly soldiers: readonly Soldier[],
     private readonly hooks: Hooks,
+    parked: readonly VehicleSpawn[] = map.vehicles,
+    /** Places kept for vehicles that arrive later. */
+    spare = 0,
   ) {
-    this.vehicles = map.vehicles.map(({ kind, x, z, yaw, team }, id) => ({
+    this.vehicles = parked.map((v, id) => this.build(id, v.kind, v, v.team));
+    for (let i = 0; i < spare; i++) this.retire(this.build(this.vehicles.length, "jeep", NOWHERE, 1));
+  }
+
+  private build(id: number, kind: VehicleKind, { x, z, yaw }: Spawn, team: Team): Vehicle {
+    return {
       id,
       kind,
-      state: createVehicle(map, kind, x, z, yaw),
+      state: createVehicle(this.map, kind, x, z, yaw),
       hp: VEHICLES[kind].hp,
       status: VehicleStatus.Fine,
       tyres: Array.from({ length: wheelCount(VEHICLES[kind]) }, () => TYRE_HP),
@@ -118,7 +130,18 @@ export class Fleet {
       driver: null,
       idle: 0,
       rest: 0,
-    }));
+      brought: false,
+    };
+  }
+
+  /** Bring an enemy vehicle in, using a place that is gone. */
+  deploy(id: number, kind: VehicleKind, at: Spawn): void {
+    this.vehicles[id] = { ...this.build(id, kind, at, 1), brought: true };
+  }
+
+  /** Take an empty vehicle or a wreck off the map. */
+  retire({ id, kind }: Vehicle): void {
+    this.vehicles[id] = { ...this.build(id, kind, NOWHERE, 1), status: VehicleStatus.Gone, rest: REST_TICKS };
   }
 
   rideOf(soldier: number): Ride | null {

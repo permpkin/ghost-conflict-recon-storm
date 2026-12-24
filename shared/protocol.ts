@@ -16,7 +16,8 @@ import {
 import type { VehicleStatusId } from "./fleet";
 import type { VehicleState } from "./vehicle";
 
-export type Mode = "coop" | "versus";
+export const MODES = ["coop", "waves", "versus"] as const;
+export type Mode = (typeof MODES)[number];
 export type Team = 0 | 1;
 export type Order = "follow" | "hold" | "go";
 export const ORDERS: readonly Order[] = ["follow", "hold", "go"];
@@ -35,7 +36,24 @@ export const NOBODY = 0;
 /** Snapshots go out every second tick (15 per second). */
 export const SNAPSHOT_EVERY = 2;
 export const MAX_MESSAGE_BYTES = 8192;
-export const MAX_PLAYERS: Record<Mode, number> = { coop: 4, versus: 8 };
+export const MAX_PLAYERS: Record<Mode, number> = { coop: 4, waves: 4, versus: 8 };
+
+/** How good an enemy from a wave is. */
+export interface WaveTraits {
+  /** 0 for the first wave, 1 at their best. */
+  skill: number;
+  grenades: number;
+}
+
+/** Progress in wave mode. */
+export interface WaveRow {
+  /** The wave under way, or the last one beaten during a break. */
+  n: number;
+  /** Enemies still to beat, including those on their way. */
+  left: number;
+  /** Seconds until the next wave, or null during one. */
+  next: number | null;
+}
 
 export interface RosterEntry {
   id: number;
@@ -50,6 +68,8 @@ export interface RosterEntry {
   route?: number;
   /** Id of the vehicle this enemy crews. */
   crew?: number;
+  /** Came with a wave, and always heads for the squad. */
+  wave?: WaveTraits;
 }
 
 /** What a player has done in the current match. */
@@ -70,7 +90,10 @@ export interface PlayerInfo extends Tally {
   votes: number;
 }
 
-/** A finished match. In co-op, team 0 is the squad and every mission is a match. */
+/**
+ * A finished match. In co-op and waves, team 0 is the squad and every mission is a match. In waves, the first
+ * number of the score is the wave they reached.
+ */
 export interface MatchSummary {
   id: string;
   mode: Mode;
@@ -112,7 +135,7 @@ export interface Me {
 /**
  * [id, x, y, z, yaw, pitch, stance, life, buttons, hp, controller, reloading, useProgress,
  *  lean, twist, tilt, stagger, knock, fall, coverX, coverZ, seen, dive, seconds into the dive]
- * When `seen` is 0 our side can't see this enemy, and everything except id, life and controller is blank.
+ * When `seen` is 0 our side can't see this enemy, or they aren't on the map, and everything except id, life and controller is blank.
  */
 export type SoldierRow = [
   number, number, number, number, number, number,
@@ -209,6 +232,8 @@ export interface OwnState extends Body {
 export type ServerMessage =
   | { t: "welcome"; you: number; room: string; mode: Mode; open: boolean; invite: string; tick: number; map: MapFile }
   | { t: "roster"; round: number; soldiers: RosterEntry[] }
+  /** In wave mode, new people take the places of some who are gone. */
+  | { t: "recruits"; soldiers: RosterEntry[] }
   /** All damage so far. Follows every roster. */
   | { t: "scenery"; rows: SceneryRow[]; ground: GroundRow[] }
   | { t: "players"; players: PlayerInfo[] }
@@ -225,6 +250,7 @@ export type ServerMessage =
       over: boolean;
       /** Seconds left in the round, or null when it isn't timed. */
       left: number | null;
+      wave: WaveRow | null;
       s: SoldierRow[];
       g: GrenadeRow[];
       a: AlertRow[];

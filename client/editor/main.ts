@@ -2,7 +2,7 @@ import {
   isFoliage, ITEM_KINDS, type ItemKind, ITEMS, type ItemSpec, type MapItem, usualItem,
 } from "../../shared/items";
 import { KIT_KINDS, KITS } from "../../shared/kits";
-import { type Biome, BIOMES, type EnemyZone, type Route, type Spawn, type VehicleSpawn } from "../../shared/map";
+import { type Biome, BIOMES, type EnemyZone, type Route, type Spawn, type VehicleSpawn, type WaveEntry } from "../../shared/map";
 import { buildMap, mapProblems } from "../../shared/map-build";
 import { cleanMapName, LIMITS, MAP_SIZES, type MapFile, type MapSize, MAX_ENEMIES, parseMapFile, WHITE } from "../../shared/map-file";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../../shared/maps";
@@ -21,6 +21,8 @@ type Tool =
   | { type: "zone" }
   | { type: "guard" }
   | { type: "route" }
+  | { type: "stand" }
+  | { type: "entry"; by: WaveEntry["by"] }
   | { type: "vehicle"; kind: "jeep" | "truck" };
 
 function find<T extends HTMLElement>(id: string): T {
@@ -129,6 +131,10 @@ function ghost({ x, z }: { x: number; z: number }) {
       return board.enemyGhost(x, z, nextZone.radius, nextZone.count, 0);
     case "guard":
       return board.enemyGhost(x, z, null, 1, nextSpawn.yaw);
+    case "stand":
+      return board.standGhost(x, z, nextSpawn.yaw);
+    case "entry":
+      return board.entryGhost({ x, z, by: tool.by });
     case "route": {
       const from = drawing && (drawing.index === null ? drawing.points : doc.body.routes[drawing.index].points).at(-1);
       return board.routeGhost(from ? [from, { x, z }] : [{ x, z }]);
@@ -150,6 +156,10 @@ function hint(): string {
       return paints(tool.kind) ? "Click to place one, or drag to scatter several." : "Click to place. R turns it.";
     case "route":
       return drawing?.points.length ? "Click to add the next point. Enter finishes the route." : "Click where the route starts.";
+    case "stand":
+      return "Click where the squad starts in wave mode. Without this it starts at the team 1 start. R turns it.";
+    case "entry":
+      return `Click where waves arrive ${tool.by === "foot" ? "on foot" : "in vehicles"}. Without any, the game picks places near the edge.`;
     default:
       return tool.type === "zone" ? "Click to place. Enemies start at random spots inside." : "Click to place. R turns it.";
   }
@@ -186,6 +196,14 @@ function place(x: number, z: number): boolean {
     case "vehicle":
       if (body.vehicles.length >= LIMITS.vehicles) return full("vehicles", LIMITS.vehicles);
       body.vehicles.push({ ...nextVehicle, kind: tool.kind, ...at });
+      break;
+    case "stand":
+      // There is only one, so placing it again moves it.
+      body.stands = [{ ...nextSpawn, ...at }];
+      break;
+    case "entry":
+      if (body.entries.length >= LIMITS.entries) return full("wave entry points", LIMITS.entries);
+      body.entries.push({ ...at, by: tool.by });
       break;
     case "route":
       return placePoint(at);
@@ -375,6 +393,9 @@ function buildTools(): void {
   group("Terrain", Object.entries(BRUSH_LABELS).map(([b, label]) => [label, { type: "brush", brush: b as Brush }]));
   for (const name of ["Trees and rocks", "Foliage", "Buildings", "Walls", "Props"] as const) group(name, items(name));
   group("Enemies", [["Enemy zone", { type: "zone" }], ["Enemy spawn point", { type: "guard" }]]);
+  group("Wave mode", [
+    ["Squad start", { type: "stand" }], ["Entry on foot", { type: "entry", by: "foot" }], ["Vehicle entry", { type: "entry", by: "vehicle" }],
+  ]);
   group("Routes", [["Draw a route", { type: "route" }]]);
   group("Vehicles", [["Jeep", { type: "vehicle", kind: "jeep" }], ["Truck", { type: "vehicle", kind: "truck" }]]);
 }
@@ -501,6 +522,7 @@ function vehicleFields(o: VehicleSpawn, kind: VehicleSpawn["kind"], edits: boole
   return [user, slider({ label: "Crew", value: o.crew!, min: 1, max: VEHICLES[kind].seats.length, step: 1, set: (v) => (o.crew = v) }, edits)];
 }
 
+const ENTRY_KINDS = [["foot", "On foot"], ["vehicle", "In vehicles"]] as const;
 const ROUTE_ENDS = [["return", "Go back and forth"], ["stay", "One way, then stay"]] as const;
 
 function button(label: string, run: () => void): HTMLButtonElement {
@@ -527,13 +549,15 @@ function drawSettings(): void {
       const route = doc.body.routes[index];
       return title(`Route ${index + 1}`, picker("At the end", route.end, ROUTE_ENDS, (v) => (route.end = v), true), row);
     }
-    if (!("radius" in o)) row.append(button("Turn", turnIt));
+    if ("turn" in o || "yaw" in o) row.append(button("Turn", turnIt));
     if (selected.list !== "spawns") row.append(button("Remove", removeIt));
     row.append(button("Show in 3D", () => preview.lookAt(o.x, doc.metresAt(o.x, o.z), o.z)));
     const travels = selected.list === "zones" || selected.list === "guards" || ("crew" in o && (o.crew ?? 0) > 0);
     const extra = travels ? [routeField(o as Traveller)] : [];
     if (travels) row.append(button("Draw a route", () => drawRouteFrom(o as Traveller)));
-    if ("turn" in o) title(ITEMS[o.kind].label, ...itemFields(o, true), row);
+    if ("by" in o) title("Wave entry point", picker("Arrive", o.by, ENTRY_KINDS, (v) => (o.by = v), true), row);
+    else if (selected.list === "stands") title("Wave mode start", row);
+    else if ("turn" in o) title(ITEMS[o.kind].label, ...itemFields(o, true), row);
     else if ("radius" in o) title("Enemy zone", ...zoneFields(o, true), ...extra, row);
     else if ("kind" in o) title(o.kind === "jeep" ? "Jeep" : "Truck", ...vehicleFields(o, o.kind, true), ...extra, row);
     else title(selected.list === "guards" ? "Enemy spawn point" : `Team ${selected.index + 1} start`, ...extra, row);
@@ -557,6 +581,10 @@ function drawSettings(): void {
       return title(ITEMS[tool.kind].label, ...itemFields(itemFor(tool.kind), false));
     case "zone":
       return title("Enemy zone", ...zoneFields(nextZone, false));
+    case "stand":
+      return title("Wave mode start");
+    case "entry":
+      return title("Wave entry point");
     case "guard":
       return title("Enemy spawn point");
     case "vehicle":
@@ -603,7 +631,7 @@ function turnIt(): void {
   }
   if (tool.type === "item") doc.turn(itemFor(tool.kind));
   else if (tool.type === "vehicle") doc.turn(nextVehicle);
-  else if (tool.type === "guard") doc.turn(nextSpawn);
+  else if (tool.type === "guard" || tool.type === "stand") doc.turn(nextSpawn);
   draw();
 }
 

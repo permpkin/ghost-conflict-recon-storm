@@ -6,6 +6,7 @@ import { DRIVE_ROOM } from "./driver";
 import { NavGrid } from "./nav";
 import { sceneryCost } from "./scenery";
 import { SQUAD_SPACING } from "./soldier";
+import { waveStart, WAVES } from "./waves";
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
 const smoothstep = (lo: number, hi: number, v: number) => smooth(clamp((v - lo) / (hi - lo), 0, 1));
@@ -49,6 +50,8 @@ export function buildMap(file: MapFile): GameMap {
     spawns: file.spawns,
     vehicles: file.vehicles,
     routes: file.routes,
+    stands: file.stands,
+    entries: file.entries,
     crates: file.items.flatMap(({ kind, x, z, kit }) => (kind === "supply" && kit ? [{ x, z, kit }] : [])),
   };
   levelBuildings(map, file.items.filter((i) => isBuilding(i.kind)));
@@ -125,9 +128,12 @@ export function mapProblems(file: MapFile): string[] {
     return false;
   };
 
-  const starts = file.spawns.map((s, team) =>
-    [-1.5, -0.5, 0.5, 1.5].every((i) => spot(`The team ${team + 1} start`, s.x + i * SQUAD_SPACING, s.z, 0.6)),
-  );
+  const squadSpot = (name: string, s: { x: number; z: number }) =>
+    [-1.5, -0.5, 0.5, 1.5].every((i) => spot(name, s.x + i * SQUAD_SPACING, s.z, 0.6));
+  const starts = file.spawns.map((s, team) => squadSpot(`The team ${team + 1} start`, s));
+  const standsFit = file.stands.every((s) => squadSpot("The wave mode start", s));
+  const entryNames = file.entries.map((e, i) => `Wave entry point ${i + 1} (${e.by === "foot" ? "on foot" : "vehicles"})`);
+  const entriesFit = file.entries.map((e, i) => spot(entryNames[i], e.x, e.z, e.by === "foot" ? 0.5 : 2.5));
   file.guards.forEach((g, i) => spot(`Enemy spawn point ${i + 1}`, g.x, g.z, 0.5));
   file.vehicles.forEach((v, i) => {
     const half = v.kind === "jeep" ? 2.2 : 3.6;
@@ -149,6 +155,17 @@ export function mapProblems(file: MapFile): string[] {
     });
     map.crates.forEach((c, i) => {
       if (!reachable(c, 2)) out.push(`Supply crate ${i + 1} ${cutOff}`);
+    });
+  }
+
+  if (standsFit && starts[0]) {
+    const start = waveStart(map);
+    const ways = { foot: new NavGrid(map).reachable(start), vehicle: new NavGrid(map, DRIVE_ROOM).reachable(start) };
+    file.entries.forEach((e, i) => {
+      if (!entriesFit[i]) return;
+      const gap = Math.hypot(e.x - start.x, e.z - start.z);
+      if (gap < WAVES.keepAway) out.push(`${entryNames[i]} is too close to where the squad starts. Keep ${WAVES.keepAway} m between them`);
+      else if (!ways[e.by](e)) out.push(`${entryNames[i]} has no way through to where the squad starts`);
     });
   }
 

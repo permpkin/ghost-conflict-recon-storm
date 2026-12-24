@@ -95,6 +95,7 @@ export class SoldierView {
   private readonly last = new THREE.Vector3();
   private readonly feet: Record<"R" | "L", Foot>;
   private started = false;
+  private dead = false;
   private ride: SoldierState["ride"];
   private hands: SoldierState["hands"];
   private pack: { kit: KitKind; model: THREE.Object3D } | null = null;
@@ -151,6 +152,13 @@ export class SoldierView {
     return this.gun.model;
   }
 
+  /** Free what isn't shared with other soldiers. */
+  dispose(): void {
+    this.ragdoll.reset();
+    this.rig.mesh.skeleton.dispose();
+    for (const { model } of this.guns) model.traverse((o) => o instanceof THREE.Mesh && (o.geometry as THREE.BufferGeometry).dispose());
+  }
+
   fired(): void {
     this.recoil = Math.min(1.4, this.recoil + 0.7);
     this.raisedFor = 1.3;
@@ -182,10 +190,6 @@ export class SoldierView {
     return this.pose[name].p.clone();
   }
 
-  dispose(): void {
-    this.ragdoll.reset();
-  }
-
   muzzleWorld(out = new THREE.Vector3()): THREE.Vector3 {
     out.set(0, 0.065, this.gun.muzzle).applyQuaternion(this.weapon.quaternion).add(this.weapon.position);
     return this.group.localToWorld(out);
@@ -193,13 +197,15 @@ export class SoldierView {
 
   update(dt: number, state: SoldierState): void {
     this.group.visible = !state.hidden;
-    if (state.hidden) {
-      // Appear in the right place next time, without gliding there.
+    const back = this.dead && state.life !== Life.Dead;
+    this.dead = state.life === Life.Dead;
+    if (state.hidden || back) {
+      // Appear in the right place, without gliding there. The dead come back at the start between waves.
       this.started = false;
       this.velocity.set(0, 0, 0);
       this.ragdoll.reset();
-      return;
     }
+    if (state.hidden) return;
     this.ride = state.ride;
     this.hands = state.hands;
     const s = state.ride ? this.sit(dt, state, state.ride) : state;

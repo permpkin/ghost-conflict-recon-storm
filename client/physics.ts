@@ -1,5 +1,6 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
+import { VehicleStatus } from "../shared/fleet";
 import type { Box, GameMap } from "../shared/map";
 import { eyeHeight, Life } from "../shared/soldier";
 import { toWorld, VEHICLES } from "../shared/vehicle";
@@ -150,9 +151,15 @@ export class Physics {
   private moveCars(cars: readonly CarState[]): void {
     const physics = this.engine!;
     cars.forEach((c, i) => {
+      let body: RAPIER.RigidBody | undefined = this.cars[i];
+      if (c.status === VehicleStatus.Gone) {
+        // The next vehicle in this place may be of another kind.
+        if (body) this.world!.removeRigidBody(body);
+        delete this.cars[i];
+        return;
+      }
       const { at: middle, half } = VEHICLES[c.kind].hull;
       const p = toWorld(c, middle);
-      let body = this.cars[i];
       if (!body) {
         body = this.world!.createRigidBody(physics.RigidBodyDesc.kinematicPositionBased().setTranslation(p.x, p.y, p.z));
         const shape = physics.ColliderDesc.cuboid(half.x, half.y, half.z).setFriction(0.4);

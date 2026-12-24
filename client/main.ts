@@ -11,6 +11,7 @@ import {
   type GrenadeRow,
   isRoomCode,
   type MapInfo,
+  MODES,
   type OwnState,
   type RosterEntry,
   type Team,
@@ -55,6 +56,7 @@ import { buildScene, disposeScene, moveSun } from "./scene";
 import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
 import { Sound } from "./sound";
+import { WAVES } from "../shared/waves";
 import { type CarState, VehicleView } from "./vehicle-view";
 
 const BASE_FOV = 58;
@@ -76,7 +78,7 @@ const sound = new Sound();
 let net: Connection | null = null;
 let views: SoldierView[] = [];
 let states: SoldierState[] = [];
-let carViews: VehicleView[] = [];
+let carViews: (VehicleView | undefined)[] = [];
 let cars: CarState[] = [];
 let seq = 0;
 let owed = 0;
@@ -187,7 +189,7 @@ function changeMap(next: GameMap): void {
 // -- Network events ------------------------------------------------------------
 
 function clearViews(): void {
-  for (const v of [...views, ...carViews]) scene.remove(v.group);
+  for (const v of [...views, ...carViews]) if (v) scene.remove(v.group);
   for (const v of views) v.dispose();
   views = [];
   carViews = [];
@@ -222,6 +224,16 @@ function onRoster(soldiers: RosterEntry[]): void {
   hud.buildSquad(soldiers, myTeam());
   predictor.reconcile(null);
   orders.reset();
+}
+
+function onRecruits(soldiers: RosterEntry[]): void {
+  for (const r of soldiers) {
+    const old = views[r.id];
+    if (old) scene.remove(old.group);
+    old?.dispose();
+    views[r.id] = new SoldierView(r, map, sceneryView.physics, false);
+    scene.add(views[r.id].group);
+  }
 }
 
 function onOwn(state: OwnState | null): void {
@@ -262,7 +274,7 @@ function onEvents(events: GameEvent[]): void {
         }
         effects.shot(from, to, e.hit);
         leaves.shot(from, to, camera.position, roster(e.id)?.team !== myTeam());
-        for (const v of carViews) v.passed(from, to);
+        for (const v of carViews) v?.passed(from, to);
         sceneryView.shot(from, to, e.hit, e.mounted ? (KITS[currentPost(e.id)?.gun.kind ?? "turret"].fires.gun?.damage ?? 0) : gunOf(e.id).damage);
         break;
       }
@@ -532,8 +544,14 @@ function frame(now: number): void {
     };
   }
   cars.forEach((c, i) => {
-    if (!carViews[i]) scene.add((carViews[i] = new VehicleView(c.kind, map)).group);
-    carViews[i].update(dt, c, { effects, glass, heard: heardBreaking });
+    let view = carViews[i];
+    if (c.status === VehicleStatus.Gone) {
+      if (view) scene.remove(view.group);
+      carViews[i] = undefined;
+      return;
+    }
+    if (!view) scene.add((carViews[i] = view = new VehicleView(c.kind, map)).group);
+    view.update(dt, c, { effects, glass, heard: heardBreaking });
     // Riders go exactly where the drawn vehicle is.
     c.seats.forEach((id, seat) => {
       if (id === null || !states[id]) return;
@@ -607,9 +625,10 @@ function plannedSpot(own: Body, mine: number) {
 function updateEngine(): void {
   let best = { volume: 0, effort: 0, deep: false, pan: 0 };
   cars.forEach((c, i) => {
-    if (c.seats[0] === null || c.status === VehicleStatus.Wreck) return;
-    const { distance, pan } = heardAt(carViews[i].group.position);
-    const effort = Math.min(1, Math.abs(carViews[i].speed) / VEHICLES[c.kind].topSpeed);
+    const view = carViews[i];
+    if (!view || c.seats[0] === null || c.status === VehicleStatus.Wreck) return;
+    const { distance, pan } = heardAt(view.group.position);
+    const effort = Math.min(1, Math.abs(view.speed) / VEHICLES[c.kind].topSpeed);
     const volume = (0.55 + effort * 0.45) / (1 + distance / 12);
     if (volume > best.volume) best = { volume, effort, deep: c.kind === "truck", pan };
   });
@@ -631,9 +650,9 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   const foes = states.filter((s, i) => roster(i)?.team !== team && !s.hidden);
   const heard = own ? net.heard.map(([turn, d]) => heardSpot(own, turn, d)) : [];
   hud.drawThreat(own && { ...own, yaw: controls.yaw }, [...foes, ...heard]);
-  hud.setStatus(`Enemies left: ${enemies}`, scoreLine(), `Room ${net.room}, ${net.players.length} online`);
+  hud.setStatus(waveLine() ?? `Enemies left: ${enemies}`, scoreLine(), `Room ${net.room}, ${net.players.length} online`);
   hud.setBanner(
-    phase === "playing" ? (own ? "" : "You're down. Waiting for a revive") : roundBanner(team),
+    phase === "playing" ? (own ? waveBanner() : "You're down. Waiting for a revive") : roundBanner(team),
   );
   board.update({ free: !controls.captured, held: controls.scoreboard });
   const danger = own && thrown.some(([, x, , z]) => Math.hypot(x - own.x, z - own.z) < GRENADE_BLAST.radius + 1);
@@ -676,6 +695,33 @@ function heardSpot(own: Body, turn: number, d: number) {
   return { x: own.x - Math.sin(a) * d, z: own.z - Math.cos(a) * d, life: Life.Active };
 }
 
+function waveLine(): string | null {
+  const wave = net?.latest?.wave;
+  if (!wave) return null;
+  if (wave.next !== null) return `Wave ${wave.n + 1} in ${wave.next} s`;
+  return `Wave ${wave.n}. Enemies left: ${wave.left}`;
+}
+
+/** The last wave announced, and until when its banner stays. */
+const announced = { n: 0, until: 0 };
+
+function waveBanner(): string {
+  const wave = net?.latest?.wave;
+  if (!wave) return "";
+  if (wave.next !== null) {
+    if (wave.n === 0) return "Get ready for the first wave";
+    // Say how it went, then leave the view clear until the next one is close.
+    if (wave.next > WAVES.pause - 5) return `Wave ${wave.n} beaten`;
+    return wave.next <= 5 ? `Wave ${wave.n + 1} in ${wave.next}` : "";
+  }
+  if (announced.n !== wave.n) {
+    announced.n = wave.n;
+    announced.until = performance.now() + 3000;
+    sound.ping();
+  }
+  return performance.now() < announced.until ? `Wave ${wave.n}` : "";
+}
+
 function scoreLine(): string {
   if (net?.mode !== "versus" || !net.latest) return "";
   const { score, left } = net.latest;
@@ -686,6 +732,7 @@ function scoreLine(): string {
 function roundBanner(team: Team): string {
   if (!net?.latest) return "";
   const { phase, over, score } = net.latest;
+  if (net.mode === "waves") return `Squad lost on wave ${score[0]}`;
   if (net.mode === "coop") return phase === "won0" ? "Area secured" : "Squad lost";
   if (over && score[0] === score[1]) return "Match drawn";
   if (over) return score[team] > score[team === 0 ? 1 : 0] ? "Match won" : "Match lost";
@@ -797,6 +844,7 @@ function join(choice: Omit<JoinOptions, "name" | "team" | "invite"> & Partial<Jo
         return scenery;
       },
       roster: onRoster,
+      recruits: onRecruits,
       own: onOwn,
       events: onEvents,
       closed(reason) {
@@ -842,7 +890,7 @@ const menuPanel = new Menu({
 function chosen(): Omit<JoinOptions, "room" | "name" | "invite"> {
   const data = new FormData(menu);
   const team = data.get("team");
-  const mode = data.get("mode") === "versus" ? "versus" : "coop";
+  const mode = MODES.find((m) => m === data.get("mode")) ?? "coop";
   return {
     mode,
     map: mapField.value,
@@ -853,7 +901,8 @@ function chosen(): Omit<JoinOptions, "room" | "name" | "invite"> {
 
 roomField.value = query.get("room")?.toUpperCase() ?? randomRoom();
 nameField.value = localStorage.getItem("name") ?? "";
-if (query.get("mode") === "versus") menu.querySelector<HTMLInputElement>('[value="versus"]')!.checked = true;
+const linkedMode = MODES.find((m) => m === query.get("mode"));
+if (linkedMode) menu.querySelector<HTMLInputElement>(`[name="mode"][value="${linkedMode}"]`)!.checked = true;
 
 const sides = document.querySelector<HTMLElement>("#sides")!;
 const showSides = () => (sides.hidden = chosen().mode !== "versus");

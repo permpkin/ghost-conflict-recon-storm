@@ -4,7 +4,7 @@ import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
 import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } from "./grenade";
 import { type Emplacement, KIT_KINDS, KITS, lobAim, REACH } from "./kits";
 import { type GameMap, hasLineOfSight, type Route } from "./map";
-import { aimAngles, angleDelta, clamp, distance2d, headingTo, type Vec3 } from "./math";
+import { aimAngles, angleDelta, clamp, distance2d, headingTo, lerp, type Vec3 } from "./math";
 import { NavGrid, type Point } from "./nav";
 import {
   type AiInput,
@@ -170,6 +170,17 @@ interface Skill {
 
 const SQUAD: Skill = { sight: 75, reaction: 0.45, error: 0.014, alertness: 3 };
 const GARRISON: Skill = { sight: 62, reaction: 0.9, error: 0.037, alertness: 1 };
+/** The first and the best enemies in wave mode. */
+const RAW: Skill = { sight: 58, reaction: 1.6, error: 0.052, alertness: 0.9 };
+const ELITE: Skill = { sight: 75, reaction: 0.45, error: 0.016, alertness: 2.5 };
+/** Wave crews drive up to this close to the squad, each vehicle to its own distance. */
+const DROP_OFF = [20, 26, 32] as const;
+
+function skillOf(u: Unit): Skill {
+  if (!u.wave) return u.zone ? GARRISON : SQUAD;
+  const mix = (key: keyof Skill) => lerp(RAW[key], ELITE[key], u.wave!.skill);
+  return { sight: mix("sight"), reaction: mix("reaction"), error: mix("error"), alertness: mix("alertness") };
+}
 const FIELD_OF_VIEW = 1.15;
 /** Things straight ahead are noticed twice as fast as things further to the side than this. */
 const FOCUS = 0.6;
@@ -353,6 +364,8 @@ export class AiDirector {
         flat: r[13] !== 0,
       };
     });
+    // A new vehicle in the same place gets a new driver.
+    for (const r of rows) if (r[11] === VehicleStatus.Gone) this.drivers.delete(r[0]);
     const parked = this.cars.filter((c) => c.moved < 0.1);
     this.nav.setParked(
       [...parked.map((c) => c.pose), ...this.posts],
@@ -403,7 +416,7 @@ export class AiDirector {
         wobble: this.random() * 100,
         rideAt: -Infinity,
         waitUntil: 0,
-        grenades: 2,
+        grenades: u.wave?.grenades ?? 2,
         nextThrowAt: this.now + 4 + this.random() * 8,
         throwing: null,
         gunBusyAt: 0,
@@ -439,7 +452,7 @@ export class AiDirector {
 
   private control(u: Unit, order: Command): Input {
     const b = this.brainOf(u);
-    const skill = u.zone ? GARRISON : SQUAD;
+    const skill = skillOf(u);
     // Nobody sees or shoots much while flat on the ground.
     if (u.knock > 0) return input(STILL, u.yaw, 0, Stance.Stand, 0);
     const car = this.cars.find((c) => c.seats.includes(u.id));
@@ -604,11 +617,14 @@ export class AiDirector {
     b.leg = null;
     b.cover = null;
     b.coverCheckAt = this.now + 1;
-    const enemy = this.spot(u, b, GARRISON);
+    const skill = skillOf(u);
+    const enemy = this.spot(u, b, skill);
     let driver = this.drivers.get(car.id);
     if (!driver) this.drivers.set(car.id, (driver = new Driver(car.kind, (this.driveNav ??= new NavGrid(this.map, DRIVE_ROOM)))));
 
-    const alarmed = car.seats.some((id) => {
+    // A wave comes to fight, so its crews only get out once they are close.
+    const near = (p: Point) => distance2d(p, car.pose) < DROP_OFF[car.id % DROP_OFF.length];
+    const alarmed = u.wave ? (b.lead !== null && near(b.lead)) || this.units.some((o) => o.team !== u.team && o.seen && near(o)) : car.seats.some((id) => {
       const mate = id === null ? undefined : this.brains.get(id);
       if (!mate) return false;
       // Noise far away isn't worth stopping for.
@@ -621,14 +637,15 @@ export class AiDirector {
       b.post = { x: u.x, z: u.z };
       if (car.moved < 0.15) return input(STILL, u.yaw, 0, Stance.Crouch, this.pressRide(b));
       if (seat === 0) return input(STILL, yaw, 0, Stance.Crouch, Button.Handbrake);
-      return enemy ? { ...this.fight(u, b, enemy, GARRISON, NO_ORDER), mx: 0, mz: 0 } : input(STILL, u.yaw, 0, Stance.Crouch, 0);
+      return enemy ? { ...this.fight(u, b, enemy, skill, NO_ORDER), mx: 0, mz: 0 } : input(STILL, u.yaw, 0, Stance.Crouch, 0);
     }
     if (seat !== 0) {
+      if (u.wave && enemy) return { ...this.fight(u, b, enemy, skill, NO_ORDER), mx: 0, mz: 0 };
       const takes = car.seats[0] === null && car.seats.find((id) => id !== null) === u.id;
       return input(STILL, yaw + VEHICLES[car.kind].seats[seat].yaw, 0, Stance.Crouch, takes ? this.pressRide(b, Button.Handbrake) : 0);
     }
-    const route = this.routeOf(u);
-    const late = this.units.some(
+    const route: Route | null = u.wave && b.lead ? { end: "stay", points: [b.lead] } : this.routeOf(u);
+    const late = !u.wave && this.units.some(
       (o) => o.crew === car.id && o.life === Life.Active && !car.seats.includes(o.id) && distance2d(o, car.pose) < 25,
     );
     if (!late) b.waitUntil = this.now + 15;
@@ -849,9 +866,9 @@ export class AiDirector {
     return leader !== undefined && leader.stance !== Stance.Stand && !this.cars.some((c) => c.seats.includes(leader.id));
   }
 
-  /** Squad mates don't start the first fight of a round over a player's head, unless a placed enemy comes close. */
+  /** Squad mates don't start the first fight of a round over a player's head, unless a placed enemy comes close. Waves are already on the attack. */
   private waitsForLeader(u: Unit, enemy: Unit, order: Command): boolean {
-    if (!enemy.zone || this.foughtAt[u.team] > -Infinity || distance2d(u, enemy) < FIRST_SHOT_RANGE) return false;
+    if (!enemy.zone || enemy.wave || this.foughtAt[u.team] > -Infinity || distance2d(u, enemy) < FIRST_SHOT_RANGE) return false;
     return this.leaderOf(u, order.by) !== undefined;
   }
 
@@ -990,7 +1007,7 @@ export class AiDirector {
   /** Long duels waste ammunition, so close in when out of effective range. */
   private shouldPush(u: Unit, b: Brain, distance: number, order: Command): boolean {
     if (this.now - b.pushUntil < 4 || distance < (u.role === "sniper" ? 45 : 24)) return false;
-    if (u.zone) return this.random() < 0.15;
+    if (u.zone) return this.random() < (u.wave ? 0.3 + u.wave.skill * 0.4 : 0.15);
     const leader = this.leaderOf(u, order.by);
     if (leader && (order.kind !== "follow" || distance2d(u, leader) > 12)) return false;
     return this.random() < 0.6;

@@ -1,5 +1,5 @@
 import { BUILT_IN_IDS, isBuiltIn, isSavedId } from "../shared/maps";
-import { cleanName, isRoomCode, VISITS, type Visit } from "../shared/protocol";
+import { cleanName, isRoomCode, MODES, type Mode, VISITS, type Visit } from "../shared/protocol";
 import { accountOf, handleAuth, handleMe, handleSignOut } from "./accounts";
 import { addressOf, fail, fromElsewhere, json } from "./http";
 import { handleMaps } from "./maps";
@@ -37,7 +37,7 @@ async function joinMatch(request: Request, env: Env, url: URL, room: string): Pr
   const target = new URL(url.origin);
   target.search = new URLSearchParams({
     room,
-    mode: asked.get("mode") === "versus" ? "versus" : "coop",
+    mode: MODES.find((m) => m === asked.get("mode")) ?? ("coop" satisfies Mode),
     name: cleanName(asked.get("name")),
     map,
     visit,

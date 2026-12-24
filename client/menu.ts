@@ -1,4 +1,4 @@
-import { type MatchSummary, type Me, type RoomInfo, TEAM_NAMES } from "../shared/protocol";
+import { type MatchSummary, type Me, type Mode, type RoomInfo, TEAM_NAMES } from "../shared/protocol";
 import { ApiError, call } from "./api";
 import { tallyTable } from "./board";
 import { find, make, makeButton } from "./dom";
@@ -12,6 +12,8 @@ const SIGN_IN_PROBLEMS: Record<string, string> = {
   cancelled: "Sign-in was cancelled.",
   failed: "Sign-in didn't work. Try again.",
 };
+
+const MODE_NAMES: Record<Mode, string> = { coop: "Co-op", waves: "Waves", versus: "Versus" };
 
 type Tab = "play" | "public" | "history";
 
@@ -121,7 +123,8 @@ export class Menu {
     }
     this.rooms.replaceChildren(
       ...this.listed.map((r) => {
-        const what = r.mode === "versus" ? `Versus, ${r.score[0]} to ${r.score[1]}` : "Co-op";
+        const detail = { coop: "", waves: `, wave ${Math.max(1, r.score[0])}`, versus: `, ${r.score[0]} to ${r.score[1]}` }[r.mode];
+        const what = `${MODE_NAMES[r.mode]}${detail}`;
         const join = makeButton("Join", () => this.links.joinListed(r));
         join.disabled = this.me.account === null || r.players >= r.max;
         join.setAttribute("aria-label", `Join ${r.map}, ${what}`);
@@ -172,11 +175,11 @@ export class Menu {
 
 function matchEntry(m: MatchSummary): HTMLElement {
   const mine = m.you === null ? null : (m.players[m.you]?.team ?? null);
-  const outcome = m.winner === null ? "Draw" : mine === null ? `${TEAM_NAMES[m.winner]} won` : m.winner === mine ? "Won" : "Lost";
+  const outcome = m.mode === "waves" ? `Reached wave ${m.score[0]}` : m.winner === null ? "Draw" : mine === null ? `${TEAM_NAMES[m.winner]} won` : m.winner === mine ? "Won" : "Lost";
   const score = m.mode === "versus" ? ` ${m.score[mine ?? 0]} to ${m.score[mine === 1 ? 0 : 1]}` : "";
   const when = new Date(m.ended).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   const minutes = Math.max(1, Math.round(m.seconds / 60));
-  const kind = `${m.mode === "versus" ? "Versus" : "Co-op"}, ${m.open ? "public" : "friends"}`;
+  const kind = `${MODE_NAMES[m.mode]}, ${m.open ? "public" : "friends"}`;
   return make(
     "details",
     "match",

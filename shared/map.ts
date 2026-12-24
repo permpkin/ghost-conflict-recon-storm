@@ -59,6 +59,13 @@ export interface VehicleSpawn extends Spawn {
   route?: number;
 }
 
+/** Where enemies arrive in wave mode. */
+export interface WaveEntry {
+  x: number;
+  z: number;
+  by: "foot" | "vehicle";
+}
+
 /** Bushes or tall grass filling an oval. People walk through it, bullets too, but it blocks the view. */
 export interface Foliage {
   kind: "grass" | "bush";
@@ -101,6 +108,9 @@ export interface GameMap {
   spawns: [Spawn, Spawn];
   vehicles: VehicleSpawn[];
   routes: Route[];
+  /** Where the squad starts in wave mode. Empty means the team 1 start. */
+  stands: Spawn[];
+  entries: WaveEntry[];
   crates: Crate[];
 }
 

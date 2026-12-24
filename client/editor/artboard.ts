@@ -1,5 +1,5 @@
 import { footprint, isBuilding, isFoliage, isTree, type MapItem } from "../../shared/items";
-import type { Route } from "../../shared/map";
+import type { Route, WaveEntry } from "../../shared/map";
 import { WHITE } from "../../shared/map-file";
 import { clamp, headingTo } from "../../shared/math";
 import { SQUAD_SPACING } from "../../shared/soldier";
@@ -10,6 +10,7 @@ const TEAM = ["#6fb7e0", "#e08a5b"];
 const ENEMY = "#e2543a";
 const PICKED = "#e8c530";
 const ROUTE = "#7fe0b0";
+const WAVE = "#d58cf0";
 
 const FILL: Partial<Record<MapItem["kind"], string>> = {
   pine: "#3f7a45", oak: "#5d8f3c", palm: "#8f9a45", cypress: "#5f7d57", dead: "#8a7763",
@@ -95,7 +96,7 @@ export class Artboard {
 
   draw(selected: Ref | null, cursor: Cursor | null): void {
     const { g, canvas, doc, scale } = this;
-    const { size, items, zones, guards, spawns, vehicles, routes } = doc.body;
+    const { size, items, zones, guards, spawns, vehicles, routes, stands, entries } = doc.body;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.fillStyle = "#0b151c";
     g.fillRect(0, 0, canvas.width, canvas.height);
@@ -115,6 +116,9 @@ export class Artboard {
       for (let i = 0; i < 4; i++) drawFacing(g, s.x + (i - 1.5) * SQUAD_SPACING, s.z, s.yaw, TEAM[team], 0.8, px);
       text(g, `Team ${team + 1}`, s.x, s.z + 3.4, TEAM[team], px);
     });
+
+    stands.forEach((s) => drawStand(g, s.x, s.z, s.yaw, px));
+    entries.forEach((e) => drawEntry(g, e, px));
 
     // A dashed line ties each traveller to where it joins its route.
     g.strokeStyle = ROUTE;
@@ -138,7 +142,7 @@ export class Artboard {
       let [w, d] = [4, 4];
       if ("turn" in o) ({ w, d } = isTree(o.kind) ? { w: 2, d: 2 } : footprint(o));
       else if ("radius" in o) w = d = o.radius * 2;
-      else if (selected.list === "spawns") w = 8;
+      else if (selected.list === "spawns" || selected.list === "stands") w = 8;
       else if (selected.list === "routes") w = d = 2;
       else if ("kind" in o) w = d = o.kind === "truck" ? 8 : 5;
       g.strokeRect(o.x - w / 2 - 3 * px, o.z - d / 2 - 3 * px, w + 6 * px, d + 6 * px);
@@ -163,6 +167,14 @@ export class Artboard {
       if ("turn" in o) drawItem(g, o, px);
       else drawVehicle(g, o.kind, o.x, o.z, o.yaw, o.crew ? ENEMY : TEAM[o.team], px);
     };
+  }
+
+  standGhost(x: number, z: number, yaw: number) {
+    return (g: CanvasRenderingContext2D) => drawStand(g, x, z, yaw, devicePixelRatio / this.scale);
+  }
+
+  entryGhost(e: WaveEntry) {
+    return (g: CanvasRenderingContext2D) => drawEntry(g, e, devicePixelRatio / this.scale);
   }
 
   /** The next stretch of a route being drawn. */
@@ -234,6 +246,29 @@ function drawZone(g: CanvasRenderingContext2D, x: number, z: number, r: number, 
   g.stroke();
   g.setLineDash([]);
   text(g, `${count} ${count === 1 ? "enemy" : "enemies"}`, x, z, "#ffb4a2", px);
+}
+
+/** Where the squad starts in wave mode. */
+function drawStand(g: CanvasRenderingContext2D, x: number, z: number, yaw: number, px: number): void {
+  for (let i = 0; i < 4; i++) drawFacing(g, x + (i - 1.5) * SQUAD_SPACING, z, yaw, WAVE, 0.8, px);
+  text(g, "Wave mode start", x, z + 3.4, WAVE, px);
+}
+
+/** A diamond where enemies arrive. */
+function drawEntry(g: CanvasRenderingContext2D, { x, z, by }: WaveEntry, px: number): void {
+  const r = 2;
+  g.beginPath();
+  g.moveTo(x, z - r);
+  g.lineTo(x + r, z);
+  g.lineTo(x, z + r);
+  g.lineTo(x - r, z);
+  g.closePath();
+  g.fillStyle = WAVE;
+  g.strokeStyle = "rgb(0 0 0 / 0.7)";
+  g.lineWidth = px;
+  g.fill();
+  g.stroke();
+  text(g, by === "foot" ? "Waves on foot" : "Wave vehicles", x, z + r + 9 * px, WAVE, px);
 }
 
 /** A line through the points, with an arrow at each end where travellers go on or turn round. */

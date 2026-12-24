@@ -33,6 +33,13 @@ export function city(): MapFile {
       { kind: "jeep", x: 24, z: 4, yaw: 0, team: 1, crew: 2, route: 0 },
       { kind: "truck", x: -24, z: -20, yaw: 3.142, team: 1, crew: 4, route: 1 },
     ],
+    stands: [{ x: 0, z: 0, yaw: 0 }],
+    entries: [
+      { x: 0, z: 74, by: "foot" }, { x: 0, z: -76, by: "foot" }, { x: -76, z: 30, by: "foot" },
+      { x: 76, z: 30, by: "foot" }, { x: -76, z: -34, by: "foot" }, { x: 76, z: -34, by: "foot" },
+      { x: -14, z: 76, by: "vehicle" }, { x: 14, z: -76, by: "vehicle" }, { x: 74, z: 30, by: "vehicle" },
+      { x: -74, z: -34, by: "vehicle" },
+    ],
     routes: [
       { end: "return", points: [{ x: 24, z: 0 }, { x: 24, z: -34 }, { x: -24, z: -34 }] },
       { end: "return", points: [{ x: -24, z: -10 }, { x: -24, z: 30 }, { x: 24, z: 30 }] },

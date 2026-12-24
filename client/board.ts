@@ -97,6 +97,8 @@ export class Board {
     const me = players.find((p) => p.id === net.you);
     if (net.mode === "versus") {
       this.title.textContent = `${over ? "Final score: " : ""}${TEAM_NAMES[0]} ${score[0]}, ${TEAM_NAMES[1]} ${score[1]}`;
+    } else if (net.mode === "waves") {
+      this.title.textContent = over ? `You reached wave ${score[0]}` : score[0] === 0 ? "Get ready for the first wave" : `Wave ${score[0]}`;
     } else {
       this.title.textContent = over ? (phase === "won0" ? "Mission complete" : "Mission failed") : "Co-op mission";
     }

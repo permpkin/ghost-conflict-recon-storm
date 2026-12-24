@@ -65,6 +65,8 @@ export class Driver {
       const moved = (pose.x - this.last.x) * ahead.x + (pose.z - this.last.z) * ahead.z;
       // Snapshots don't line up with thoughts, so single steps are uneven.
       this.speed += (moved / dt - this.speed) * 0.4;
+    } else {
+      this.stillSince = now;
     }
     this.last = pose;
     if (!this.anchor || distance2d(this.anchor, pose) > 3) this.anchor = { x: pose.x, z: pose.z, at: now };
@@ -80,7 +82,10 @@ export class Driver {
     if (now >= this.replanAt) this.plan(pose, route, others, now);
     while (this.path.length > 1 && this.passed(pose, this.path[0], this.path[1])) this.path.shift();
     const [next, after] = this.path;
-    if (!next) return PARKED;
+    if (!next) {
+      this.stillSince = now;
+      return PARKED;
+    }
 
     const off = angleDelta(yaw, headingTo(pose, next));
     const gap = distance2d(pose, next);
@@ -137,7 +142,8 @@ export class Driver {
     this.nav.setParked(others.map((o) => o.pose), 6, (x, z) => others.some((o) => outline(o.pose, o.kind, x, z).gap < DRIVE_ROOM));
     const path = this.nav.findPath(pose, route.points[this.leg!.to]);
     if (path) this.path = path;
-    // Something closed off this point, so carry on to the one after.
-    else this.advance(route);
+    // Something closed off this point, so carry on to the one after. A lone point is
+    // where the squad was last reported, so wait for a better report.
+    else if (route.points.length > 1) this.advance(route);
   }
 }

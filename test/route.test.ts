@@ -67,8 +67,8 @@ describe("routes in map files", () => {
   });
 
   it("are empty in maps saved before they existed", () => {
-    const { routes: _, ...old } = field({ zones: [{ x: 0, z: 0, radius: 5, count: 2 }] });
-    expect(parseMapFile(JSON.parse(JSON.stringify(old)))).toEqual({ file: { ...old, routes: [] } });
+    const { routes: _, stands: _s, entries: _e, ...old } = field({ zones: [{ x: 0, z: 0, radius: 5, count: 2 }] });
+    expect(parseMapFile(JSON.parse(JSON.stringify(old)))).toEqual({ file: { ...old, routes: [], stands: [], entries: [] } });
   });
 
   it("are checked like everything else", () => {

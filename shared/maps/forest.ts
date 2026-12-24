@@ -45,6 +45,12 @@ export function forest(): MapFile {
       { kind: "truck", x: 9.5, z: -72, yaw: 3.142, team: 1 },
       { kind: "jeep", x: 22, z: -4, yaw: 0.8, team: 1, crew: 3, route: 0 },
     ],
+    stands: [{ x: 4, z: -20, yaw: 0 }],
+    entries: [
+      { x: 0, z: 68, by: "foot" }, { x: -62, z: 26, by: "foot" }, { x: -56, z: -56, by: "foot" },
+      { x: 0, z: -74, by: "foot" }, { x: 64, z: -40, by: "foot" }, { x: 64, z: 26, by: "foot" },
+      { x: 0, z: 68, by: "vehicle" }, { x: 0, z: -72, by: "vehicle" }, { x: 36, z: 16, by: "vehicle" },
+    ],
     routes: [
       { end: "return", points: track.slice(1, -1) },
       { end: "return", points: [{ x: -22, z: 20 }, { x: -4, z: 30 }, { x: 14, z: 38 }] },

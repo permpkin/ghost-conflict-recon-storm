@@ -1,6 +1,6 @@
 import { ITEM_KINDS, ITEMS, type ItemKind, type MapItem, type Turn } from "./items";
 import { KIT_KINDS } from "./kits";
-import { type Biome, BIOMES, type EnemyZone, type Guard, type Route, type Spawn, type VehicleSpawn } from "./map";
+import { type Biome, BIOMES, type EnemyZone, type Guard, type Route, type Spawn, type VehicleSpawn, type WaveEntry } from "./map";
 import { clamp } from "./math";
 import { VEHICLES } from "./vehicle";
 
@@ -24,6 +24,10 @@ export interface MapFile {
   spawns: [Spawn, Spawn];
   vehicles: VehicleSpawn[];
   routes: Route[];
+  /** Where the squad makes its stand in wave mode, if marked. */
+  stands: Spawn[];
+  /** Where waves come from, if marked. */
+  entries: WaveEntry[];
 }
 
 /** Side length in metres. One height sample every two metres. */
@@ -40,6 +44,8 @@ export const LIMITS = {
   vehicles: 8,
   crates: 8,
   routes: 12,
+  stands: 1,
+  entries: 16,
   routePoints: [2, 16],
   relief: [4, 60],
   zoneRadius: [2, 40],
@@ -160,6 +166,11 @@ export function parseMapFile(value: unknown): { file: MapFile } | { error: strin
           };
         }),
         routes,
+        // Maps saved before wave mode existed don't have these.
+        stands: list(m.stands ?? [], LIMITS.stands, "wave mode starts", spawn),
+        entries: list(m.entries ?? [], LIMITS.entries, "wave entry points", (o) => ({
+          x: at(o.x), z: at(o.z), by: choice(o.by, ["foot", "vehicle"] as const, "Bad wave entry point"),
+        })),
       },
     };
   } catch (e) {

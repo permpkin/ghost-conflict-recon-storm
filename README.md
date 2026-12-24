@@ -1,6 +1,6 @@
 # Ghost Conflict: Recon Storm
 
-Browser squad shooter for 1–4 players in co-op, or up to 8 in versus. AI fills every empty slot.
+Browser squad shooter for 1–4 players in co-op or against waves, or up to 8 in versus. AI fills every empty slot.
 Built with three.js, Cloudflare Workers and Durable Objects.
 
 ## Run it
@@ -44,6 +44,23 @@ side takes over and the round continues. While a side has no players, the other 
   there are opponents over there to spy on. Public matches keep the sides even.
 - `shared/sight.ts` works out which enemies each side can see. The server blanks out the rest, so a modified
   client can't show them. The threat ring gets only a rough direction and distance for enemies out of sight.
+
+## Waves
+
+The squad holds out against wave after wave until everyone is down. The result is the wave they reached.
+
+- **Numbers to tune** are in `WAVES` at the top of `shared/waves.ts`. `planWave()` turns them into one wave: how many
+  enemies, how well they shoot, grenades, gunners and snipers, directions of attack and vehicles. Vehicles come
+  from wave 4 on.
+- **Between waves** there are 20 seconds. The fallen come back, and everyone gets full health and ammunition. Supply crates are refilled.
+  Bodies, wrecks and enemy vehicles the squad didn't take are cleared away.
+- **Limit:** at most 24 enemies are alive at once, as in co-op. The rest of a wave follows as they fall. Enemies live in fixed
+  places in `world.soldiers`, and a `recruits` message tells clients who took over a place. `Soldier.gone` and
+  `VehicleStatus.Gone` mark places that are empty.
+- **Orders:** wave enemies hear every few seconds roughly where the squad is, so hiding never stalls a wave.
+  Anyone stuck and out of sight for 45 seconds is sent in again from elsewhere.
+- **Maps** can mark where the squad starts and where waves arrive, on foot or in vehicles (`stands` and `entries`).
+  For anything not marked, `findEntries()` picks places near the edge.
 
 ## Friends, public matches and accounts
 

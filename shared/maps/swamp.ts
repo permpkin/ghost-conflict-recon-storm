@@ -51,6 +51,11 @@ export function swamp(): MapFile {
       { kind: "jeep", x: -8, z: -73, yaw: 3.142, team: 1 },
       { kind: "jeep", x: 34, z: 26, yaw: 0, team: 1, crew: 3, route: 0 },
     ],
+    stands: [{ x: -2, z: -11, yaw: 0 }],
+    entries: [
+      { x: 0, z: 68, by: "foot" }, { x: 0, z: -72, by: "foot" }, { x: -56, z: 8, by: "foot" }, { x: 50, z: -4, by: "foot" },
+      { x: 0, z: 70, by: "vehicle" }, { x: 0, z: -72, by: "vehicle" }, { x: 34, z: 30, by: "vehicle" },
+    ],
     routes: [
       { end: "return", points: [{ x: 34, z: 30 }, { x: 43, z: -4 }, { x: 24, z: -16 }] },
       { end: "return", points: [{ x: -7, z: 20 }, { x: -8, z: 38 }, { x: -34, z: 28 }] },

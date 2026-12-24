@@ -29,6 +29,8 @@ export const ALERT = {
 const FRESH_TICKS = 0.5 * TICK_RATE;
 /** Automatic fire doesn't need a new guess for every round. */
 const REHEAR_TICKS = TICK_RATE;
+/** Orders count as news this old, so whoever gets them goes there instead of waiting in cover. */
+const ORDER_AGE_TICKS = 7 * TICK_RATE;
 /** Share of its reach at which a noise still gets through walls. */
 const MUFFLED = 0.6;
 /** Running pace used to allow time for the way there. */
@@ -109,8 +111,13 @@ export class Awareness {
   /** Send one enemy to a place, as if told over the radio. Anything newer they know wins. */
   inform(s: Member, place: Place): void {
     const known = this.alerts.get(s.id);
-    if (!canKnow(s) || (known && this.tick - known.at < REHEAR_TICKS)) return;
-    this.learn(s, this.guess(place, ALERT.radioError), this.tick, true);
+    if (!canKnow(s) || (known && this.tick - known.at < ORDER_AGE_TICKS)) return;
+    this.learn(s, this.guess(place, ALERT.radioError), this.tick - ORDER_AGE_TICKS, true);
+  }
+
+  /** Whether this soldier has a player in view. */
+  watching(id: number): boolean {
+    return this.tick - (this.alerts.get(id)?.seenAt ?? -Infinity) <= FRESH_TICKS;
   }
 
   /** Call when a soldier can no longer act. Stops a call that hasn't gone out. */

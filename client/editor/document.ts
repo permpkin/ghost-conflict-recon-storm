@@ -1,12 +1,12 @@
 import type { MapItem } from "../../shared/items";
 import { footprint, isTree, type Turn } from "../../shared/items";
-import type { EnemyZone, Guard, Route, Spawn, VehicleSpawn } from "../../shared/map";
+import type { EnemyZone, Guard, Route, Spawn, VehicleSpawn, WaveEntry } from "../../shared/map";
 import { LIMITS, type MapFile, type MapSize, packHeights, samplesFor, unpackHeights, WHITE } from "../../shared/map-file";
 import { rimAt, sketch } from "../../shared/maps/sketch";
 import { clamp } from "../../shared/math";
 import { resample } from "./brush";
 
-export type Lists = "items" | "zones" | "guards" | "spawns" | "vehicles";
+export type Lists = "items" | "zones" | "guards" | "spawns" | "vehicles" | "stands" | "entries";
 /** One placed thing, or one point of a route. */
 export type Ref = { list: Lists; index: number } | { list: "routes"; index: number; point: number };
 /** What can be sent along a route. */
@@ -99,8 +99,8 @@ export class MapDocument {
     const scale = size / this.body.size;
     this.levels = resample(this.levels, this.samples, samplesFor(size));
     this.body.size = size;
-    const { items, zones, guards, spawns, vehicles, routes } = this.body;
-    for (const list of [items, zones, guards, spawns, vehicles, ...routes.map((r) => r.points)]) {
+    const { items, zones, guards, spawns, vehicles, routes, stands, entries } = this.body;
+    for (const list of [items, zones, guards, spawns, vehicles, stands, entries, ...routes.map((r) => r.points)]) {
       for (const o of list) {
         o.x = round(o.x * scale);
         o.z = round(o.z * scale);
@@ -110,7 +110,7 @@ export class MapDocument {
 
   // -- Objects -----------------------------------------------------------------
 
-  get(ref: Ref): MapItem | EnemyZone | Spawn | VehicleSpawn | Route["points"][number] | undefined {
+  get(ref: Ref): MapItem | EnemyZone | Spawn | VehicleSpawn | WaveEntry | Route["points"][number] | undefined {
     if (ref.list === "routes") return this.body.routes[ref.index]?.points[ref.point];
     return this.body[ref.list][ref.index];
   }
@@ -177,6 +177,8 @@ export class MapDocument {
     });
     this.body.guards.forEach((o, i) => offer("guards", i, 0.5, Math.hypot(x - o.x, z - o.z) < 1.4 + slack));
     this.body.spawns.forEach((o, i) => offer("spawns", i, 0.6, Math.abs(x - o.x) < 3.6 + slack && Math.abs(z - o.z) < 1.4 + slack));
+    this.body.stands.forEach((o, i) => offer("stands", i, 0.6, Math.abs(x - o.x) < 3.6 + slack && Math.abs(z - o.z) < 1.4 + slack));
+    this.body.entries.forEach((o, i) => offer("entries", i, 0.55, Math.hypot(x - o.x, z - o.z) < 2 + slack));
     this.body.zones.forEach((o, i) => {
       const d = Math.hypot(x - o.x, z - o.z);
       // Zones are picked by their middle or their rim, so they don't cover everything inside.

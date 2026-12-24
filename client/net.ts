@@ -27,7 +27,8 @@ import {
 } from "../shared/protocol";
 import type { MapFile } from "../shared/map-file";
 import type { Scenery } from "../shared/scenery";
-import { type Input, MAX_HP, TICK_RATE } from "../shared/soldier";
+import { type Input, Life, MAX_HP, TICK_RATE } from "../shared/soldier";
+import { VehicleStatus } from "../shared/fleet";
 import { VEHICLE_KINDS } from "../shared/vehicle";
 import type { SoldierState } from "./soldier-view";
 import type { CarState } from "./vehicle-view";
@@ -51,6 +52,8 @@ export interface NetHandlers {
   /** Build the world for this match. */
   map(file: MapFile): Scenery;
   roster(soldiers: RosterEntry[]): void;
+  /** New people took the places of some who were gone. */
+  recruits(soldiers: RosterEntry[]): void;
   events(events: GameEvent[]): void;
   own(state: OwnState | null): void;
   welcome(): void;
@@ -153,6 +156,11 @@ export class Connection {
         this.latest = null;
         this.ai?.reset();
         this.rosterStale = true;
+        break;
+      case "recruits":
+        for (const r of m.soldiers) this.roster[r.id] = r;
+        // Before the first snapshot nobody has been drawn yet.
+        if (!this.rosterStale) this.on.recruits(m.soldiers);
         break;
       case "scenery":
         this.scenery?.load(m.rows, m.ground);
@@ -269,6 +277,8 @@ export class Connection {
 }
 
 function blendCar(a: VehicleRow, b: VehicleRow, t: number): CarState {
+  // Vehicles that arrive or are cleared away don't travel there.
+  if ((a[11] === VehicleStatus.Gone) !== (b[11] === VehicleStatus.Gone)) a = b;
   const q = [5, 6, 7, 8].map((i) => a[i as 5]);
   const to = [5, 6, 7, 8].map((i) => b[i as 5]);
   // Opposite quaternions are the same rotation, so take the short way round.
@@ -294,6 +304,8 @@ function blendCar(a: VehicleRow, b: VehicleRow, t: number): CarState {
 function blend(a: SoldierRow, b: SoldierRow, t: number): SoldierState {
   // Someone coming into view has no earlier position to blend from, and someone leaving has no later one.
   if (a[21] !== b[21]) [a, b] = a[21] ? [a, a] : [b, b];
+  // The dead only come back between waves, somewhere else.
+  if (a[7] === Life.Dead) a = b;
   return {
     hidden: a[21] === 0,
     x: lerp(a[1], b[1], t),
