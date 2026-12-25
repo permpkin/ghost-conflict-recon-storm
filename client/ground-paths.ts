@@ -6,8 +6,12 @@ import { type Nav, navFor, type Point, type Waypoint } from "../shared/nav";
 import type { Area } from "../shared/scenery";
 import { VAULT_TOP } from "../shared/vault";
 
-/** Seconds a route is kept while its end stays put. */
-const REPLAN = 0.8;
+/** Seconds a route is kept while its end stays put: the stretch under way, and those after it. */
+const REPLAN = { now: 0.8, later: 5 };
+/** A way that ends further than this from where it should lead doesn't get there. */
+const OFF_TARGET = 8;
+/** How far from open ground a place to go may be picked: on foot, and at the wheel. */
+const SNAP = { walk: 3, drive: 8 };
 /** Metres between points on the ribbon, and how far it floats so that bumps don't swallow it. */
 const STEP = 0.6;
 const LIFT = 0.09;
@@ -21,13 +25,29 @@ export interface PathStyle {
   route?: readonly Waypoint[];
 }
 
+/** The way from one place to the next. */
+interface Leg {
+  /** Where it starts, or null when it starts at the traveller. */
+  start: Point | null;
+  to: Point;
+  /** Null when there is no way. */
+  route: readonly Waypoint[] | null;
+  plannedAt: number;
+}
+
+/** What is left of someone's way. */
+export interface Way {
+  points: readonly Point[];
+  /** Number of the first place that can't be reached, or null. */
+  blockedAt: number | null;
+}
+
 interface Line {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   /** Centre of the ribbon at each step, and which one the traveller has reached. */
   steps: Point[];
   reached: number;
-  goal: Point;
-  plannedAt: number;
+  legs: Leg[];
   key: string;
   drawn: boolean;
 }
@@ -67,17 +87,28 @@ export class GroundPaths {
     this.chevrons.offset.y = -((this.now * 1.6) % 1);
   }
 
-  draw(key: string, from: Vec3, to: Point, style: PathStyle): void {
+  /** Show the way through all of `stops`, in order. */
+  draw(key: string, from: Vec3, stops: readonly Point[], style: PathStyle): void {
     let line = this.lines.get(key);
     const kind = `${style.drive ?? "walk"}`;
-    const stale = !line || line.key !== kind || distance2d(line.goal, to) > 0.3 || this.now - line.plannedAt > REPLAN;
-    if (stale && (style.route || !this.searched)) {
-      const route = style.route ?? this.search(from, to, style.drive);
+    const old = line?.key === kind ? line.legs : [];
+    let changed = old.length !== stops.length;
+    const legs = stops.map((to, i): Leg | null => {
+      const start = i === 0 ? null : stops[i - 1];
+      // Once a place is passed, the way on from there becomes the one under way.
+      const leg = old.find((l) => isSame(l.to, to) && (!start || (l.start !== null && isSame(l.start, start))));
+      if (leg && this.now - leg.plannedAt <= (start ? REPLAN.later : REPLAN.now)) return leg;
+      if (!style.route && this.searched) return leg ?? null;
+      changed = true;
+      return { start, to, route: style.route ?? this.search(start ?? from, to, style.drive), plannedAt: this.now };
+    });
+    changed ||= legs.some((l, i) => l !== old[i]);
+    if (changed) {
       line ??= this.add(key);
       line.key = kind;
-      line.goal = { x: to.x, z: to.z };
-      line.plannedAt = this.now;
-      this.lay(line, from, route, style.drive === undefined ? WIDTH.walk : WIDTH.drive);
+      line.legs = legs.filter((l) => l !== null);
+      // Until every stretch is known, the last complete line stays.
+      if (line.legs.length === stops.length) this.lay(line, from, style.drive === undefined ? WIDTH.walk : WIDTH.drive);
     }
     if (!line) return;
     line.drawn = true;
@@ -87,6 +118,20 @@ export class GroundPaths {
     line.mesh.geometry.setDrawRange(line.reached * 6, Infinity);
     line.mesh.material.color.set(style.color);
     line.mesh.material.opacity = 0.85;
+  }
+
+  /** The line drawn for this key, for showing elsewhere. */
+  wayOf(key: string): Way | null {
+    const line = this.lines.get(key);
+    if (!line) return null;
+    const blocked = line.legs.findIndex((l) => l.route === null);
+    return { points: line.steps.slice(line.reached), blockedAt: blocked < 0 ? null : blocked };
+  }
+
+  /** The nearest spot someone could stand on, or a vehicle could stop at. */
+  openSpot(at: Vec3, drive: boolean): Vec3 | null {
+    const spot = drive ? this.roads().nearestOpen(at, SNAP.drive) : this.walkers.nearestOpen(at, SNAP.walk);
+    return spot && { x: spot.x, y: spot.y ?? standingHeight(this.map, spot.x, spot.z, at.y), z: spot.z };
   }
 
   /** Take away every line that wasn't drawn this frame. */
@@ -102,15 +147,21 @@ export class GroundPaths {
     this.chevrons.dispose();
   }
 
-  private search(from: Point, to: Point, drive?: number): readonly Waypoint[] {
+  private search(from: Point, to: Point, drive?: number): readonly Waypoint[] | null {
     this.searched = true;
     if (drive === undefined) {
       closeForWalkers(this.walkers, this.cars, this.guns);
-      return this.walkers.findPath(from, to) ?? [];
+      return this.walkers.findPath(from, to);
     }
-    this.drivers ??= roadsOf(this.map);
-    closeForDrivers(this.drivers, this.cars.filter((c) => c.id !== drive));
-    return this.drivers.findPath(from, to) ?? [];
+    const roads = this.roads();
+    closeForDrivers(roads, this.cars.filter((c) => c.id !== drive));
+    const route = roads.findPath(from, to);
+    const end = route?.at(-1);
+    return end && distance2d(end, to) > OFF_TARGET ? null : route;
+  }
+
+  private roads(): Nav {
+    return (this.drivers ??= roadsOf(this.map));
   }
 
   private add(key: string): Line {
@@ -127,7 +178,7 @@ export class GroundPaths {
     const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
     mesh.frustumCulled = false;
     this.scene.add(mesh);
-    const line = { mesh, steps: [], reached: 0, goal: { x: 0, z: 0 }, plannedAt: 0, key: "", drawn: false };
+    const line = { mesh, steps: [], reached: 0, legs: [], key: "", drawn: false };
     this.lines.set(key, line);
     return line;
   }
@@ -139,10 +190,11 @@ export class GroundPaths {
     this.lines.delete(key);
   }
 
-  /** Drape a ribbon over the ground along the route. */
-  private lay(line: Line, from: Vec3, route: readonly Waypoint[], width: number): void {
+  /** Drape a ribbon over the ground along the route, as far as there is a way. */
+  private lay(line: Line, from: Vec3, width: number): void {
     const steps: Waypoint[] = [{ x: from.x, z: from.z }];
-    for (const p of route) {
+    const blocked = line.legs.findIndex((l) => l.route === null);
+    for (const p of line.legs.slice(0, blocked < 0 ? undefined : blocked).flatMap((l) => l.route ?? [])) {
       const a = steps[steps.length - 1];
       const count = Math.max(1, Math.ceil(distance2d(a, p) / STEP));
       for (let i = 1; i <= count; i++) steps.push({ x: a.x + ((p.x - a.x) * i) / count, z: a.z + ((p.z - a.z) * i) / count, over: p.over });
@@ -178,6 +230,8 @@ export class GroundPaths {
       .setIndex(index);
   }
 }
+
+const isSame = (a: Point, b: Point) => distance2d(a, b) < 0.3 && Math.abs((a.y ?? 0) - (b.y ?? 0)) < 1;
 
 /** Arrow heads pointing along the way, white so that the line's color shows. */
 function chevronTexture(): THREE.CanvasTexture {

@@ -203,6 +203,9 @@ export class Match extends DurableObject<Env> {
         break;
       case "mark":
         this.world.placeMark(c.id, m, m.to, m.yaw, m.station);
+        return;
+      case "path":
+        this.world.setPath(c.id, m.to, m.stops);
         break;
       case "face":
         this.world.setFacing(c.id, m, m.to);

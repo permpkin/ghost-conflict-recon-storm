@@ -330,16 +330,16 @@ interface Drag {
 }
 let drag: Drag | null = null;
 
-board.canvas.addEventListener("pointerdown", (e) => {
-  const p = board.toMap(e);
-  board.canvas.setPointerCapture(e.pointerId);
+board.window.canvas.addEventListener("pointerdown", (e) => {
+  const p = board.window.toMap(e);
+  board.window.canvas.setPointerCapture(e.pointerId);
   pointer = p;
   if (e.button !== 0) {
     drag = { kind: "pan", from: p };
     return;
   }
   if (tool.type === "select") {
-    selected = doc.pick(p.x, p.z, board.slack, board.inView);
+    selected = doc.pick(p.x, p.z, board.window.slack, board.inView);
     const o = selected && doc.get(selected);
     drag = o ? { kind: "move", from: p, grip: { x: o.x - p.x, z: o.z - p.z } } : null;
     drawSettings();
@@ -367,15 +367,15 @@ board.canvas.addEventListener("pointerdown", (e) => {
   doc.changed();
 });
 
-board.canvas.addEventListener("pointermove", (e) => {
-  const p = board.toMap(e);
+board.window.canvas.addEventListener("pointermove", (e) => {
+  const p = board.window.toMap(e);
   pointer = p;
   if (drag?.kind === "pan") {
-    board.pan(drag.from.x - p.x, drag.from.z - p.z);
-    pointer = board.toMap(e);
+    board.window.pan(drag.from.x - p.x, drag.from.z - p.z);
+    pointer = board.window.toMap(e);
   } else if (drag?.kind === "move" && selected && drag.grip) {
     if (!drag.moved) {
-      if (Math.hypot(p.x - drag.from.x, p.z - drag.from.z) < board.slack) return;
+      if (Math.hypot(p.x - drag.from.x, p.z - drag.from.z) < board.window.slack) return;
       doc.begin();
       drag.moved = true;
     }
@@ -397,20 +397,20 @@ function endDrag(): void {
   drag = null;
   if (changed) doc.changed();
 }
-board.canvas.addEventListener("pointerup", endDrag);
-board.canvas.addEventListener("pointercancel", endDrag);
-board.canvas.addEventListener("pointerleave", () => {
+board.window.canvas.addEventListener("pointerup", endDrag);
+board.window.canvas.addEventListener("pointercancel", endDrag);
+board.window.canvas.addEventListener("pointerleave", () => {
   if (drag) return;
   pointer = null;
   draw();
 });
-board.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-board.canvas.addEventListener(
+board.window.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+board.window.canvas.addEventListener(
   "wheel",
   (e) => {
     e.preventDefault();
-    board.zoomAt(e);
-    pointer = board.toMap(e);
+    board.window.zoomAt(e);
+    pointer = board.window.toMap(e);
     draw();
   },
   { passive: false },
@@ -453,12 +453,12 @@ function stroke(now: number): void {
 }
 
 new ResizeObserver(() => {
-  const { clientWidth: w, clientHeight: h } = board.canvas;
-  board.canvas.width = Math.round(w * devicePixelRatio);
-  board.canvas.height = Math.round(h * devicePixelRatio);
+  const { clientWidth: w, clientHeight: h } = board.window.canvas;
+  board.window.canvas.width = Math.round(w * devicePixelRatio);
+  board.window.canvas.height = Math.round(h * devicePixelRatio);
   // Setting the size cleared the canvas, so don't wait for the next frame.
   drawNow();
-}).observe(board.canvas);
+}).observe(board.window.canvas);
 
 // -- Tools -------------------------------------------------------------------------
 
@@ -786,7 +786,7 @@ function cutAt(height: number): void {
 
 function resizeMap(size: MapSize): void {
   const lost = doc.resize(size);
-  board.resetView();
+  board.window.reset();
   say(lost > 0 ? `${lost} ${lost === 1 ? "object" : "objects"} on the land cut off ${lost === 1 ? "was" : "were"} removed. Undo brings everything back` : "");
 }
 

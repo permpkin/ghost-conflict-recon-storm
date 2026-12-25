@@ -51,8 +51,8 @@ export class CoverMove {
   /** Where pressing the key would lead. */
   offer: Offer | null = null;
   run: Run | null = null;
-  /** Where the soldier just taken over was being sent. */
-  private goal: Point | null = null;
+  /** The places that the soldier just taken over was being sent to. */
+  private goals: readonly Point[] = [];
   /** Whether pressing the key would vault over something ahead. */
   vault = false;
   /** Seconds left to get close enough for a vault that was asked for. */
@@ -82,9 +82,9 @@ export class CoverMove {
     this.nav.refresh(area);
   }
 
-  /** Start over for another soldier, who may be in cover already, or on their way to `goal`. */
-  reset(body: Body | null, goal: Point | null): void {
-    this.goal = goal;
+  /** Start over for another soldier, who may be in cover already, or on their way through `goals`. */
+  reset(body: Body | null, goals: readonly Point[]): void {
+    this.goals = goals;
     this.offer = this.run = null;
     this.locked = this.wanted = body !== null && body.cover !== Cover.None;
     this.pulling = this.turn = this.hop = 0;
@@ -96,8 +96,8 @@ export class CoverMove {
     this.clock += dt;
     const facing = this.run && body ? angleDelta(sight ? Math.atan2(-sight.dir.x, -sight.dir.z) : body.yaw, body.yaw) : 0;
     this.turn += angleDelta(this.turn, facing) * (1 - Math.exp(-14 * dt));
-    if (!body) this.goal = null;
-    if (body && this.goal) this.carryOn(body, this.goal, around);
+    if (body && this.goals.length > 0) this.carryOn(body, this.goals, around);
+    this.goals = [];
     if (!body || !sight || body.knock > 0 || body.dive !== Dive.None) {
       this.offer = null;
     } else if (!this.run && this.clock >= this.lookAt) {
@@ -108,12 +108,19 @@ export class CoverMove {
   }
 
   /** Taking over someone on the move doesn't stop them. The player can still steer them away. */
-  private carryOn(body: Body, goal: Point, { cars, guns }: { cars: readonly Traffic[]; guns: readonly Point[] }): void {
-    this.goal = null;
+  private carryOn(body: Body, goals: readonly Point[], { cars, guns }: { cars: readonly Traffic[]; guns: readonly Point[] }): void {
     closeForWalkers(this.nav, cars, guns);
-    const path = this.nav.findPath(body, goal);
-    if (!path) return;
-    this.run = { spot: goal, cover: null, path, checkAt: this.clock + CHECK_EVERY, held: INTERRUPTS, keys: null, still: 0, last: { x: Infinity, z: 0 } };
+    const path: Waypoint[] = [];
+    let spot: Point | null = null;
+    for (const goal of goals) {
+      const leg = this.nav.findPath(spot ?? body, goal);
+      // The AI skips places it can't get to as well.
+      if (!leg) continue;
+      path.push(...leg);
+      spot = goal;
+    }
+    if (!spot) return;
+    this.run = { spot, cover: null, path, checkAt: this.clock + CHECK_EVERY, held: INTERRUPTS, keys: null, still: 0, last: { x: Infinity, z: 0 } };
     this.wanted = false;
   }
 
@@ -226,7 +233,8 @@ export class CoverMove {
     run.still = distance2d(body, run.last) > 0.25 ? 0 : run.still + DT;
     if (run.still === 0) run.last = { x: body.x, z: body.z };
     if (run.still > PATIENCE) return true;
-    if (!run.cover) return distance2d(body, run.spot) < AT_MARKER;
+    // The way may pass by its own end before that.
+    if (!run.cover) return run.path.length <= 1 && distance2d(body, run.spot) < AT_MARKER;
     if (this.clock < run.checkAt) return false;
     run.checkAt = this.clock + CHECK_EVERY;
     const { nx, nz } = run.cover;

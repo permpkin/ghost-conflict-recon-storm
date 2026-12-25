@@ -55,6 +55,7 @@ import { Menu } from "./menu";
 import { Connection, type JoinOptions } from "./net";
 import { GroundPaths } from "./ground-paths";
 import { mateColor, SquadOrders } from "./orders";
+import { Planner } from "./planner";
 import { Predictor } from "./prediction";
 import { ALERT } from "../shared/awareness";
 import { surfaceAt } from "../shared/surface";
@@ -139,6 +140,26 @@ const controls = new Controls(canvas, {
   coverKey() {
     if (usesCover()) cover.press({ seq, ...controls.read() });
   },
+  openMap() {
+    if (!net?.latest) return;
+    controls.suspend();
+    planner.show(states);
+  },
+});
+
+/** The planning map. The match goes on while it is open, and our soldier stands still. */
+const planner = new Planner({
+  orders: () => orders,
+  paths: () => paths,
+  squad: () => mySquad(),
+  mine: () => predictor.soldier,
+  name: (id) => label(id),
+  isAi: (id) => net?.latest?.s[id]?.[10] === 0,
+  closed(resume) {
+    if (!resume) return;
+    controls.enabled = true;
+    controls.capture();
+  },
 });
 
 /** Everything that belongs to one map. */
@@ -167,7 +188,9 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
   const { scene, sun, zones, reshape } = buildScene(map, files);
   const scenery = new Scenery(map);
   scenery.listen((area, change) => {
-    if (typeof change === "string") reshape(area);
+    if (typeof change !== "string") return;
+    reshape(area);
+    planner.groundChanged(area);
   });
   const sceneryView = new SceneryView(scene, zones, scenery, files?.trees);
   sceneryView.physics.start().catch((error: unknown) => {
@@ -227,6 +250,8 @@ let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gren
   buildMap(BUILT_IN[firstMap]()),
 );
 
+planner.opened(map);
+
 /** Get a level ready. Returns a function that shows it. */
 async function openLevel(id: string, edit?: LevelEdit, stamp?: number): Promise<() => void> {
   const files = await loadLevel(id);
@@ -242,6 +267,7 @@ function changeMap(next: GameMap, files?: LevelFiles): void {
   sceneryView.physics.dispose();
   disposeScene(scene);
   ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next, files));
+  planner.opened(map);
 }
 
 // -- Network events ------------------------------------------------------------
@@ -307,7 +333,7 @@ function onOwn(state: OwnState | null): void {
   const switched = predictor.reconcile(state);
   if (switched) {
     const mark = state && net?.marks.find((m) => m.by === net!.you && m.station === null && m.to.includes(state.id));
-    cover.reset(state, mark ?? null);
+    cover.reset(state, mark ? [...mark.via, mark] : []);
   }
   if (!switched) followPost(post);
   if (!switched || !state) return;
@@ -696,8 +722,9 @@ function frame(now: number): void {
   }
   paths.begin(dt, predictor.obstacles.map((o, id) => ({ ...o, id })), predictor.guns);
   orders.update(camera, alive ? sightLine(own) : null, states, cars);
-  if (own && mine !== null && cover.run) paths.draw("me", own, cover.run.spot, { color: cover.run.cover ? COVER_COLOR : mateColor(mine), route: cover.run.path });
+  if (own && mine !== null && cover.run) paths.draw("me", own, [cover.run.spot], { color: cover.run.cover ? COVER_COLOR : mateColor(mine), route: cover.run.path });
   paths.end();
+  planner.update(dt, states, cars, net?.phase === "playing" ? net.roster.filter((r) => r.team !== myTeam()).map((r) => r.id) : []);
   signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states);
   hideFarAway();
   renderer.render(scene, camera);
@@ -750,7 +777,7 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   hud.setStatus(waveLine() ?? `Enemies left: ${enemies}`, scoreLine(), `Room ${net.room}, ${net.players.length} online`);
   hud.setBanner(phase !== "playing" ? roundBanner(team) : own ? waveBanner() : "");
   hud.setDeath(phase === "playing" && isDown() ? deathNotes() : null);
-  board.update({ free: !controls.captured, held: controls.scoreboard });
+  board.update({ free: !controls.captured && !planner.open, held: controls.scoreboard });
   const danger = own && thrown.some(([, x, , z]) => Math.hypot(x - own.x, z - own.z) < GRENADE_BLAST.radius + 1);
   hud.setPrompt(danger ? "Grenade!" : promptFor(own, mine));
 }
@@ -922,6 +949,7 @@ function randomRoom(): string {
 }
 
 function showMenu(message: string): void {
+  planner.close(false);
   menu.hidden = false;
   hud.show(false);
   board.reset();

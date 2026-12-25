@@ -3,7 +3,6 @@ import { WHITE } from "../../shared/map-file";
 import { clamp, lerp } from "../../shared/math";
 import { splitMix, type Surface, SURFACES } from "../../shared/surface";
 import type { Area } from "../../shared/scenery";
-import type { MapDocument } from "./document";
 
 type Rgb = readonly [number, number, number];
 type Rgba = readonly [number, number, number, number];
@@ -27,6 +26,16 @@ const BOLD_EVERY = 5;
 const LABEL_GAP = 26;
 /** Lines closer together than this would only make a smudge, so just the bold ones are drawn. */
 const MOST_LINES = 5;
+
+/** What there is to survey. A map being edited is one, and so is one being played. */
+export interface Land {
+  /** Height samples per side. */
+  samples: number;
+  /** Heights as shades up to `WHITE`, which stands for the full relief. */
+  levels: ArrayLike<number>;
+  ground: Uint16Array;
+  body: { size: number; relief: number; water: number | null };
+}
 
 interface Label {
   x: number;
@@ -92,7 +101,7 @@ export class Topo {
   private heights = new Float32Array();
 
   /** Survey the ground again after it or the water changed. With an `area` in metres, only the ground there did. */
-  update({ samples: n, levels, ground, body }: MapDocument, area?: Area): void {
+  update({ samples: n, levels, ground, body }: Land, area?: Area): void {
     const last = n - 1;
     const cell = body.size / last;
     const sample = (v: number) => (v + body.size / 2) / cell;

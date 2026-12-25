@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { type GameMap, raycastWorld, standingHeight } from "../shared/map";
 import { distance2d, pointAlong, type Vec3 } from "../shared/math";
-import { type Mark, ORDERS, type Station } from "../shared/protocol";
+import { type Mark, type Order, ORDERS, type Station } from "../shared/protocol";
 import { eyeHeight, Life } from "../shared/soldier";
 import type { GroundPaths } from "./ground-paths";
 import { type LabelBox, stackLabel } from "./label-stack";
@@ -21,10 +21,24 @@ const SHOW_MS = 2500;
 /** A line to somewhere this close says nothing new. */
 const ARRIVED = 2.5;
 const PARKED_WITHIN = 5;
+/** How long a changed path is shown before the server has confirmed it. */
+const DRAFT_MS = 1500;
 
 /** One color per place in the squad, shared by names, markers and squad cards. */
 const MATE_COLORS = ["#6ec6ff", "#ff9ac1", "#c9a2ff", "#f2f5f7"];
 export const mateColor = (id: number) => MATE_COLORS[id % MATE_COLORS.length];
+
+/** Where an AI teammate is on their way to. */
+export interface Plan {
+  order: Order;
+  stops: readonly Vec3[];
+  /** Set when the only stop is a gun or a vehicle, which can't be moved around. */
+  station: Station | null;
+  /** Which way to watch at the end. */
+  yaw: number | null;
+  /** The vehicle this teammate drives. */
+  drive?: number;
+}
 
 interface Sight {
   from: Vec3;
@@ -55,6 +69,10 @@ export class SquadOrders {
   private sight: Sight | null = null;
   private sentAt = -Infinity;
   private around: Surroundings = { cars: [], guns: [] };
+  /** Paths changed on the planning map that the server hasn't confirmed yet. */
+  private readonly drafts = new Map<number, { stops: readonly Vec3[]; until: number }>();
+  /** Show everybody's paths, for the planning map, rather than only those this player gave. */
+  showAll = false;
   private readonly pins = new Map<string, Pin>();
   private readonly known = new Set<number>();
   private readonly tags = new TagLayer(document.getElementById("tags")!);
@@ -68,13 +86,15 @@ export class SquadOrders {
   reset(): void {
     this.pick = null;
     this.pressedAt = null;
+    this.drafts.clear();
     this.known.clear();
     for (const pin of this.pins.values()) this.scene.remove(pin.group);
     this.pins.clear();
     this.tags.show([]);
   }
 
-  private mates(): number[] {
+  /** Everyone else in the squad who isn't dead. */
+  mates(): number[] {
     const net = this.links.net();
     const mine = this.links.mine();
     if (!net?.latest) return [];
@@ -259,27 +279,62 @@ export class SquadOrders {
     return offerInSight(sight, reach, this.around, this.links.mine(), (id) => this.isMate(id), (id) => !this.isFriend(id));
   }
 
-  /** Where a teammate is on their way to, going by their orders. */
-  private destination(net: Connection, id: number): { x: number; z: number } | null {
+  /** Where a teammate is on their way to first, going by their orders. */
+  private destination(net: Connection, id: number): Vec3 | null {
     const row = net.orderRow(id);
-    if (!row || row[2] !== net.you) return null;
-    const [, kind, , x, z, , on, seat] = row;
-    if (ORDERS[kind] === "go") return { x, z };
+    if (!row) return null;
+    const [, kind, , x, z, , on, seat, y] = row;
+    if (ORDERS[kind] === "go") return { x, y: y ?? standingHeight(this.links.map, x, z, Infinity), z };
     if (on === null) return null;
     const station: Station = ORDERS[kind] === "man" ? { kind: "man", on } : { kind: "ride", on, seat };
     return isManned(station, id, this.around) ? null : placeOf(station, this.around);
   }
 
-  /** Lines from each teammate to where they are going. */
+  /** Lines from each teammate through the places they are going to. */
   private drawPaths(net: Connection, states: SoldierState[]): void {
     for (const id of this.mates()) {
       const s = states[id];
-      if (!s || net.latest?.s[id]?.[10] !== 0) continue;
-      const to = this.destination(net, id);
-      const drive = this.drivenBy(id);
-      if (!to || distance2d(s, to) < (drive === undefined ? ARRIVED : PARKED_WITHIN)) continue;
-      this.links.paths.draw(`mate${id}`, s, to, { color: mateColor(id), drive });
+      if (!s || !this.isMate(id) || (!this.showAll && net.orderRow(id)?.[2] !== net.you)) continue;
+      const { stops, drive } = this.planOf(id);
+      if (stops.length === 0) continue;
+      if (hasArrived(s, stops, drive)) continue;
+      this.links.paths.draw(pathKey(id), s, stops, { color: mateColor(id), drive });
     }
+  }
+
+  /** What an AI teammate is doing, by their orders and the changes just made to them. */
+  planOf(id: number): Plan {
+    const net = this.links.net();
+    const row = net?.orderRow(id);
+    const order = net?.orderOf(id) ?? "follow";
+    const drive = this.drivenBy(id);
+    const goal = net && this.destination(net, id);
+    const stops = goal ? [goal, ...(row?.[9] ?? []).map(([x, y, z]) => ({ x, y, z }))] : [];
+    const draft = this.drafts.get(id);
+    if (draft && !isRestOf(stops, draft.stops) && performance.now() < draft.until) {
+      return { order: draft.stops.length > 0 ? "go" : "hold", stops: draft.stops, station: null, yaw: row?.[5] ?? null, drive };
+    }
+    this.drafts.delete(id);
+    const station: Station | null = !goal || order === "go" ? null : order === "man" ? { kind: "man", on: row![6]! } : { kind: "ride", on: row![6]!, seat: row![7] };
+    return { order, stops, station, yaw: row?.[5] ?? null, drive };
+  }
+
+  /** Send an AI teammate through these places. Without any, they stay where they are. */
+  setPath(id: number, stops: readonly Vec3[]): void {
+    const net = this.links.net();
+    if (!net) return;
+    if (stops.length > 0) net.setPath(id, stops);
+    else net.setOrder("hold", id);
+    this.drafts.set(id, { stops, until: performance.now() + DRAFT_MS });
+  }
+
+  /** Follow, hold or a direction to watch, for one teammate. */
+  tell(id: number, what: "follow" | "hold" | { x: number; z: number }): void {
+    const net = this.links.net();
+    if (typeof what === "string") {
+      this.drafts.delete(id);
+      net?.setOrder(what, id);
+    } else net?.setFacing(what, id);
   }
 
   private nameTag(id: number): Name {
@@ -312,6 +367,20 @@ export class SquadOrders {
     const p = pointAlong(from, dir, hit.kind === "ground" ? hit.t : Math.max(0, hit.t - 0.6));
     return { x: p.x, y: standingHeight(this.links.map, p.x, p.z, p.y), z: p.z };
   }
+}
+
+/** Whether someone is at the only place they still had to go to. */
+export const hasArrived = (at: { x: number; z: number }, stops: readonly Vec3[], drive?: number): boolean =>
+  stops.length === 1 && distance2d(at, stops[0]) < (drive === undefined ? ARRIVED : PARKED_WITHIN);
+
+/** Which line on the ground is this teammate's. */
+export const pathKey = (id: number) => `mate${id}`;
+
+/** Whether `rest` is what remains of a path once some of its places are passed. */
+export function isRestOf(rest: readonly Vec3[], path: readonly Vec3[]): boolean {
+  const passed = path.length - rest.length;
+  if (passed < 0 || (rest.length === 0 && path.length > 0)) return false;
+  return rest.every((p, i) => distance2d(p, path[passed + i]) < 0.05);
 }
 
 type Kind = "sent" | "alert";

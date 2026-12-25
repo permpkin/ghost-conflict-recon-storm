@@ -22,7 +22,7 @@ import {
 import { clamp, distance2d, headingTo, pointAlong, turnToward, type Vec3 } from "./math";
 import type { Gun } from "./kits";
 import type { Point } from "./nav";
-import { type Command, followOrder } from "./orders";
+import { type Command, endOf, followOrder } from "./orders";
 import {
   type AiInput,
   type ArmsState,
@@ -121,6 +121,10 @@ const MARK_MARGIN = 6;
 const GUN_GROUP = 12;
 /** Points nearer than this to a marker say nothing about a direction. */
 const MIN_FACING = 0.7;
+/** How close AI soldiers and drivers pass by the places on their way. */
+const PASS = { walk: 2.5, drive: 7 };
+/** After getting nowhere for this long, they skip to the next place. */
+const STUCK_TICKS = 12 * TICK_RATE;
 /** Moving a soldier for longer than this ends the order they had. Less happens while switching through the squad. */
 const STEER_TICKS = TICK_RATE / 2;
 /** How close to a marker counts as there, on foot and driving. A whole squad spreads out around one. */
@@ -179,6 +183,8 @@ export interface Soldier {
   underway: boolean;
   /** Ticks the player steering them has been moving them for. */
   steered: number;
+  /** The last place they got away from while under orders, and when. */
+  held: { x: number; z: number; tick: number };
   aiInput: Input | null;
   aiInputTick: number;
   /** Tick of the last shot, which gives a hiding soldier away. */
@@ -218,7 +224,7 @@ interface Player {
   heardAt: number;
 }
 
-interface PlacedMark extends Mark {
+interface PlacedMark extends Omit<Mark, "via"> {
   team: Team;
   squad: number;
   /** The order it gave. Whoever still has this very order is still sent there. */
@@ -551,7 +557,7 @@ export class World {
   /** Whether this soldier has yet to get where their order sends them. */
   private isUnderway({ id, body, order }: Soldier): boolean {
     const ride = this.fleet.rideOf(id);
-    if (order.kind === "go") return distance2d(ride?.vehicle.state ?? body, order) > (ride ? PARKED : THERE);
+    if (order.kind === "go") return order.later.length > 0 || distance2d(ride?.vehicle.state ?? body, order) > (ride ? PARKED : THERE);
     if (order.kind === "man") return this.arsenal.gunOf(id)?.id !== order.on;
     return order.kind === "ride" && ride?.vehicle.id !== order.on;
   }
@@ -607,10 +613,7 @@ export class World {
       this.dropFinishedMarks();
       return;
     }
-    const edge = this.map.size / 2 - MARK_MARGIN;
-    const x = round(clamp(at.x, -edge, edge), 2);
-    const z = round(clamp(at.z, -edge, edge), 2);
-    const y = round(standingHeight(this.map, x, z, at.y), 2);
+    const { x, y, z } = this.placeFor(at);
     const order: Command = { ...followOrder(p.id), kind: "go", x, y, z, yaw };
     let sent = this.recipients(p, to);
     const person = to !== null && sent.length === 0 ? to : null;
@@ -631,14 +634,56 @@ export class World {
     this.dropFinishedMarks();
   }
 
+  /** Send one AI teammate to several places in a row. The marker goes on the last one. */
+  setPath(playerId: number, to: number, places: readonly Vec3[]): void {
+    const p = this.players.get(playerId);
+    const [s] = p ? this.recipients(p, to) : [];
+    if (!p || !s || places.length === 0) return;
+    const [first, ...later] = places.map((at) => this.placeFor(at));
+    const end = later.at(-1) ?? first;
+    // Changing the way there doesn't change what to watch once there.
+    const yaw = s.order.kind === "go" && distance2d(endOf(s.order), end) < 0.05 ? s.order.yaw : null;
+    s.order = { ...followOrder(p.id), kind: "go", ...first, yaw, later };
+    s.held = { x: s.body.x, z: s.body.z, tick: this.tick };
+    this.addMark(p, { to: [s.id], ...end, yaw, station: null, order: s.order, person: null, all: false });
+    this.dropFinishedMarks();
+  }
+
+  /** Where on the map a marker can stand. */
+  private placeFor(at: Vec3): Vec3 {
+    const edge = this.map.size / 2 - MARK_MARGIN;
+    const x = round(clamp(at.x, -edge, edge), 2);
+    const z = round(clamp(at.z, -edge, edge), 2);
+    return { x, y: round(standingHeight(this.map, x, z, at.y), 2), z };
+  }
+
+  /** Turn soldiers with several places to go toward the next one. A player who took one over passes them too. */
+  private stepPaths(): void {
+    for (const s of this.soldiers) {
+      const { held } = s;
+      const isAi = s.controller === NOBODY;
+      const order = isAi ? s.order : s.paused;
+      if (!order || order.later.length === 0 || s.life !== Life.Active) continue;
+      const ride = this.fleet.rideOf(s.id);
+      // Passengers get out first.
+      if (ride && ride.seat > 0) continue;
+      const at = ride ? ride.vehicle.state : s.body;
+      if (!isAi || distance2d(held, at) > 1 || s.useProgress > 0) Object.assign(held, { x: at.x, z: at.z, tick: this.tick });
+      const there = distance2d(at, order) < (ride ? PASS.drive : PASS.walk) && Math.abs(at.y - (order.y ?? at.y)) < 2;
+      if (!there && this.tick - held.tick < STUCK_TICKS) continue;
+      Object.assign(order, order.later.shift());
+      held.tick = this.tick;
+    }
+  }
+
   /** Have soldiers who were sent to a spot or a gun watch toward a point from there. */
   setFacing(playerId: number, at: { x: number; z: number }, to: number | null): void {
     const p = this.players.get(playerId);
     if (!p) return;
     for (const s of this.recipients(p, to)) {
       const { order } = s;
-      if ((order.kind !== "go" && order.kind !== "man") || distance2d(order, at) < MIN_FACING || this.fleet.rideOf(s.id)) continue;
-      order.yaw = round(headingTo(order, at), 2);
+      if ((order.kind !== "go" && order.kind !== "man") || distance2d(endOf(order), at) < MIN_FACING || this.fleet.rideOf(s.id)) continue;
+      order.yaw = round(headingTo(endOf(order), at), 2);
       for (const m of this.marks) if (m.order === order) m.yaw = order.yaw;
     }
   }
@@ -651,7 +696,7 @@ export class World {
   private station(p: Player, s: Soldier, at: Vec3, yaw: number | null, station: Station): void {
     const [x, y, z] = [round(at.x, 2), round(at.y, 2), round(at.z, 2)];
     const seat = station.kind === "ride" ? station.seat : null;
-    const order: Command = { kind: station.kind, by: p.id, x, z, yaw, on: station.on, seat };
+    const order: Command = { kind: station.kind, by: p.id, x, z, yaw, on: station.on, seat, later: [] };
     const human = s.controller !== NOBODY;
     if (human) this.marks = this.marks.filter((m) => m.by !== p.id || m.person !== s.id);
     else s.order = order;
@@ -909,6 +954,7 @@ export class World {
       paused: null,
       underway: false,
       steered: 0,
+      held: { x: 0, z: 0, tick: 0 },
       aiInput: null,
       aiInputTick: 0,
       firedAt: -Infinity,
@@ -1123,6 +1169,7 @@ export class World {
       if (p.soldier === null) this.assignFreeSoldier(p);
       this.stepPlayer(p);
     }
+    this.stepPaths();
     for (const s of this.soldiers) {
       if (s.controller === NOBODY) this.stepAi(s);
       if (s.life === Life.Downed && this.phase === "playing" && --s.bleedOut <= 0) {
@@ -1706,9 +1753,9 @@ export class World {
     const p = this.players.get(playerId);
     const out: OrderRow[] = [];
     for (const s of this.soldiers) {
-      const { kind, by, x, y, z, yaw, on, seat } = s.order;
+      const { kind, by, x, y, z, yaw, on, seat, later } = s.order;
       if (kind === "follow" && by === NOBODY) continue;
-      if ((p && this.inSquad(p, s)) || playerId === this.hosts[s.team]) out.push([s.id, ORDERS.indexOf(kind), by, x, z, yaw, on, seat, y ?? null]);
+      if ((p && this.inSquad(p, s)) || playerId === this.hosts[s.team]) out.push([s.id, ORDERS.indexOf(kind), by, x, z, yaw, on, seat, y ?? null, later.map((l) => [l.x, l.y, l.z])]);
     }
     return out;
   }
@@ -1722,7 +1769,9 @@ export class World {
     };
     return this.marks
       .filter((m) => (m.by === playerId && (m.to.length === 0 || m.to.some(waiting))) || (p !== undefined && isFor(m, p) && this.showsPeople(m) && (m.all || m.person === p.soldier)))
-      .map(({ id, by, to, person, x, y, z, yaw, station }) => ({ id, by, to: person === null ? to.filter(waiting) : [person], x, y, z, yaw, station }));
+      .map(({ id, by, to, person, x, y, z, yaw, station, order }) => ({
+        id, by, to: person === null ? to.filter(waiting) : [person], x, y, z, via: viaOf(order), yaw, station,
+      }));
   }
 
   ownState(playerId: number): OwnState | null {
@@ -1737,6 +1786,11 @@ const rosterEntry = ({ id, team, role, name, squad, zone, radio, route, crew, wa
 });
 
 const rowText = (row: readonly unknown[]) => JSON.stringify(row).slice(0, -1);
+
+/** The places an order passes before its last. */
+function viaOf({ x, y, z, later }: Command): Vec3[] {
+  return later.length === 0 ? [] : [{ x, y: y ?? 0, z }, ...later.slice(0, -1)];
+}
 
 const isFor = (m: PlacedMark, p: Player) => m.team === p.team && m.squad === p.squad;
 
