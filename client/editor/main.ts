@@ -13,6 +13,7 @@ import { Artboard } from "./artboard";
 import { VEHICLES } from "../../shared/vehicle";
 import { type Surface, SURFACES } from "../../shared/surface";
 import { type Brush, brushOn, dab } from "./brush";
+import { GROUND_KEY } from "../level-editor/to-heightmap";
 import { blankMap, MapDocument, type Ref, round, type Traveller } from "./document";
 import { contourGap, SURFACE_LOOK } from "./topo";
 import type { Viewer } from "./viewer";
@@ -986,8 +987,18 @@ buildTools();
 choose(tool);
 const draft = readDraft();
 if (draft) openFile(draft.file, draft.id);
-const linked = new URLSearchParams(location.search).get("map");
-if (linked) {
+const query = new URLSearchParams(location.search);
+const linked = query.get("map");
+if (query.has("ground")) {
+  // The ground of a level, handed over by the 3D level editor.
+  const result = parseMapFile(JSON.parse(localStorage.getItem(GROUND_KEY) ?? "null"));
+  localStorage.removeItem(GROUND_KEY);
+  history.replaceState(null, "", location.pathname);
+  if ("file" in result) {
+    swap(result.file, null);
+    say("Opened the ground of a level as a new map. Open lists the one you were working on");
+  }
+} else if (linked) {
   const mine = isBuiltIn(linked) ? Promise.resolve(false) : listMaps().then((maps) => maps.some((m) => m.id === linked && m.mine));
   mine.then((own) => load(linked, own)).catch((error: unknown) => say(error instanceof Error ? error.message : "That map couldn't be opened", true));
 }

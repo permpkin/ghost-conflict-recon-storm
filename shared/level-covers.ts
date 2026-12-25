@@ -1,5 +1,5 @@
-import { type CoverRow, type Level, Part } from "../../shared/level.ts";
-import { cut } from "../../shared/triangles.ts";
+import { type CoverRow, type Level, Part } from "./level";
+import { cut } from "./triangles";
 
 /** Width of the upright strips that walls are looked at in. */
 const STRIP = 0.25;

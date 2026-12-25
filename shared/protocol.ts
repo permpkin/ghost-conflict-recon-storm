@@ -297,6 +297,8 @@ export type SnapMessage = { t: "snap"; tick: number; s: Update<SoldierRow>[]; v:
 export interface LevelRef {
   name: string;
   level: string;
+  /** Which version of a level from the 3D editor. */
+  stamp?: number;
 }
 
 export type ServerMessage =

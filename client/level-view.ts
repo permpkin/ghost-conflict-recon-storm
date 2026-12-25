@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { type Level, parseLevel } from "../shared/level";
+import { isMadeId, type Level, parseLevel } from "../shared/level";
 import { fetchLocal, loadLocalModel } from "./local-files";
 import { joinModel, type OriginalTree } from "./originals";
 import type { Zones } from "./zones";
@@ -15,29 +15,45 @@ export interface LevelFiles {
 }
 
 export async function loadLevel(id: string): Promise<LevelFiles> {
-  const [bytes, model] = await Promise.all([fetchLocal(`levels/${id}.bin`, "GRLV"), loadLocalModel(`levels/${id}`)]);
-  if (!bytes || !model) throw new Error("This level is only in games started at home, after npm run convert");
-  const files: LevelFiles = { level: parseLevel(id, bytes), pieces: [], trees: [], sky: [] };
+  if (isMadeId(id)) return (await import("./level-made")).loadMade(id);
+  const [bytes, model] = await Promise.all([fetchLocal(`levels/${id}.bin`, "GRLV"), loadLevelModel(id)]);
+  if (!bytes) throw new Error(MISSING);
+  const { pieces, trees, sky } = model;
+  return { level: parseLevel(id, bytes), pieces: pieces.map(({ zone, geometry, from }) => ({ zone, mesh: new THREE.Mesh(geometry, model.paint(from)) })), trees, sky };
+}
+
+const MISSING = "This level is only in games started at home, after npm run convert";
+
+/** What a converted level looks like. */
+export interface LevelModel extends Pick<LevelFiles, "trees" | "sky"> {
+  pieces: { zone: number; geometry: THREE.BufferGeometry; from: THREE.MeshStandardMaterial }[];
+  /** The material to draw something with, which is made once. */
+  paint: (from: THREE.MeshStandardMaterial) => THREE.Material;
+}
+
+export async function loadLevelModel(id: string): Promise<LevelModel> {
+  const model = await loadLocalModel(`levels/${id}`);
+  if (!model) throw new Error(MISSING);
   const materials = new Map<THREE.Material, THREE.Material>();
-  const paint = (from: THREE.Material): THREE.Material => {
-    const material = materials.get(from) ?? baked(from as THREE.MeshStandardMaterial);
+  const paint = (from: THREE.MeshStandardMaterial): THREE.Material => {
+    const material = materials.get(from) ?? baked(from);
     materials.set(from, material);
     return material;
   };
+  const out: LevelModel = { pieces: [], trees: [], sky: [], paint };
   for (const root of [...model.scene.children]) {
     const [kind, number] = (root.userData.name as string).split(":");
-    if (kind === "sky") files.sky.push(root);
+    if (kind === "sky") out.sky.push(root);
     else if (kind === "tree") {
       const { geometry, meshes } = joinModel(root);
-      files.trees[Number(number)] = { geometry, material: meshes.map((m) => paint(m.material as THREE.Material)) };
+      out.trees[Number(number)] = { geometry, material: meshes.map((m) => paint(m.material as THREE.MeshStandardMaterial)) };
     } else {
       root.traverse((o) => {
-        if (!(o instanceof THREE.Mesh)) return;
-        files.pieces.push({ zone: Number(number), mesh: new THREE.Mesh(o.geometry as THREE.BufferGeometry, paint(o.material as THREE.Material)) });
+        if (o instanceof THREE.Mesh) out.pieces.push({ zone: Number(number), geometry: o.geometry as THREE.BufferGeometry, from: o.material as THREE.MeshStandardMaterial });
       });
     }
   }
-  return files;
+  return out;
 }
 
 /** Put a level's floors, walls and sky into the scene. */
@@ -61,13 +77,17 @@ export function showLevel({ pieces, sky }: LevelFiles, scene: THREE.Scene, zones
   }
 }
 
+/** Where the light of a material comes from: a picture of it, the corners, nowhere, or the texture with a grain over it. */
+export type Lit = "light" | "corners" | "self" | "detail";
+export const litBy = (from: THREE.Material): Lit => (from.userData as { lit?: Lit }).lit ?? "self";
+
 /**
  * The original kept its light in pictures and at the corners of its models, and laid it over the texture twice as
  * bright, with the colours as they were stored. Sunlight here only takes away: where something moves through it.
  */
-function baked(from: THREE.MeshStandardMaterial): THREE.ShaderMaterial {
+export function baked(from: THREE.MeshStandardMaterial, lit = litBy(from)): THREE.ShaderMaterial {
   const { map, emissiveMap: over } = from;
-  const { lit = "self", opacity = 1 } = from.userData as { lit?: "light" | "corners" | "self" | "detail"; opacity?: number };
+  const { opacity = 1 } = from.userData as { opacity?: number };
   // The shader works with the stored colours.
   for (const texture of [map, over]) {
     if (!texture) continue;
@@ -78,6 +98,8 @@ function baked(from: THREE.MeshStandardMaterial): THREE.ShaderMaterial {
     name: from.name,
     lights: true,
     fog: true,
+    // For the level editor, which cuts away what is above a height.
+    clipping: true,
     side: from.side,
     transparent: opacity < 1,
     depthWrite: opacity === 1,
@@ -88,6 +110,7 @@ function baked(from: THREE.MeshStandardMaterial): THREE.ShaderMaterial {
       #include <common>
       #include <fog_pars_vertex>
       #include <shadowmap_pars_vertex>
+      #include <clipping_planes_pars_vertex>
       varying vec2 at;
       varying vec3 facing, seenFrom;
       #if defined(LIT_LIGHT) || defined(LIT_DETAIL)
@@ -111,6 +134,7 @@ function baked(from: THREE.MeshStandardMaterial): THREE.ShaderMaterial {
         #include <worldpos_vertex>
         #include <shadowmap_vertex>
         #include <fog_vertex>
+        #include <clipping_planes_vertex>
         facing = transformedNormal;
         seenFrom = -mvPosition.xyz;
       }`,
@@ -122,6 +146,7 @@ function baked(from: THREE.MeshStandardMaterial): THREE.ShaderMaterial {
       #include <lights_pars_begin>
       #include <shadowmap_pars_fragment>
       #include <shadowmask_pars_fragment>
+      #include <clipping_planes_pars_fragment>
       uniform sampler2D picture, over;
       uniform float opacity;
       varying vec2 at;
@@ -133,6 +158,7 @@ function baked(from: THREE.MeshStandardMaterial): THREE.ShaderMaterial {
       #endif
       const float SHADE = 0.6, DIM = 0.35;
       void main() {
+        #include <clipping_planes_fragment>
         // The original drew nothing past the fog, only its sky.
         if (vFogDepth > fogFar) discard;
         vec4 own = texture2D(picture, at);

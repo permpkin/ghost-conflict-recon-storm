@@ -227,8 +227,9 @@ let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gren
 );
 
 /** Get a level ready. Returns a function that shows it. */
-async function openLevel(id: string): Promise<() => void> {
+async function openLevel(id: string, stamp?: number): Promise<() => void> {
   const files = await loadLevel(id);
+  if (stamp !== undefined && files.level.stamp !== stamp) throw new Error("This level was changed after the match began. Start a new match to play it");
   return () => changeMap(levelMap(files.level), files);
 }
 
@@ -955,7 +956,7 @@ function join(choice: Omit<JoinOptions, "name" | "team" | "invite"> & Partial<Jo
       },
       notice: (text) => hud.addFeed(text),
       async map(given) {
-        const show = "level" in given ? await openLevel(given.level) : () => changeMap(buildMap(given));
+        const show = "level" in given ? await openLevel(given.level, given.stamp) : () => changeMap(buildMap(given));
         if (net !== connection) return null;
         show();
         return scenery;
@@ -1054,6 +1055,7 @@ reportButton.addEventListener("click", () => {
 mapField.addEventListener("change", showReport);
 menuPanel.loadAccount().then(showReport, (error: unknown) => console.error("Couldn't load the account", error));
 
+document.getElementById("level-editor")!.hidden = !AT_HOME;
 fillMapMenu(mapField, linkedMap).then((maps) => {
   savedMaps = maps;
   showReport();

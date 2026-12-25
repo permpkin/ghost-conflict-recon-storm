@@ -57,8 +57,30 @@ each expansion under "Desert Siege" and "Island Thunder". The training ground is
   of their own, so `levels.ts` spreads some out. Shells leave no craters on these levels.
 - **How they work:** other maps have one height for each spot. A level is a set of triangles (`shared/level.ts`), so there can
   be tunnels, bridges and several storeys. It comes with a list of every place to walk that can be reached from the start
-  (`tools/ghost-recon/walk.ts`), which the AI uses to find its way (`shared/level-nav.ts`).
+  (`shared/level-walk.ts`), which the AI uses to find its way (`shared/level-nav.ts`).
 - The server reads the same files as the browser, so levels are only offered with `npm start`.
+
+### 3D level editor (experimental)
+
+With `npm start`, open "3D level editor" under the map menu, or `/level-editor.html`. It makes levels from scratch and edits
+copies of the converted ones, polygon by polygon. The map editor stays separate.
+
+- **Choosing:** points, sides or polygons (1, 2, 3). Shift-click adds, dragging draws a box, L adds the rest of a flat surface.
+- **Changing:** drag the handles to move (G), turn (R) or scale (S), or type X, Y and Z. Cut across a polygon (C), split it into
+  pieces (K), pull it out (E), join (J), copy (Ctrl+D), delete (X). "Soft reach" pulls nearby points along, for hills.
+- **Adding:** ground, slabs, walls, blocks, rooms, stairs, ramps, pillars, or single polygons corner by corner (P).
+- **Materials:** the game's own, and on a copy of a converted level also that level's. "Works as" says whether a polygon is a
+  floor, a wall, or stops only people or only bullets, and "Made of" how it sounds and sparks.
+- **Moving around:** right-drag to look, with WASD, Q and E to fly. Scroll to go closer, Shift+right-drag to slide, Alt+drag to
+  circle, F to go to what is chosen. "Hide above" cuts roofs away.
+- **Saving** works out anew where people can walk and what covers them (`shared/level-build.ts`), and lists what makes the
+  level unplayable. Trees, plants and people move along with the floor under them. Saved levels are in the map menu under
+  "My levels".
+- **Make a heightmap** opens the level's ground in the map editor as a new map, without buildings. Heights are kept up to 60 m.
+- **They stay on your computer.** Edited levels hold original shapes and light, so `/api/levels` only answers under `npm start`
+  and `npm run dev:server`, and `npm run build` leaves the editor out.
+- **Files:** `shared/level-source.ts` holds the polygons, `client/level-editor/mesh.ts` undo, `shape.ts` the operations and
+  `import.ts` the way from a converted level. A saved level has both the polygons and the level built from them.
 
 ## How it works
 

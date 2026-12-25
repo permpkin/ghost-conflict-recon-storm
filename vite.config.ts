@@ -34,7 +34,7 @@ export default defineConfig(({ mode }) => {
     build: {
       ...(home ? { outDir: ".local/site", emptyOutDir: true } : {}),
       chunkSizeWarningLimit: 900,
-      rolldownOptions: { input: ["index.html", "editor.html"] },
+      rolldownOptions: { input: ["index.html", "editor.html", ...(home ? ["level-editor.html"] : [])] },
     },
   };
 });
