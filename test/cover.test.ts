@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { STANDARD } from "../shared/loadout";
 import { AiDirector } from "../shared/ai";
 import { catches, Cover, coverSpot } from "../shared/cover";
 import { throwGrenade } from "../shared/grenade";
@@ -21,10 +22,10 @@ const low = place(block(0, 0, 3, 0.2, 1));
 const tall = place(block(0, 0, 3, 0.2, 2.5));
 
 const press = (more: Partial<Input> = {}): Input => ({ seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, stance: Stance.Stand, ...more, buttons: Button.Cover | (more.buttons ?? 0) });
-const soldier = (x: number, z: number) => createBody("assault", x, 0, z, 0);
+const soldier = (x: number, z: number) => createBody(STANDARD.assault, x, 0, z, 0);
 function run(map: GameMap, b: Body, seconds: number, i: Input): number {
   let shots = 0;
-  for (let t = 0; t < Math.round(seconds / DT); t++) if (stepBody(map, b, "assault", i).fired) shots++;
+  for (let t = 0; t < Math.round(seconds / DT); t++) if (stepBody(map, b, STANDARD.assault, i).fired) shots++;
   return shots;
 }
 /** Can an enemy in front of the cover hit this soldier? */
@@ -88,7 +89,7 @@ describe("locking to cover", () => {
 
   it("slides in from a sprint instead of diving", () => {
     const b = soldier(0, 8);
-    while (b.z > 1.3) stepBody(low, b, "assault", { ...press({ mz: 1 }), buttons: Button.Sprint });
+    while (b.z > 1.3) stepBody(low, b, STANDARD.assault, { ...press({ mz: 1 }), buttons: Button.Sprint });
     run(low, b, 0.5, press());
     expect(b.dive).toBe(0);
     expect(b.cover).toBe(Cover.Low);
@@ -96,7 +97,7 @@ describe("locking to cover", () => {
     const c = soldier(0, 1.3);
     c.vz = -6;
     for (let i = 0; i < 20; i++) {
-      stepBody(low, c, "assault", press());
+      stepBody(low, c, STANDARD.assault, press());
       expect(c.cover).toBe(Cover.Low);
     }
     expect(b.z).toBeCloseTo(0.44, 1);
@@ -176,9 +177,9 @@ describe("locking to cover", () => {
     const map = place();
     const jeep = createVehicle(map, "jeep", 0, 0, 0.6);
     const b = soldier(1.9, -0.2);
-    for (let i = 0; i < 30; i++) stepBody(map, b, "assault", press(), [vehicleCover(jeep, "jeep")]);
+    for (let i = 0; i < 30; i++) stepBody(map, b, STANDARD.assault, press(), [vehicleCover(jeep, "jeep")]);
     expect(b.cover).toBe(Cover.Low);
-    for (let i = 0; i < 30; i++) stepBody(map, b, "assault", press(), [vehicleCover({ ...jeep, x: 6 }, "jeep")]);
+    for (let i = 0; i < 30; i++) stepBody(map, b, STANDARD.assault, press(), [vehicleCover({ ...jeep, x: 6 }, "jeep")]);
     expect(b.cover).toBe(Cover.None);
   });
 });
@@ -190,8 +191,8 @@ describe("every parked vehicle", () => {
     for (const side of [-1, 1]) {
       const spot = coverSpot(map, { x: side * car.hx, z: 0 }, { x: side * 5, z: 0 }, 1.6, [car])!;
       expect(spot.nx).toBeCloseTo(-side, 1);
-      const b = createBody("assault", spot.x, 0, spot.z, 0);
-      for (let i = 0; i < 30; i++) stepBody(map, b, "assault", press(), [car]);
+      const b = createBody(STANDARD.assault, spot.x, 0, spot.z, 0);
+      for (let i = 0; i < 30; i++) stepBody(map, b, STANDARD.assault, press(), [car]);
       expect(b.cover).toBe(Cover.Low);
     }
   });
@@ -273,7 +274,7 @@ describe("finding a place in cover", () => {
         const spot = coverSpot(map, box, from, 3);
         if (!spot) continue;
         found++;
-        const b = createBody("assault", spot.x - spot.nx * 0.3, spot.y, spot.z - spot.nz * 0.3, 0);
+        const b = createBody(STANDARD.assault, spot.x - spot.nx * 0.3, spot.y, spot.z - spot.nz * 0.3, 0);
         run(map, b, 1, press());
         expect(b.cover, `${map.name} ${JSON.stringify(spot)}`).not.toBe(Cover.None);
         expect(Math.hypot(b.x - spot.x, b.z - spot.z), `${map.name} ${JSON.stringify([spot, b.x, b.z])}`).toBeLessThan(0.45);

@@ -4,6 +4,7 @@ import { Dive, type DiveKind } from "./dive";
 import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
 import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } from "./grenade";
 import { type Emplacement, KIT_KINDS, KITS, lobAim, REACH } from "./kits";
+import { PRIMARIES } from "./loadout";
 import { type GameMap, hasLineOfSight, type Route, standingHeight } from "./map";
 import { aimAngles, angleDelta, clamp, distance2d, headingTo, lerp, type Vec3 } from "./math";
 import { dropPassed, type Nav, navFor, type Point, type Waypoint } from "./nav";
@@ -1044,7 +1045,7 @@ export class AiDirector {
       if (!dry && (d < PISTOL_RANGE * 1.5 || this.now - b.seenAt < 1.5)) return;
       b.sidearm = false;
       b.nextDrawAt = this.now + (dry ? 9 : 2);
-    } else if (this.now > b.nextDrawAt && d < PISTOL_RANGE && !b.settled && (u.reloading || u.role === "sniper")) {
+    } else if (this.now > b.nextDrawAt && d < PISTOL_RANGE && !b.settled && (u.reloading || PRIMARIES[u.outfit.primary].use === "precise")) {
       b.sidearm = true;
     }
   }
@@ -1067,7 +1068,8 @@ export class AiDirector {
     const tracked = this.now - b.spottedAt;
 
     if (this.now > b.burstUntil && this.now > b.nextBurstAt) {
-      const long = u.sidearm ? 0.6 : u.role === "gunner" ? 1.3 : u.role === "sniper" ? 0.15 : 0.45;
+      const { use } = PRIMARIES[u.outfit.primary];
+      const long = u.sidearm ? 0.6 : use === "heavy" ? 1.3 : use === "precise" ? 0.15 : 0.45;
       b.burstUntil = this.now + long * (0.7 + this.random() * 0.6);
       b.nextBurstAt = b.burstUntil + 0.35 + this.random() * 0.6 + d * 0.008;
       if (b.cover && this.random() < 0.45) b.duckUntil = b.nextBurstAt;
@@ -1121,7 +1123,7 @@ export class AiDirector {
 
   /** Long duels waste ammunition, so close in when out of effective range. */
   private shouldPush(u: Unit, b: Brain, distance: number, order: Command): boolean {
-    if (this.now - b.pushUntil < 4 || distance < (u.role === "sniper" ? 45 : 24)) return false;
+    if (this.now - b.pushUntil < 4 || distance < (PRIMARIES[u.outfit.primary].use === "precise" ? 45 : 24)) return false;
     if (u.zone) return this.random() < (u.wave ? 0.3 + u.wave.skill * 0.4 : 0.15);
     const leader = this.leaderOf(u, order.by);
     if (leader && (order.kind !== "follow" || distance2d(u, leader) > 12)) return false;

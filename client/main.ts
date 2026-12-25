@@ -7,6 +7,7 @@ import { isLevelEdit, type LevelEdit } from "../shared/map-file";
 import { type GameMap, raycastWorld, terrainHeight } from "../shared/map";
 import { buildMap } from "../shared/map-build";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
+import { gunIn, type Outfit, STANDARD } from "../shared/loadout";
 import { aimDirection, angleDelta, damp, pointAlong } from "../shared/math";
 import {
   type GameEvent,
@@ -28,7 +29,6 @@ import {
   DT,
   eyeHeight,
   gunDirection,
-  gunIn,
   has,
   Life,
   overCover,
@@ -48,6 +48,7 @@ import { COVER_COLOR, CoverMove } from "./cover-move";
 import { Effects } from "./effects";
 import { GlassShards } from "./glass";
 import { Leaves } from "./leaves";
+import { Gear } from "./gear";
 import { GrenadeView } from "./grenades";
 import { Hud } from "./hud";
 import { DrivePredictor, quat } from "./driving";
@@ -107,6 +108,7 @@ let owed = 0;
 let lastFrame = performance.now();
 
 const roster = (id: number): RosterEntry | undefined => net?.roster[id];
+const outfitOf = (id: number): Outfit => roster(id)?.outfit ?? STANDARD.assault;
 const myTeam = (): Team => net?.players.find((p) => p.id === net?.you)?.team ?? 0;
 
 let squad = 0;
@@ -219,7 +221,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
       const { distance, pan } = heardAt(at);
       sound.whistle(distance, pan);
     }),
-    predictor: new Predictor(map, (id) => roster(id)?.role ?? "assault"),
+    predictor: new Predictor(map, outfitOf),
     driver: new DrivePredictor(scenery),
     paths,
     cover,
@@ -459,12 +461,13 @@ function heardBreaking(what: "tyre" | "glass", at: THREE.Vector3): void {
   sound[what](distance, pan);
 }
 
-const gunOf = (id: number) => gunIn(roster(id)?.role ?? "assault", slotOf(states[id]?.buttons ?? 0));
+const gunOf = (id: number) => gunIn(outfitOf(id), slotOf(states[id]?.buttons ?? 0));
 
 function playShot(id: number, at: THREE.Vector3, mounted = false): void {
   const { distance, pan } = heardAt(at);
   if (mounted) return sound.shot(currentPost(id)?.gun.kind ?? "turret", distance, pan);
-  sound.shot(slotOf(states[id]?.buttons ?? 0) === 1 ? "pistol" : (roster(id)?.role ?? "assault"), distance, pan);
+  const { primary, secondary } = outfitOf(id);
+  sound.shot(slotOf(states[id]?.buttons ?? 0) === 1 ? secondary : primary, distance, pan);
 }
 
 // -- Frame loop ------------------------------------------------------------------
@@ -686,7 +689,7 @@ function frame(now: number): void {
   } else if (alive && car && ride.seat === 0) {
     placeChaseCamera(car, dt);
   } else if (alive) {
-    placeCamera(own, gunIn(roster(mine)?.role ?? "assault", own.slot).aimFov, dt);
+    placeCamera(own, gunIn(outfitOf(mine), own.slot).aimFov, dt);
   } else {
     const mate = states.find((s, i) => roster(i)?.team === myTeam() && s.life !== Life.Dead);
     const focus = mine === null ? mate : (states[mine] ?? mate);
@@ -727,7 +730,8 @@ function frame(now: number): void {
   planner.update(dt, states, cars, net?.phase === "playing" ? net.roster.filter((r) => r.team !== myTeam()).map((r) => r.id) : []);
   signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states);
   hideFarAway();
-  renderer.render(scene, camera);
+  if (gear.open) gear.draw(renderer, dt);
+  else renderer.render(scene, camera);
 }
 
 /** Leave out the zones of the map, soldiers and vehicles that this view can't show. */
@@ -769,7 +773,7 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   const ride = own && currentRide(mine ?? undefined);
   const driving = ride?.seat === 0;
   const armed = driving ? null : own;
-  hud.updateWeapon(own && mine !== null ? (roster(mine)?.role ?? null) : null, armed, cam.fov, armed ? reticleOffset(armed) : null, armed && mountedPanel());
+  hud.updateWeapon(own && mine !== null ? outfitOf(mine) : null, armed, cam.fov, armed ? reticleOffset(armed) : null, armed && mountedPanel());
   if (driving) hud.updateDriving(VEHICLES[ride.kind].name, carViews[ride.id]?.speed ?? 0, net.latest.v[ride.id][10], countFlats(net.latest.v[ride.id][13]));
   const foes = states.filter((s, i) => roster(i)?.team !== team && !s.hidden);
   const heard = own ? net.heard.map(([turn, d]) => heardSpot(own, turn, d)) : [];
@@ -777,7 +781,7 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   hud.setStatus(waveLine() ?? `Enemies left: ${enemies}`, scoreLine(), `Room ${net.room}, ${net.players.length} online`);
   hud.setBanner(phase !== "playing" ? roundBanner(team) : own ? waveBanner() : "");
   hud.setDeath(phase === "playing" && isDown() ? deathNotes() : null);
-  board.update({ free: !controls.captured && !planner.open, held: controls.scoreboard });
+  board.update({ free: !controls.captured && !planner.open && !gear.open, held: controls.scoreboard });
   const danger = own && thrown.some(([, x, , z]) => Math.hypot(x - own.x, z - own.z) < GRENADE_BLAST.radius + 1);
   hud.setPrompt(danger ? "Grenade!" : promptFor(own, mine));
 }
@@ -950,6 +954,7 @@ function randomRoom(): string {
 
 function showMenu(message: string): void {
   planner.close(false);
+  gear.close();
   menu.hidden = false;
   hud.show(false);
   board.reset();
@@ -966,7 +971,7 @@ function inviteLink(connection: Connection, map: string): string {
   return `${location.origin}/?${query}`;
 }
 
-function join(choice: Omit<JoinOptions, "name" | "team" | "invite"> & Partial<JoinOptions>): void {
+function join(choice: Omit<JoinOptions, "name" | "team" | "invite" | "outfits"> & Partial<JoinOptions>): void {
   localStorage.setItem("name", nameField.value);
   sound.unlock();
   controls.capture();
@@ -974,7 +979,7 @@ function join(choice: Omit<JoinOptions, "name" | "team" | "invite"> & Partial<Jo
   notice.textContent = "";
   board.reset();
   const connection: Connection = new Connection(
-    { name: nameField.value, team: null, invite: "", ...choice },
+    { name: nameField.value, team: null, invite: "", outfits: gear.outfits, ...choice },
     {
       welcome() {
         squad = 0;
@@ -1030,6 +1035,34 @@ const board = new Board({
   link: () => shareLink,
 });
 
+/** Guns and looks for our squad. The match goes on while it is open. */
+const gear: Gear = new Gear({
+  stage: () => ({ biome: map.biome, team: myTeam(), versus: net?.mode === "versus" }),
+  note() {
+    if (!net) return "";
+    const later = { coop: "next mission", waves: "after the wave", versus: "next round" }[net.mode];
+    return `The soldier you play gets this, and so do the AI soldiers if you lead the squad. Anyone who already fired or was hit changes ${later}.`;
+  },
+  closed(outfits, changed) {
+    if (!net) {
+      menu.hidden = false;
+      return;
+    }
+    if (changed) net.chooseOutfits(outfits);
+    hud.show(true);
+    controls.enabled = true;
+    controls.capture();
+  },
+});
+function openGear(): void {
+  if (net) {
+    controls.suspend();
+    hud.show(false);
+  } else menu.hidden = true;
+  gear.show();
+}
+for (const id of ["open-gear", "board-gear"]) document.getElementById(id)!.addEventListener("click", openGear);
+
 const menuPanel = new Menu({
   notice: (text) => (notice.textContent = text),
   joinListed: ({ room, mode }) => join({ room, mode, size: null, map: "", visit: "listed", ownSquad: chosen().ownSquad }),
@@ -1037,7 +1070,7 @@ const menuPanel = new Menu({
 });
 
 /** What the first tab says. */
-function chosen(): Omit<JoinOptions, "room" | "name" | "invite"> {
+function chosen(): Omit<JoinOptions, "room" | "name" | "invite" | "outfits"> {
   const data = new FormData(menu);
   const team = data.get("team");
   const mode = MODES.find((m) => m === data.get("mode")) ?? "coop";

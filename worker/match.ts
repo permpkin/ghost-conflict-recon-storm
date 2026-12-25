@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { parseOutfits } from "../shared/loadout";
 import type { MapFile } from "../shared/map-file";
 import { concerns } from "../shared/interest";
 import {
@@ -29,6 +30,9 @@ const IDLE_LIMIT_MS = 5 * 60_000;
 const PUBLISH_GAP_MS = 2_000;
 /** Shortest time between player lists that differ only in the score. */
 const SCORES_GAP_MS = 1_000;
+
+/** When soldiers in a fight get a new outfit. */
+const LATER: Record<Mode, string> = { coop: "next mission", waves: "after this wave", versus: "next round" };
 
 /** Snapshot fields that are sent when they changed. */
 type Field = Exclude<keyof SnapMessage, "t" | "tick" | "s" | "v" | "e">;
@@ -142,7 +146,8 @@ export class Match extends DurableObject<Env> {
     // Only when it is needed first, because the match ends when nobody is left.
     if (world.players.size >= world.size) leaveOthers();
     const team = params.has("team") ? (Number(params.get("team")) as Team) : null;
-    if (!world.addPlayer(id, params.get("name") ?? "Soldier", team, params.get("squad") === "own")) return this.refuse(client, server, 4001, "This match is full");
+    const outfits = parseOutfits(params.get("outfits")) ?? undefined;
+    if (!world.addPlayer(id, params.get("name") ?? "Soldier", team, params.get("squad") === "own", outfits)) return this.refuse(client, server, 4001, "This match is full");
     this.ctx.acceptWebSocket(server);
     const now = Date.now();
     this.connections.set(server, { id, account, person, windowStart: now, messages: 0, activeAt: now, lastIntent: "", told: new Map() });
@@ -217,6 +222,9 @@ export class Match extends DurableObject<Env> {
         break;
       case "squad":
         if (!this.world.chooseSquad(c.id, m.squad)) this.send(ws, { t: "notice", text: "No squad has room for that right now" });
+        break;
+      case "outfits":
+        if (!this.world.chooseOutfits(c.id, m.outfits)) this.send(ws, { t: "notice", text: `Soldiers who are already fighting change ${LATER[this.world.mode]}` });
         break;
       case "remove":
         if (this.world.voteRemove(c.id, m.id)) this.remove(m.id);

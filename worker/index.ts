@@ -1,5 +1,6 @@
 import { isLevelId } from "../shared/level";
 import { BUILT_IN_IDS, isBuiltIn, isSavedId } from "../shared/maps";
+import { packOutfits, parseOutfits } from "../shared/loadout";
 import { cleanName, isRoomCode, matchSize, MODES, type Mode, VISITS, type Visit } from "../shared/protocol";
 import { accountOf, handleAuth, handleMe, handleSignOut } from "./accounts";
 import { addressOf, fail, fromElsewhere, json } from "./http";
@@ -36,6 +37,7 @@ async function joinMatch(request: Request, env: Env, url: URL, room: string): Pr
   const visit = VISITS.find((v) => v === asked.get("visit")) ?? ("private" satisfies Visit);
   const team = asked.get("team");
   const mode = MODES.find((m) => m === asked.get("mode")) ?? ("coop" satisfies Mode);
+  const outfits = parseOutfits(asked.get("outfits"));
   const account = await accountOf(request, env);
   // Built from scratch, so nothing the visitor sends can pose as an account.
   const target = new URL(url.origin);
@@ -49,6 +51,7 @@ async function joinMatch(request: Request, env: Env, url: URL, room: string): Pr
     invite: asked.get("invite") ?? "",
     address: addressOf(request),
     ...(asked.get("squad") === "own" && { squad: "own" }),
+    ...(outfits && { outfits: packOutfits(outfits) }),
     ...((team === "0" || team === "1") && { team }),
     ...(account && { account: account.id }),
     ...(account?.banned && { banned: "1" }),

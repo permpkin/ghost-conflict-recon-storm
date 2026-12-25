@@ -5,13 +5,14 @@ import { RISE_TIME } from "../shared/impact";
 import { aimDirection, angleDelta, damp } from "../shared/math";
 import type { KitKind } from "../shared/kits";
 import type { RosterEntry } from "../shared/protocol";
-import { Button, gunIn, has, Life, type LifeId, type Slot, sideOf, slotOf, Stance, type StanceId } from "../shared/soldier";
+import { gunIn, type ModelId, type Slot } from "../shared/loadout";
+import { Button, has, Life, type LifeId, sideOf, slotOf, Stance, type StanceId } from "../shared/soldier";
 import { pointBone, solveLimb } from "./limb";
 import type { Physics } from "./physics";
 import { type Mood, Ragdoll, type Wound } from "./ragdoll";
 import { Frame, motions } from "./motion";
 import type { GaitName } from "./motion-list";
-import { ARM, boneOffset, type BoneName, createPose, createRig, createWeapon, type GunModel, HAND_IN_HAND, HAND_ON_GUN, type Joint, LEG, type Pose, type Rig } from "./rig";
+import { ARM, boneOffset, type BoneName, CLOTH, createPose, createRig, createWeapon, type GunModel, HAND_IN_HAND, HAND_ON_GUN, type Joint, LEG, type Pose, type Rig } from "./rig";
 import { STEERING_WHEEL } from "./vehicle-view";
 
 export interface SoldierState {
@@ -70,6 +71,11 @@ const SHAPES: Record<"stand" | "run" | "sprint" | "crouch" | "sneak" | "prone" |
   sit: { hipY: 0.45, hipZ: 0.02, lie: 0, lean: 0.02, footY: 0, footZR: -0.44, footZL: -0.4, spread: 0.13 },
   fallen: { hipY: 0.15, hipZ: 0, lie: -1.5, lean: 0, footY: 0.02, footZR: -0.78, footZL: -0.68, spread: 0.18 },
 };
+
+/** How far each model's pack sticks out behind the chest. */
+const PACK: Record<ModelId, number> = { rifleman: 0.29, support: 0.38, scout: 0.27, medic: 0.36, recon: 0.25, breacher: 0.26 };
+/** Armbands of the two sides in versus. */
+const BANDS = [0x2f7fe0, 0xd23c28] as const;
 
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -138,17 +144,20 @@ export class SoldierView {
     physics: Physics,
     versus: boolean,
   ) {
+    const { primary, secondary, model, camo, tone } = info.outfit;
     const hostile = (this.hostile = info.team === 1 && !versus);
     this.rig = createRig({
-      camo: hostile ? "hostile" : info.team === 1 ? "red" : "squad",
-      skin: hostile ? 0x9b6f4c : 0xb98a68,
-      gear: info.team === 1 ? 0x3b3226 : 0x74684c,
-      hostile,
+      side: hostile ? "hostile" : info.team === 1 ? "red" : "squad",
       role: info.role,
+      model,
+      camo,
+      cloth: hostile ? "hostile" : camo !== "auto" ? camo : info.team === 1 ? "red" : CLOTH[map.biome],
+      tone,
       radio: info.radio ?? false,
+      band: versus ? BANDS[info.team] : null,
     });
-    this.guns = [createWeapon(info.role, hostile), createWeapon("pistol", hostile)];
-    this.backZ = hostile ? (info.radio ? 0.36 : 0.19) : { assault: 0.29, gunner: 0.38, sniper: 0.27, medic: 0.36 }[info.role];
+    this.guns = [createWeapon(primary, hostile), createWeapon(secondary, hostile)];
+    this.backZ = hostile ? (info.radio ? 0.36 : 0.19) : PACK[model];
     this.ragdoll = new Ragdoll(map, physics, this.backZ > 0.25);
     this.group.add(this.rig.mesh, ...this.guns.map((g) => g.model));
     const foot = (): Foot => ({
@@ -744,7 +753,7 @@ export class SoldierView {
   /** The recorded moment of changing the magazine. */
   private loading(s: SoldierState): Frame | null {
     if (!motions || this.reload <= 0.01 || this.acted < 0.001) return null;
-    const frame = motions.reload(this.held, s.stance, s.reloading ? this.reloadedFor / gunIn(this.info.role, this.held).reload : 1);
+    const frame = motions.reload(this.held, s.stance, s.reloading ? this.reloadedFor / gunIn(this.info.outfit, this.held).reload : 1);
     return this.side < 0 ? frame.mirrored() : frame;
   }
 
@@ -755,7 +764,7 @@ export class SoldierView {
       this.swap = this.swap < 1 ? 1 - this.swap : 0;
       this.wanted = slot;
     }
-    this.swap = Math.min(1, this.swap + dt / gunIn(this.info.role, slot).draw);
+    this.swap = Math.min(1, this.swap + dt / gunIn(this.info.outfit, slot).draw);
     if (this.swap >= 0.5) this.held = this.wanted;
   }
 

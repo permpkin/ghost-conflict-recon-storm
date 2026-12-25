@@ -61,13 +61,24 @@ async function save(name: string, bytes: Uint8Array): Promise<void> {
 
 await mkdir(target, { recursive: true });
 
+/** Some files are only in an expansion, or in a form that can't be read. The game has something to show in their place. */
+async function attempt<T>(name: string, load: () => Promise<T>): Promise<T | null> {
+  try {
+    return await load();
+  } catch (error) {
+    console.log(`${name} is left out: ${error instanceof Error ? error.message : error}`);
+    return null;
+  }
+}
+
 type Named = readonly [name: string, file: string];
 
 /** The people, with the faces that were chosen for them. */
 async function loadCharacters(list: typeof SOLDIERS | (typeof LOOKS)[Theme]["soldiers"], near?: string): Promise<Map<string, Character>> {
   const characters = new Map<string, Character>();
   for (const [name, { body, face }] of Object.entries(list)) {
-    const character = parseCharacter(await read(`${body}.chr`, near));
+    const character = await attempt(name, async () => parseCharacter(await read(`${body}.chr`, near)));
+    if (!character) continue;
     for (const part of character.parts) if (part.texture && textureName(part.texture) === "head.rsb") part.texture = face;
     characters.set(name, character);
   }
@@ -77,7 +88,10 @@ async function loadCharacters(list: typeof SOLDIERS | (typeof LOOKS)[Theme]["sol
 
 async function loadWeapons(list: readonly Named[], near?: string): Promise<Map<string, Shape>> {
   const weapons = new Map<string, Shape>();
-  for (const [name, file] of list) weapons.set(name, parseModel(await read(`${file}.qob`, near))[0]);
+  for (const [name, file] of list) {
+    const weapon = await attempt(name, async () => parseModel(await read(`${file}.qob`, near))[0]);
+    if (weapon) weapons.set(name, weapon);
+  }
   await loadPictures(weapons.values(), near);
   return weapons;
 }

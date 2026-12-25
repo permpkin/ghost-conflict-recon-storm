@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { STANDARD } from "../shared/loadout";
 import { AiDirector } from "../shared/ai";
 import { coverSpot } from "../shared/cover";
 import { stepGrenade } from "../shared/grenade";
@@ -18,7 +19,7 @@ const map = levelMap(level);
 const press = (more: Partial<Input> = {}): Input => ({ seq: 0, mx: 0, mz: 1, yaw: 0, pitch: 0, stance: Stance.Stand, buttons: 0, ...more });
 const walk = (b: ReturnType<typeof createBody>, seconds: number, i: Input, each?: () => void) => {
   for (let t = 0; t < seconds / DT; t++) {
-    stepBody(map, b, "assault", i);
+    stepBody(map, b, STANDARD.assault, i);
     each?.();
   }
 };
@@ -32,11 +33,11 @@ describe("a level with floors above each other", () => {
   });
 
   it("lets people walk through the tunnel, and over the hill above it", () => {
-    const under = createBody("assault", 0.5, 0, 16, 0);
+    const under = createBody(STANDARD.assault, 0.5, 0, 16, 0);
     walk(under, 9, press(), () => expect(under.y).toBeCloseTo(0));
     expect(under.z).toBeLessThan(-15);
 
-    const over = createBody("assault", 13, 0, 24, 0);
+    const over = createBody(STANDARD.assault, 13, 0, 24, 0);
     walk(over, 3.5, press());
     expect(over.y).toBeCloseTo(4);
     const yaw = Math.PI / 2;
@@ -47,17 +48,17 @@ describe("a level with floors above each other", () => {
 
   it("keeps people out of walls and on the level", () => {
     for (const [x, z, yaw] of [[-8, 14, 0.4], [0, 0, 1.2], [0, 30, Math.PI], [-3, 12, -0.7]]) {
-      const b = createBody("assault", x, 0, z, yaw);
+      const b = createBody(STANDARD.assault, x, 0, z, yaw);
       walk(b, 5, press({ yaw, buttons: Button.Sprint }), () => {
         expect(level.isBlocked(b, 0.33, b.y + 0.41, b.y + 1.7)).toBe(false);
         expect(b.y).toBeCloseTo(0);
       });
     }
     // Lying down doesn't get anyone under a wall.
-    const flat = createBody("assault", -8, 0, 12, 0);
+    const flat = createBody(STANDARD.assault, -8, 0, 12, 0);
     walk(flat, 9, press({ stance: Stance.Prone }), () => expect(flat.z).toBeGreaterThan(10.3));
     // Nobody walks off the 4 m drop at the edge of the hill.
-    const high = createBody("assault", -5, 4, 0, 0);
+    const high = createBody(STANDARD.assault, -5, 4, 0, 0);
     walk(high, 5, press());
     expect(high.y).toBeCloseTo(4);
   });
@@ -97,7 +98,7 @@ describe("a level with floors above each other", () => {
     expect(spot.nx * 6 + spot.nz * 4).toBeCloseTo(0);
     const vault = findVault(map, { x: -6.7, y: 0, z: 25.6 }, spot.nx, spot.nz)!;
     expect(vault.top).toBeCloseTo(1);
-    const b = createBody("assault", -6.7, 0, 25.6, Math.atan2(-spot.nx, -spot.nz));
+    const b = createBody(STANDARD.assault, -6.7, 0, 25.6, Math.atan2(-spot.nx, -spot.nz));
     walk(b, 1.5, press({ yaw: b.yaw, buttons: Button.Vault }));
     expect((b.x + 7) * spot.nx + (b.z - 26) * spot.nz).toBeGreaterThan(0.4);
     expect(b.y).toBeCloseTo(0);

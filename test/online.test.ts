@@ -186,6 +186,28 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     for (const [id] of here) expect(b.roster[id].wave).toEqual(a.roster[id].wave);
   }, 40_000);
 
+  it("shows everyone the guns and looks each player picked, and ignores made-up ones", async () => {
+    const room = newRoom();
+    const mine = Array(4).fill("smg,heavypistol,recon,snow,dark").join(";");
+    const a = connect(room, "coop", false, "desert", { outfits: mine });
+    await wait(500);
+    const b = connect(room, "coop", false, "desert", { outfits: mine.replaceAll("smg", "railgun") });
+    await wait(700);
+    const outfit = { primary: "smg", secondary: "heavypistol", model: "recon", camo: "snow", tone: "dark" };
+    const theirs = b.latest!.me!.id;
+    for (const c of [a, b]) {
+      expect(c.roster.filter((r) => r.team === 0 && r.id !== theirs).map((r) => r.outfit)).toEqual(Array(3).fill(outfit));
+      expect(c.roster[theirs].outfit.primary).not.toBe("smg");
+    }
+    b.socket.send(JSON.stringify({ t: "outfits", outfits: mine.replaceAll("smg", "marksman") }));
+    await wait(500);
+    for (const c of [a, b]) expect(c.roster[theirs].outfit).toEqual({ ...outfit, primary: "marksman" });
+    expect(b.latest!.me!.ammo).toBe(10);
+    b.socket.send(JSON.stringify({ t: "outfits", outfits: "nonsense" }));
+    await wait(300);
+    expect(b.closed?.code).toBe(1008);
+  });
+
   it("puts people in the squads they choose, before and during a match", async () => {
     const room = newRoom();
     const a = connect(room, "coop");

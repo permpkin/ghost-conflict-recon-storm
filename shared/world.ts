@@ -21,6 +21,7 @@ import {
 } from "./map";
 import { clamp, distance2d, headingTo, pointAlong, turnToward, type Vec3 } from "./math";
 import type { Gun } from "./kits";
+import { fullLoad, gunIn, type Outfit, type Outfits, type Role, SQUAD_ROLES, STANDARD } from "./loadout";
 import type { Point } from "./nav";
 import { type Command, endOf, followOrder } from "./orders";
 import {
@@ -72,14 +73,11 @@ import {
   Life,
   type LifeId,
   MAX_HP,
-  gunIn,
   muzzlePosition,
   overCover,
   raySoldier,
-  type Role,
   RIDER_CAMERA_RISE,
   sightOrigin,
-  SQUAD_ROLES,
   SQUAD_SPACING,
   Stance,
   stepBody,
@@ -157,6 +155,7 @@ export interface Soldier {
   id: number;
   team: Team;
   role: Role;
+  outfit: Outfit;
   name: string;
   /** Number of their squad on their side. Placed enemies and waves have none. */
   squad?: number;
@@ -210,6 +209,8 @@ interface Player {
   next: Team | null;
   tally: Tally;
   soldier: number | null;
+  /** What they picked for their squad. */
+  outfits: Outfits;
   /** Squad they chose, which they return to. */
   home: number;
   /** Squad of the soldier they have or last had. */
@@ -249,7 +250,8 @@ export class World {
   private waves: WaveDirector | null = null;
   /** Worked out once, because the ways in don't depend on the round. */
   private readonly entries: Entries | null;
-  private recruits: RosterEntry[] = [];
+  /** Soldiers who arrived or changed since clients last heard. */
+  private readonly recruits = new Set<number>();
   /** Squads on each side this round. Both sides of a versus match have the same number. */
   private squads = 0;
   /** Where each side started this round. */
@@ -324,7 +326,7 @@ export class World {
   }
 
   /** `wanted` is a preference. The other side is used when there is no room. With `leads`, they get their own squad. */
-  addPlayer(id: number, name: string, wanted: Team | null = null, leads = false): boolean {
+  addPlayer(id: number, name: string, wanted: Team | null = null, leads = false, outfits: Outfits = STANDARD): boolean {
     if (this.players.size >= this.size) return false;
     let team: Team = 0;
     if (this.mode === "versus") {
@@ -339,6 +341,7 @@ export class World {
       next: null,
       tally,
       soldier: null,
+      outfits,
       home: this.roomySquad(team),
       squad: 0,
       queue: [],
@@ -352,6 +355,7 @@ export class World {
     if (leads) this.chooseSquad(id, null);
     const p = this.players.get(id)!;
     if (p.soldier === null) this.assignFreeSoldier(p);
+    this.dress(p);
     this.assignHosts();
     this.playersChanged = true;
     return true;
@@ -382,6 +386,7 @@ export class World {
     if (p.next !== null && ![...this.players.values()].some((o) => o.team === team)) {
       this.changeSide(p);
       this.assignFreeSoldier(p);
+      this.dress(p);
       this.assignHosts();
     }
     return true;
@@ -394,6 +399,50 @@ export class World {
     p.next = null;
     p.home = this.roomySquad(p.team, p.id);
     this.playersChanged = true;
+  }
+
+  // -- Outfits ---------------------------------------------------------------
+
+  /** Take over what a player picked. Returns false when some of their soldiers can only change later. */
+  chooseOutfits(id: number, outfits: Outfits): boolean {
+    const p = this.players.get(id);
+    if (!p) return true;
+    p.outfits = outfits;
+    return this.dress(p);
+  }
+
+  /**
+   * Give a player's soldier what they picked, and the AI around them too if they lead the squad. Whoever is already
+   * fighting keeps what they have until the next round, or until the wave is over, so changing never refills a gun.
+   * Returns false when that held someone back.
+   */
+  private dress(p: Player, resting = false): boolean {
+    if (p.soldier === null) return false;
+    const { squad } = this.soldiers[p.soldier];
+    const leads = this.leaderOf(p.team, squad) === p;
+    let done = true;
+    for (const s of this.soldiers) {
+      if (s.team !== p.team || s.squad !== squad || (s.controller !== p.id && !(leads && s.controller === NOBODY))) continue;
+      const outfit = p.outfits[s.role];
+      if (sameOutfit(s.outfit, outfit)) continue;
+      if (!resting && (s.life !== Life.Active || s.hp < MAX_HP || s.firedAt > -Infinity)) {
+        done = false;
+        continue;
+      }
+      s.outfit = outfit;
+      Object.assign(s.body, fullLoad(outfit, s.body.slot), { reloading: 0, swap: 0, cooldown: 0 });
+      this.recruits.add(s.id);
+    }
+    return done;
+  }
+
+  private dressEveryone(): void {
+    for (const p of this.players.values()) this.dress(p, true);
+  }
+
+  /** Whoever has been here longest of the people fighting in a squad. */
+  private leaderOf(team: Team, squad: number | undefined): Player | undefined {
+    return [...this.players.values()].find((p) => p.team === team && p.soldier !== null && this.soldiers[p.soldier].squad === squad);
   }
 
   // -- Squads ----------------------------------------------------------------
@@ -447,6 +496,7 @@ export class World {
     const opposed = this.mode === "versus" && [...this.players.values()].some((o) => o.team !== p.team);
     if (this.phase === "playing" && !opposed) while (this.squads <= home) this.fieldSquad();
     this.goHome(p);
+    this.dress(p);
     return true;
   }
 
@@ -465,7 +515,7 @@ export class World {
     this.addSquad(0, squad);
     if (this.mode === "versus") this.addSquad(1, squad);
     if (this.mode === "coop") this.reinforce(this.soldiers.filter((s) => s.team === 1 && s.life === Life.Active), (at) => this.isRemote(at));
-    this.recruits.push(...this.soldiers.slice(before).map(rosterEntry));
+    for (const s of this.soldiers.slice(before)) this.recruits.add(s.id);
   }
 
   /** Out of sight and well away from the players' side, so that nobody sees someone appear. */
@@ -917,7 +967,6 @@ export class World {
     });
     this.awareness = new Awareness(this.soldiers, this.map, this.random, (e) => this.events.push(e));
     this.marks = [];
-    this.recruits = [];
     this.waves = null;
     // Sides swap ends every round, because maps aren't symmetrical.
     const end = (team: Team) => this.map.spawns[(team + this.matchRound - 1) % 2];
@@ -930,6 +979,9 @@ export class World {
       p.soldier = null;
       this.assignFreeSoldier(p);
     }
+    this.dressEveryone();
+    // The roster of the new round has everyone.
+    this.recruits.clear();
   }
 
   private addSoldier(team: Team, role: Role, name: string, spawn: Spawn): Soldier {
@@ -939,12 +991,14 @@ export class World {
   }
 
   private createSoldier(id: number, team: Team, role: Role, name: string, { x, y, z, yaw }: Spawn): Soldier {
+    const outfit = STANDARD[role];
     return {
       id,
       team,
       role,
+      outfit,
       name,
-      body: createBody(role, x, terrainHeight(this.map, x, z, y), z, yaw),
+      body: createBody(outfit, x, terrainHeight(this.map, x, z, y), z, yaw),
       hp: MAX_HP,
       life: Life.Active,
       bleedOut: 0,
@@ -1082,7 +1136,7 @@ export class World {
       s.crew = crew;
       this.fleet.man(s);
     }
-    this.recruits.push(rosterEntry(s));
+    this.recruits.add(s.id);
   }
 
   /** Between waves the whole squad is back on its feet, with full health, ammunition and supply crates. */
@@ -1092,29 +1146,30 @@ export class World {
     for (const s of this.soldiers) {
       if (s.team !== 0) continue;
       if (s.life === Life.Dead) {
-        s.body = createBody(s.role, 0, 0, 0, start.yaw);
+        s.body = createBody(s.outfit, 0, 0, 0, start.yaw);
         const { x, y, z } = this.openSpot(start, 3);
         Object.assign(s.body, { x, z, y: terrainHeight(this.map, x, z, y) });
         s.order = followOrder(NOBODY);
         s.paused = null;
-        this.recruits.push(rosterEntry(s));
+        this.recruits.add(s.id);
       } else if (s.life === Life.Downed) {
         s.body.stance = Stance.Crouch;
         s.body.knock = RISE_TIME;
       }
       s.life = Life.Active;
       s.hp = MAX_HP;
-      s.body.reserve = gunIn(s.role, s.body.slot).reserve;
-      s.body.stowedReserve = gunIn(s.role, s.body.slot === 0 ? 1 : 0).reserve;
+      s.body.reserve = gunIn(s.outfit, s.body.slot).reserve;
+      s.body.stowedReserve = gunIn(s.outfit, s.body.slot === 0 ? 1 : 0).reserve;
       s.body.grenades = GRENADES;
     }
     for (const p of this.players.values()) this.goHome(p);
+    this.dressEveryone();
   }
 
-  /** Who joined since the last call. Players need to know before the next snapshot. */
+  /** Who joined or changed their outfit since the last call. Players need to know before the next snapshot. */
   takeRecruits(): RosterEntry[] {
-    const r = this.recruits;
-    this.recruits = [];
+    const r = [...this.recruits].map((id) => rosterEntry(this.soldiers[id]));
+    this.recruits.clear();
     return r;
   }
 
@@ -1254,8 +1309,8 @@ export class World {
       this.tick,
     );
     // AI soldiers always keep one spare magazine, so a long fight can't stall with everyone empty.
-    b.reserve = Math.max(b.reserve, gunIn(s.role, b.slot).magazine);
-    b.stowedReserve = Math.max(b.stowedReserve, gunIn(s.role, b.slot === 0 ? 1 : 0).magazine);
+    b.reserve = Math.max(b.reserve, gunIn(s.outfit, b.slot).magazine);
+    b.stowedReserve = Math.max(b.stowedReserve, gunIn(s.outfit, b.slot === 0 ? 1 : 0).magazine);
   }
 
   private applyInput(s: Soldier, input: Input, view: number): void {
@@ -1275,7 +1330,7 @@ export class World {
     if (!busy) s.useProgress = 0;
     const applied = busy ? { ...input, mx: 0, mz: 0, buttons: input.buttons & ~Button.Fire } : input;
     const falling = -s.body.vy;
-    const { fired, thrown } = stepBody(this.map, s.body, s.role, applied, this.fleet.covers);
+    const { fired, thrown } = stepBody(this.map, s.body, s.outfit, applied, this.fleet.covers);
     if (falling > STEALTH.hardLanding && s.body.vy === 0) this.noise(s, s.body, falling * STEALTH.landing);
     this.fleet.keepClear(s.body);
     this.arsenal.keepClear(s.body);
@@ -1354,7 +1409,7 @@ export class World {
     }
     dir = this.scatter(dir, b.spread);
     if (mounted) b.spread += mounted.gun.kick;
-    else applyKick(b, s.role);
+    else applyKick(b, s.outfit);
 
     const hit = this.trace(muzzle, dir, s, targets, vehicles);
     const end = pointAlong(muzzle, dir, hit.t);
@@ -1369,7 +1424,7 @@ export class World {
     s.firedAt = this.tick;
     this.awareness.heard(s.team, muzzle, ALERT.hearing, end);
     this.fleet.pierce(muzzle, dir, hit.t, vehicles);
-    const weapon = mounted?.gun ?? gunIn(s.role, b.slot);
+    const weapon = mounted?.gun ?? gunIn(s.outfit, b.slot);
     // Standing at a window, the muzzle already pokes through it.
     this.breakGlass(eyePosition(b), muzzle, s);
     this.breakGlass(muzzle, end, s);
@@ -1533,7 +1588,7 @@ export class World {
       dir: [round(dir.x, 2), round(dir.y, 2), round(dir.z, 2)],
       force: round(force, 2),
     });
-    applyImpact(s.body, zone, push, gunIn(s.role, s.body.slot).maxSpread);
+    applyImpact(s.body, zone, push, gunIn(s.outfit, s.body.slot).maxSpread);
     if (s.hp > 0) return;
     // Squad members can be revived. Garrison enemies can't.
     const dead = s.zone !== undefined;
@@ -1781,9 +1836,11 @@ export class World {
   }
 }
 
-const rosterEntry = ({ id, team, role, name, squad, zone, radio, route, crew, wave }: Soldier): RosterEntry => ({
-  id, team, role, name, squad, zone, radio, route, crew, wave,
+const rosterEntry = ({ id, team, role, outfit, name, squad, zone, radio, route, crew, wave }: Soldier): RosterEntry => ({
+  id, team, role, outfit, name, squad, zone, radio, route, crew, wave,
 });
+
+const sameOutfit = (a: Outfit, b: Outfit) => (Object.keys(a) as (keyof Outfit)[]).every((k) => a[k] === b[k]);
 
 const rowText = (row: readonly unknown[]) => JSON.stringify(row).slice(0, -1);
 

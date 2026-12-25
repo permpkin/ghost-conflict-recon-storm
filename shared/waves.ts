@@ -6,7 +6,8 @@ import { MAX_ENEMIES } from "./map-file";
 import { clamp, distance2d, headingTo, lerp } from "./math";
 import { type Nav, navFor, type Point } from "./nav";
 import { SQUAD_SIZE, type WaveRow, type WaveTraits } from "./protocol";
-import { Life, type Role, TICK_RATE } from "./soldier";
+import type { Role } from "./loadout";
+import { Life, TICK_RATE } from "./soldier";
 import { type VehicleKind, VEHICLES } from "./vehicle";
 import type { Soldier } from "./world";
 

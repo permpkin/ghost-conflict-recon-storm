@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { STANDARD } from "../shared/loadout";
 import { AiDirector } from "../shared/ai";
 import { stepGrenade, throwGrenade } from "../shared/grenade";
 import type { GameMap } from "../shared/map";
@@ -15,7 +16,7 @@ const press = (seq: number, buttons: number): Input => ({
 });
 
 function fly(map: GameMap, windup: number, vehicles: Parameters<typeof stepGrenade>[2] = []) {
-  const g = throwGrenade(map, { ...createBody("assault", 0, 0, 0, 0), pitch: 0.4 }, windup);
+  const g = throwGrenade(map, { ...createBody(STANDARD.assault, 0, 0, 0, 0), pitch: 0.4 }, windup);
   while (g.fuse > 0) stepGrenade(map, g, vehicles);
   return g.p;
 }
@@ -46,7 +47,7 @@ describe("grenades", () => {
 
   it("bounce off vehicles", () => {
     const truck = { kind: "truck" as const, state: createVehicle(flat, "truck", 0, -8, Math.PI / 2) };
-    const g = throwGrenade(flat, { ...createBody("assault", 0, 0, 0, 0), pitch: -0.2 }, 0.6);
+    const g = throwGrenade(flat, { ...createBody(STANDARD.assault, 0, 0, 0, 0), pitch: -0.2 }, 0.6);
     while (g.fuse > 0) stepGrenade(flat, g, [truck]);
     expect(g.p.z).toBeGreaterThan(-7.5);
   });

@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Theme } from "../shared/level";
+import type { CamoId } from "../shared/loadout";
 import type { GameMap, TreeKind } from "../shared/map";
 import { loadLocalModel, loadLocalPicture } from "./local-files";
-import { CARDS, type Cover, LOOKS, type SoldierModel, type TreeModel, type WeaponModel } from "./model-list";
+import { CARDS, type Cover, LOOKS, SOLDIERS, type TreeModel, type WeaponModel } from "./model-list";
 
 /** Models of the original Ghost Recon, for people who converted their own copy with `npm run convert`. */
 
@@ -47,8 +48,55 @@ export function dressFor({ level, biome }: GameMap): void {
 
 const pick = <T>(from: (c: Collection) => T | undefined): T | undefined => (theme && from(themed[theme])) ?? from(usual);
 
-export const originalSoldier = (name: SoldierModel) => pick((c) => c.soldiers.get(name));
-export const originalWeapon = (name: WeaponModel) => pick((c) => c.weapons.get(name));
+/** Which uniforms are the ones to wear for each camouflage. The rest are dyed. */
+const WORN: Partial<Record<CamoId, Collection>> = { woodland: usual, desert: themed.desert, jungle: themed.island };
+/** Light and dark ends of a dye, as shares of red, green and blue. */
+const DYES: Partial<Record<CamoId, readonly [number, number, number]>> = { urban: [0.95, 1, 1.08], snow: [2.3, 2.35, 2.45], black: [0.36, 0.37, 0.4] };
+
+/** The first of these that was converted. */
+export function originalSoldier(names: readonly string[], camo: CamoId): OriginalSoldier | undefined {
+  const from = WORN[camo];
+  const dye = DYES[camo];
+  for (const name of names) {
+    const found = from ? (from.soldiers.get(name) ?? usual.soldiers.get(name)) : pick((c) => c.soldiers.get(name));
+    if (found) return dye ? { ...found, materials: found.materials.map((m) => dyed(m, camo, dye)) } : found;
+  }
+}
+
+export function originalWeapon(names: readonly WeaponModel[]): OriginalWeapon | undefined {
+  for (const name of names) {
+    const found = pick((c) => c.weapons.get(name));
+    if (found) return found;
+  }
+}
+
+const FACES = new Set([SOLDIERS, ...Object.values(LOOKS).map((l) => l.soldiers)].flatMap((list) => Object.values(list).map((s) => s.face as string)));
+const dyes = new Map<string, THREE.Material>();
+/** The same cloth in another colour. Faces stay as they are. */
+function dyed(material: THREE.Material, camo: CamoId, [r, g, b]: readonly [number, number, number]): THREE.Material {
+  const { map } = material as THREE.MeshLambertMaterial;
+  if (!map || FACES.has(material.name)) return material;
+  const key = `${camo}:${material.uuid}`;
+  const known = dyes.get(key);
+  if (known) return known;
+  const image = map.image as ImageBitmap;
+  const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+  const paint = canvas.getContext("2d")!;
+  paint.drawImage(image, 0, 0);
+  const pixels = paint.getImageData(0, 0, canvas.width, canvas.height);
+  const { data } = pixels;
+  for (let i = 0; i < data.length; i += 4) {
+    const grey = data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11;
+    [data[i], data[i + 1], data[i + 2]] = [grey * r, grey * g, grey * b];
+  }
+  paint.putImageData(pixels, 0, 0);
+  const cloth = new THREE.CanvasTexture(canvas);
+  Object.assign(cloth, { flipY: map.flipY, colorSpace: map.colorSpace, wrapS: map.wrapS, wrapT: map.wrapT });
+  const made = (material as THREE.MeshLambertMaterial).clone();
+  made.map = cloth;
+  dyes.set(key, made);
+  return made;
+}
 /** The kinds of tree to pick from, or none. */
 export const originalTrees = (kind: TreeModel | TreeKind): readonly OriginalTree[] => pick((c) => c.trees.get(kind)) ?? [];
 export const originalCard = (name: Card) => pick((c) => c.cards.get(name));
@@ -63,6 +111,7 @@ function plain(m: THREE.Material): THREE.MeshLambertMaterial {
   const { map, alphaTest, side } = m as THREE.MeshStandardMaterial;
   const made = materials.get(m) ?? new THREE.MeshLambertMaterial({ map, alphaTest, side });
   made.color.setScalar(BRIGHT);
+  made.name = m.name;
   materials.set(m, made);
   return made;
 }

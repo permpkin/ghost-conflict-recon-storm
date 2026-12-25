@@ -1,5 +1,6 @@
 import { DIVE_TIME, type DiveKind } from "../shared/dive";
 import { AI_INTERVAL, AiDirector } from "../shared/ai";
+import { type Outfits, packOutfits } from "../shared/loadout";
 import { angleDelta, lerp, type Vec3 } from "../shared/math";
 import { keepsWheel } from "../shared/orders";
 import {
@@ -53,6 +54,8 @@ export interface JoinOptions {
   team: Team | null;
   /** Lead a squad of our own instead of joining the others. */
   ownSquad: boolean;
+  /** What our squad carries and wears. */
+  outfits: Outfits;
   invite: string;
 }
 
@@ -105,6 +108,7 @@ export class Connection {
     url.searchParams.set("visit", options.visit);
     url.searchParams.set("invite", options.invite);
     if (options.size !== null) url.searchParams.set("size", String(options.size));
+    url.searchParams.set("outfits", packOutfits(options.outfits));
     if (options.ownSquad) url.searchParams.set("squad", "own");
     if (options.team !== null) url.searchParams.set("team", String(options.team));
     this.socket = new WebSocket(url);
@@ -302,6 +306,10 @@ export class Connection {
 
   chooseSquad(squad: number | null): void {
     this.send({ t: "squad", squad });
+  }
+
+  chooseOutfits(outfits: Outfits): void {
+    this.send({ t: "outfits", outfits: packOutfits(outfits) });
   }
 
   voteRemove(id: number): void {

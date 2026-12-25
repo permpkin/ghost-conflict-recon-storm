@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { beforeAll, describe, expect, it } from "vitest";
 import { Physics } from "../client/physics";
 import { SoldierView } from "../client/soldier-view";
+import { STANDARD } from "../shared/loadout";
 import { applyImpact } from "../shared/impact";
 import { type GameMap, terrainHeight } from "../shared/map";
 import { createDesertMap } from "../shared/maps";
@@ -33,13 +34,13 @@ async function stage(x = 0, z = 64) {
   const physics = new Physics(map);
   await physics.start();
   physics.eye.set(x, 2, z);
-  const body = createBody("assault", x, terrainHeight(map, x, z), z, 0);
-  const view = new SoldierView({ id: 0, role: "assault", team: 0, name: "A" }, map, physics, false);
+  const body = createBody(STANDARD.assault, x, terrainHeight(map, x, z), z, 0);
+  const view = new SoldierView({ id: 0, role: "assault", outfit: STANDARD.assault, team: 0, name: "A" }, map, physics, false);
   let life: LifeId = Life.Active;
   let frame = 0;
   const bone = (n: "head" | "chest" | "hips" | "handR" | "handL") => view.group.localToWorld(view.bone(n));
   const step = () => {
-    if (frame++ % 2 === 0 && life === Life.Active) stepBody(map, body, "assault", still);
+    if (frame++ % 2 === 0 && life === Life.Active) stepBody(map, body, STANDARD.assault, still);
     view.update(1 / 60, { ...body, life, hp: life === Life.Active ? 0.6 : 0, hidden: false, reloading: false });
     physics.update(1 / 60, [], [], false);
     view.settle();
@@ -155,12 +156,12 @@ describe("falling bodies", () => {
   });
 
   it("knock down someone who drops too far, but not off a step", async () => {
-    const [high, low] = [createBody("assault", 0, 0, 64, 0), createBody("assault", 0, 0, 64, 0)];
+    const [high, low] = [createBody(STANDARD.assault, 0, 0, 64, 0), createBody(STANDARD.assault, 0, 0, 64, 0)];
     high.y = terrainHeight(map, 0, 64) + 3;
     low.y = terrainHeight(map, 0, 64) + 1;
     let [highest, lowest] = [0, 0];
     for (let i = 0; i < 40; i++) {
-      for (const b of [high, low]) stepBody(map, b, "assault", still);
+      for (const b of [high, low]) stepBody(map, b, STANDARD.assault, still);
       highest = Math.max(highest, high.knock);
       lowest = Math.max(lowest, low.knock);
     }

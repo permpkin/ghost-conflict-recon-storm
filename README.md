@@ -114,6 +114,25 @@ side takes over and the round continues. While a side has no players, the other 
 - **Versus:** both sides always have the same number of squads. With opponents around, a new one waits for the next round.
 - `World.chooseSquad()` in `shared/world.ts` holds the rules.
 
+## Squad gear
+
+"Squad gear" in the menu, and under Esc during a match, sets a main weapon, sidearm, model, camouflage and skin tone for each
+of the four soldiers. The browser remembers them.
+
+- **To add a gun, model or camouflage**, add it to its list in `shared/loadout.ts`. The compiler then asks for the rest: a
+  shape in `client/rig.ts`, a sound in `client/sound.ts`, and originals in `client/model-list.ts`. Any soldier can carry any
+  gun. Only the medic heals.
+- **Who wears what:** the soldier someone plays gets that player's choice. AI soldiers get that of the squad's leader, who is
+  whoever has been in the match longest. `dress()` in `shared/world.ts` holds the rules.
+- **During a match** soldiers change at once while they haven't fired or been hurt. The others change next mission or round,
+  or after the wave, so changing never refills a gun.
+- **Checked by the server:** choices arrive as text, and `parseOutfits()` refuses anything that isn't on the lists. Damage,
+  magazines and rates of fire come from the server's own copy.
+- **Versus:** Alpha wears blue armbands and Bravo red ones, whatever the camouflage.
+- **With original models,** woodland, desert and jungle are the uniforms of Ghost Recon, Desert Siege and Island Thunder. The
+  other colours are dyed, and faces come with the model. `GUN_MODELS` and `BODY_MODELS` in `client/model-list.ts` say what
+  stands in for a file that wasn't converted.
+
 ## Large matches
 
 - **Size:** whoever opens a room picks 4, 8, 16, 32 or 64 players (`MATCH_SIZES` in `shared/protocol.ts`). Versus starts
@@ -239,8 +258,8 @@ draws it. Work in progress is kept in the browser until you save.
   vaults in its paths, marked `over`, which runs to cover, AI soldiers and the lines on the ground all use.
 - **Hits:** `shared/impact.ts` turns each hit into a push. Off-centre hits twist the torso, and shots
   follow the twisted gun. Enough push in a short time knocks a soldier down.
-- **Guns:** everyone carries a pistol besides their main weapon. `gunIn()` gives the one in hand, and
-  `Button.Sidearm` stays on while that is the pistol. AI draws it when caught close up with an empty weapon.
+- **Guns:** everyone carries a sidearm besides their main weapon. `gunIn()` gives the one in hand, and
+  `Button.Sidearm` stays on while that is the sidearm. AI draws it when caught close up with an empty weapon.
 - **Dives:** going down while sprinting starts a slide into prone or a roll into a crouch. `shared/dive.ts` gives
   the body's shape at each moment, which both the hit areas and the drawn soldier follow.
 - **Falling bodies:** anyone who is hit, blown up, run over, killed or drops more than about 2 m becomes

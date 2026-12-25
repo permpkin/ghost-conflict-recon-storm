@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { STANDARD } from "../shared/loadout";
 import { AiDirector } from "../shared/ai";
 import { Dive } from "../shared/dive";
 import { type Box, type GameMap, standingHeight, terrainHeight } from "../shared/map";
@@ -17,10 +18,10 @@ const place = (...boxes: Box[]): GameMap => ({
 });
 const block = (x: number, z: number, hx: number, hz: number, top: number, base = 0): Box => ({ x, z, hx, hz, y: (top + base) / 2, hy: (top - base) / 2, kind: "wall" });
 const press = (more: Partial<Input> = {}): Input => ({ seq: 0, mx: 0, mz: 1, yaw: 0, pitch: 0, stance: Stance.Stand, buttons: Button.Vault, ...more });
-const soldier = (x: number, z: number) => createBody("assault", x, 0, z, 0);
+const soldier = (x: number, z: number) => createBody(STANDARD.assault, x, 0, z, 0);
 function run(map: GameMap, b: Body, seconds: number, i: Input, each?: () => void): void {
   for (let t = 0; t < Math.round(seconds / DT); t++) {
-    stepBody(map, b, "assault", i);
+    stepBody(map, b, STANDARD.assault, i);
     each?.();
   }
 }
@@ -64,7 +65,7 @@ describe("vaulting", () => {
     }
     const b = soldier(0, 0.6);
     let shots = 0;
-    for (let t = 0; t < 15; t++) if (stepBody(wall(1), b, "assault", press({ buttons: Button.Vault | Button.Fire })).fired) shots++;
+    for (let t = 0; t < 15; t++) if (stepBody(wall(1), b, STANDARD.assault, press({ buttons: Button.Vault | Button.Fire })).fired) shots++;
     expect(b.dive).toBe(Dive.Vault);
     expect(shots).toBe(0);
   });
@@ -91,7 +92,7 @@ describe("vaulting", () => {
     run(wall(1), b, 1, press());
     expect(b.z).toBeLessThan(-0.4);
     const ledge = place(block(0, 2, 4, 2, 0.35), block(0, 0.1, 4, 0.1, 1.4));
-    const c = createBody("assault", 0, 0.35, 0.8, 0);
+    const c = createBody(STANDARD.assault, 0, 0.35, 0.8, 0);
     run(ledge, c, 1.5, press());
     expect([c.y, c.knock]).toEqual([0, 0]);
     expect(c.z).toBeLessThan(-0.3);
@@ -156,9 +157,9 @@ describe("paths over low things", () => {
       const from = nav["point"](i);
       for (const { to } of found) {
         const p = nav["point"](to);
-        const b = createBody("assault", from.x, standingHeight(map, from.x, from.z, terrainHeight(map, from.x, from.z)), from.z, 0);
+        const b = createBody(STANDARD.assault, from.x, standingHeight(map, from.x, from.z, terrainHeight(map, from.x, from.z)), from.z, 0);
         const yaw = Math.atan2(from.x - p.x, from.z - p.z);
-        for (let t = 0; t < 75 && distance2d(b, p) > 0.6; t++) stepBody(map, b, "assault", press({ yaw }));
+        for (let t = 0; t < 75 && distance2d(b, p) > 0.6; t++) stepBody(map, b, STANDARD.assault, press({ yaw }));
         hops++;
         if (distance2d(b, p) > 0.6 || b.knock > 0) bad.push(JSON.stringify([from, p, b.x, b.y, b.z, b.dive, b.knock]));
       }

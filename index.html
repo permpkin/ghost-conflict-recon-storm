@@ -55,11 +55,25 @@
         <button type="button" id="plan-close" class="primary">Back to the fight (M)</button>
       </div>
     </section>
+    <section id="gear" aria-label="Squad gear" hidden>
+      <div id="gear-side">
+        <h2>Squad gear</h2>
+        <div id="gear-roles" class="picks"></div>
+        <div id="gear-fields"></div>
+        <p class="picks">
+          <button type="button" id="gear-all">This camouflage for all</button>
+          <button type="button" id="gear-reset">Back to standard</button>
+        </p>
+        <p id="gear-note"></p>
+        <button type="button" id="gear-done" class="primary">Done</button>
+      </div>
+    </section>
     <section id="board" aria-label="Scoreboard" hidden>
       <h2 id="board-title"></h2>
       <div id="board-table"></div>
       <div id="board-actions">
         <div id="board-squads"></div>
+        <p class="row"><button type="button" id="board-gear">Squad gear: weapons and looks</button></p>
         <p id="board-side"></p>
         <label>Invite link <span class="row"><input id="board-link" readonly /><button type="button" id="board-copy">Copy</button></span></label>
         <p class="row">
@@ -91,6 +105,7 @@
           <label><input type="radio" name="team" value="0" /> Alpha</label>
           <label><input type="radio" name="team" value="1" /> Bravo</label>
         </fieldset>
+        <button type="button" id="open-gear">Squad gear: weapons and looks</button>
         <fieldset>
           <legend>Squad</legend>
           <label><input type="radio" name="squad" value="" checked /> Join the others, four to a squad</label>

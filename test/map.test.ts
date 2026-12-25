@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { STANDARD } from "../shared/loadout";
 import { ITEM_KINDS, isBuilding, ITEMS, type MapItem, usualItem } from "../shared/items";
 import { terrainHeight, waterDepth } from "../shared/map";
 import { buildMap, mapProblems } from "../shared/map-build";
@@ -140,9 +141,9 @@ describe("buildings", () => {
       for (const turn of [0, 1, 2, 3] as const) {
         const map = buildMap(plain({ items: [usualItem(kind, 0, 0, turn)] }));
         const [dx, dz] = [[0, 1], [1, 0], [0, -1], [-1, 0]][turn];
-        const b = createBody("assault", dx * 14, 5, dz * 14, 0);
+        const b = createBody(STANDARD.assault, dx * 14, 5, dz * 14, 0);
         const walk: Input = { seq: 0, mx: -dx, mz: dz, yaw: 0, pitch: 0, buttons: 0, stance: Stance.Stand };
-        for (let i = 0; i < 100; i++) stepBody(map, b, "assault", walk);
+        for (let i = 0; i < 100; i++) stepBody(map, b, STANDARD.assault, walk);
         expect(Math.hypot(b.x, b.z), `${kind} turn ${turn}`).toBeLessThan(3);
       }
     }
@@ -153,11 +154,11 @@ describe("water", () => {
   const map = buildMap(sketch({ ...plain(), water: 5, height: (x) => 6 - Math.max(0, x) * 0.1 }));
   const walk = (stance: 0 | 1 | 2 = Stance.Stand): Input => ({ seq: 0, mx: 1, mz: 0, yaw: 0, pitch: 0, buttons: 0, stance });
   it("slows soldiers and stops them before it gets too deep", () => {
-    const b = createBody("assault", 0, 6, 0, 0);
-    for (let i = 0; i < 30 * 30; i++) stepBody(map, b, "assault", walk());
+    const b = createBody(STANDARD.assault, 0, 6, 0, 0);
+    for (let i = 0; i < 30 * 30; i++) stepBody(map, b, STANDARD.assault, walk());
     expect(waterDepth(map, b.x, b.z)).toBeGreaterThan(1);
     expect(waterDepth(map, b.x, b.z)).toBeLessThanOrEqual(1.2);
-    stepBody(map, b, "assault", walk(Stance.Prone));
+    stepBody(map, b, STANDARD.assault, walk(Stance.Prone));
     expect(b.stance).toBe(Stance.Crouch);
   });
 });

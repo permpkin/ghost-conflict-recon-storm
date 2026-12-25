@@ -1,10 +1,11 @@
 import type { CoverSolid } from "../shared/cover";
 import { Dive } from "../shared/dive";
 import { type Emplacement, KITS, stepAside, stepGunner } from "../shared/kits";
+import type { Guns } from "../shared/loadout";
 import type { GameMap } from "../shared/map";
 import { lerp } from "../shared/math";
 import type { OwnState } from "../shared/protocol";
-import { applyKick, type Body, DT, type Input, type Role, stepBody, stepRider } from "../shared/soldier";
+import { applyKick, type Body, DT, type Input, stepBody, stepRider } from "../shared/soldier";
 import { type Pose, pushClear, type VehicleKind } from "../shared/vehicle";
 
 /** Values that are smoothed between ticks and after corrections. */
@@ -30,7 +31,7 @@ export class Predictor {
 
   constructor(
     private readonly map: GameMap,
-    private readonly roleOf: (id: number) => Role,
+    private readonly gunsOf: (id: number) => Guns,
   ) {}
 
   /** Returns true when the shot should be shown right away. */
@@ -43,7 +44,7 @@ export class Predictor {
   }
 
   private advance(body: Body, input: Input): boolean {
-    const role = this.roleOf(this.soldier!);
+    const guns = this.gunsOf(this.soldier!);
     const { ride, post } = this;
     if (post) {
       const fired = stepGunner(this.map, body, post.gun, post.rounds, input);
@@ -51,13 +52,13 @@ export class Predictor {
       return fired;
     }
     const fired = ride
-      ? stepRider(body, role, input, ride.speed, ride.driving)
-      : stepBody(this.map, body, role, input, this.covers).fired;
+      ? stepRider(body, guns, input, ride.speed, ride.driving)
+      : stepBody(this.map, body, guns, input, this.covers).fired;
     if (!ride) {
       for (const o of this.obstacles) pushClear(body, o.pose, o.kind);
       for (const g of this.guns) stepAside(body, g);
     }
-    if (fired) applyKick(body, role);
+    if (fired) applyKick(body, guns);
     return fired;
   }
 

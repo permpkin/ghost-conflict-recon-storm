@@ -1,5 +1,5 @@
 import type { KitKind } from "../shared/kits";
-import type { Role } from "../shared/soldier";
+import type { GunId } from "../shared/loadout";
 
 interface Voice {
   tone: number;
@@ -7,15 +7,21 @@ interface Voice {
   gain: number;
 }
 
-type Voices = Role | "pistol" | KitKind;
+type Voices = GunId | KitKind;
 
 const VOICE: Record<Voices, Voice> = {
   turret: { tone: 850, length: 0.22, gain: 0.5 },
   mortar: { tone: 330, length: 0.4, gain: 0.8 },
   pistol: { tone: 2100, length: 0.11, gain: 0.24 },
-  assault: { tone: 1500, length: 0.16, gain: 0.32 },
-  medic: { tone: 1900, length: 0.13, gain: 0.28 },
-  gunner: { tone: 1050, length: 0.18, gain: 0.36 },
+  heavypistol: { tone: 1350, length: 0.16, gain: 0.32 },
+  machinepistol: { tone: 2500, length: 0.08, gain: 0.2 },
+  rifle: { tone: 1500, length: 0.16, gain: 0.32 },
+  carbine: { tone: 1900, length: 0.13, gain: 0.28 },
+  battle: { tone: 1150, length: 0.22, gain: 0.42 },
+  smg: { tone: 2250, length: 0.09, gain: 0.22 },
+  lightgun: { tone: 1200, length: 0.17, gain: 0.34 },
+  marksman: { tone: 900, length: 0.34, gain: 0.46 },
+  machinegun: { tone: 1050, length: 0.18, gain: 0.36 },
   sniper: { tone: 700, length: 0.55, gain: 0.55 },
 };
 

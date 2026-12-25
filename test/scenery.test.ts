@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { crossing } from "../client/leaves";
 import { BULLET } from "../client/scenery-view";
 import { Rocker, TreeSway } from "../client/sway";
+import { STANDARD } from "../shared/loadout";
 import { AiDirector } from "../shared/ai";
 import { coverFor } from "../shared/cover";
 import { MAX_DIG } from "../shared/ground";
@@ -115,7 +116,7 @@ describe("breaking scenery", () => {
   it("stops counting as cover, and lets AI walk through the gap", () => {
     const s = fresh();
     const { x, y, z } = find(s, "brick", 10, 50).whole;
-    const body = createBody("assault", x, terrainHeight(s.map, x, z), z + 0.5, 0);
+    const body = createBody(STANDARD.assault, x, terrainHeight(s.map, x, z), z + 0.5, 0);
     const nav = new NavGrid(s.map);
     s.listen((area) => nav.refresh(area));
     expect(coverFor(s.map, body, [])).not.toBeNull();

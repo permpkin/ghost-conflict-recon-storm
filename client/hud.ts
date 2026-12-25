@@ -1,5 +1,6 @@
 import type { Order, PlayerInfo, RosterEntry, SoldierRow } from "../shared/protocol";
-import { type Body, Life, type LifeId, gunIn, MAX_HP, type Role } from "../shared/soldier";
+import { gunIn, type Guns, type Role } from "../shared/loadout";
+import { type Body, Life, type LifeId, MAX_HP } from "../shared/soldier";
 import { find } from "./dom";
 import { mateColor } from "./orders";
 
@@ -103,14 +104,14 @@ export class Hud {
   }
 
   updateWeapon(
-    role: Role | null,
+    guns: Guns | null,
     body: Body | null,
     fov: number,
     aim: { x: number; y: number } | null,
     mounted: { name: string; rounds: number; hp: number; reticle: boolean } | null = null,
   ): void {
     this.reticle.hidden = !body || body.knock > 0 || body.windup > 0 || body.dive !== 0;
-    if (!role || !body) {
+    if (!guns || !body) {
       setText(this.ammo, "");
       setText(this.weaponName, "");
       setText(this.stowed, "");
@@ -128,8 +129,8 @@ export class Hud {
       this.drawReticle(body, fov, aim);
       return;
     }
-    setText(this.weaponName, gunIn(role, body.slot).name);
-    setText(this.stowed, `X: ${gunIn(role, body.slot === 0 ? 1 : 0).name}`);
+    setText(this.weaponName, gunIn(guns, body.slot).name);
+    setText(this.stowed, `X: ${gunIn(guns, body.slot === 0 ? 1 : 0).name}`);
     setText(this.ammo, body.reloading > 0 ? "Reloading" : `${body.ammo} / ${body.reserve}`);
     setText(this.stance, body.cover ? "In cover" : STANCE[body.stance]);
     setText(this.grenades, `Grenades: ${body.grenades}`);

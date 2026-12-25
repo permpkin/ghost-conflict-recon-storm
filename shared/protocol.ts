@@ -1,4 +1,5 @@
 import type { DiveKind } from "./dive";
+import { type Outfit, type Outfits, parseOutfits, type Role } from "./loadout";
 import type { Biome } from "./map";
 import type { LevelEdit, MapFile } from "./map-file";
 import type { Vec3 } from "./math";
@@ -10,7 +11,6 @@ import {
   type HitZone,
   type Input,
   type LifeId,
-  type Role,
   type StanceId,
 } from "./soldier";
 import type { VehicleStatusId } from "./fleet";
@@ -82,6 +82,7 @@ export interface RosterEntry {
   id: number;
   team: Team;
   role: Role;
+  outfit: Outfit;
   name: string;
   /** Number of their squad on their side. Placed enemies and waves have none. */
   squad?: number;
@@ -319,7 +320,7 @@ export type ServerMessage =
   | { t: "welcome"; you: number; room: string; mode: Mode; size: MatchSize; open: boolean; invite: string; tick: number; map: MapFile | LevelRef }
   /** Starts a round. The snapshot after it is complete. */
   | { t: "roster"; round: number; soldiers: RosterEntry[] }
-  /** In wave mode, new people take the places of some who are gone. */
+  /** New people, who may take the places of some who are gone, or soldiers whose outfit changed. */
   | { t: "recruits"; soldiers: RosterEntry[] }
   /** All damage so far. Follows every roster. */
   | { t: "scenery"; rows: SceneryRow[]; ground: GroundRow[] }
@@ -349,6 +350,8 @@ export type ClientMessage =
   | { t: "team"; team: Team }
   /** Join a squad, or lead one of your own with null. */
   | { t: "squad"; squad: number | null }
+  /** What the player picked for their squad, packed. */
+  | { t: "outfits"; outfits: Outfits }
   /** Vote to remove a player. */
   | { t: "remove"; id: number }
   | { t: "report"; id: number };
@@ -482,6 +485,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return m.team === 0 || m.team === 1 ? { t: "team", team: m.team } : null;
     case "squad":
       return isRecipient(m.squad) ? { t: "squad", squad: m.squad } : null;
+    case "outfits": {
+      const outfits = parseOutfits(m.outfits);
+      return outfits ? { t: "outfits", outfits } : null;
+    }
     case "remove":
     case "report":
       return isId(m.id) ? { t: m.t, id: m.id } : null;

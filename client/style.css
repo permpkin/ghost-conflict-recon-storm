@@ -145,6 +145,28 @@ p.row { margin: 0; }
 #plan-close { position: sticky; bottom: -14px; margin-top: auto; }
 body:has(#plan:not([hidden])) :is(#orders, #weapon, #tags, #signs, #prompt, #banner, #reticle) { visibility: hidden; }
 
+/* The panel lies over the left of the stage. The rest of the section is for turning the soldier. */
+#gear { position: fixed; inset: 0; cursor: grab; touch-action: none; }
+#gear:active { cursor: grabbing; }
+#gear-side {
+  position: absolute; inset: 0 auto 0 0; width: min(400px, 100%); overflow: auto; padding: 24px 28px; cursor: auto; touch-action: auto;
+  background: rgb(8 14 19 / 0.88); display: flex; flex-direction: column; gap: 14px; font-size: 15px;
+}
+#gear-side h2 { margin: 0; font-size: 24px; font-weight: 600; }
+#gear-side p { margin: 0; }
+#gear-fields { display: grid; gap: 14px; }
+#gear-fields fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+#gear-fields legend { padding: 0; margin-bottom: 6px; color: var(--glow); }
+.picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.picks button { padding: 5px 10px; font-size: 14px; }
+.picks [aria-pressed="true"] { border-color: var(--warn); color: var(--warn); }
+.ratings { display: grid; grid-template-columns: max-content 1fr max-content 1fr; align-items: center; gap: 3px 10px; margin-top: 8px; font-size: 13px; }
+.ratings b { height: 5px; background: rgb(255 255 255 / 0.14); }
+.ratings i { display: block; height: 100%; background: var(--glow); }
+.ratings small { grid-column: 1 / -1; color: var(--glow); font-size: 13px; }
+#gear-note:empty { display: none; }
+#gear-done { position: sticky; bottom: -24px; margin-top: auto; }
+
 #board {
   position: fixed; left: 50%; top: 50%; translate: -50% -50%; width: min(620px, calc(100% - 32px)); max-height: calc(100% - 32px);
   overflow: auto; padding: 22px 26px; background: rgb(8 14 19 / 0.92); border: 1px solid var(--line); font-size: 15px;
@@ -173,7 +195,7 @@ body:has(#plan:not([hidden])) :is(#orders, #weapon, #tags, #signs, #prompt, #ban
 .tally .you td:first-child { color: var(--warn); }
 .tally button { padding: 3px 8px; font-size: 13px; }
 
-:is(#menu, #board, #plan) :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
+:is(#menu, #board, #plan, #gear) :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
 #notice { margin: 0; color: #f0a48f; }
 #notice:empty { display: none; }
 #menu dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }

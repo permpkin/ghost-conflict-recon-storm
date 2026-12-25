@@ -5,6 +5,7 @@ import {
 import { Dive, DIVE_SPEED, DIVE_TIME, diveDrag, type DiveKind, divePoints, VAULT_CLIMB } from "./dive";
 import { isKnockedDown, land, lyingShare, RISE_TIME, stepImpact } from "./impact";
 import { type Level, LEVEL_STEP } from "./level";
+import { fullLoad, gunIn, type Guns, type Slot, type Weapon } from "./loadout";
 import { type GameMap, MAX_WADE, raycastWorld, standingHeight, STEP_HEIGHT, terrainHeight, waterDepth } from "./map";
 import { aimDirection, clamp, lerp, pointAlong, type Vec3 } from "./math";
 import { solidsAround } from "./solids";
@@ -46,119 +47,10 @@ export type StanceId = 0 | 1 | 2;
 export const Life = { Active: 0, Downed: 1, Dead: 2 } as const;
 export type LifeId = 0 | 1 | 2;
 
-export type Role = "assault" | "gunner" | "sniper" | "medic";
-export const SQUAD_ROLES: readonly Role[] = ["assault", "gunner", "sniper", "medic"];
 /** Gap between squad members at the start, in metres. */
 export const SQUAD_SPACING = 1.8;
 
-export interface Weapon {
-  name: string;
-  damage: number;
-  /** Seconds between shots. */
-  interval: number;
-  magazine: number;
-  reserve: number;
-  reload: number;
-  /** Tightest and widest cone half-angle, in radians. */
-  minSpread: number;
-  maxSpread: number;
-  /** Spread added by each shot. */
-  kick: number;
-  /** Spread lost per second while steady. */
-  settle: number;
-  /** Camera field of view while aiming. */
-  aimFov: number;
-  /** How hard a hit shoves the target. An assault rifle is 1. */
-  impact: number;
-  /** Seconds to get it into the hands. */
-  draw: number;
-}
-
-export const WEAPONS: Record<Role, Weapon> = {
-  assault: {
-    name: "Assault rifle",
-    damage: 34,
-    interval: 60 / 650,
-    magazine: 30,
-    reserve: 210,
-    reload: 2.2,
-    minSpread: 0.003,
-    maxSpread: 0.07,
-    kick: 0.0075,
-    settle: 0.075,
-    aimFov: 40,
-    impact: 1,
-    draw: 0.55,
-  },
-  gunner: {
-    name: "Machine gun",
-    damage: 32,
-    interval: 60 / 720,
-    magazine: 100,
-    reserve: 400,
-    reload: 4.5,
-    minSpread: 0.006,
-    maxSpread: 0.09,
-    kick: 0.0065,
-    settle: 0.055,
-    aimFov: 44,
-    impact: 1.1,
-    draw: 0.8,
-  },
-  sniper: {
-    name: "Sniper rifle",
-    damage: 95,
-    interval: 1.35,
-    magazine: 5,
-    reserve: 45,
-    reload: 3,
-    minSpread: 0.0004,
-    maxSpread: 0.11,
-    kick: 0.05,
-    settle: 0.06,
-    aimFov: 14,
-    impact: 2.8,
-    // With the pistol's draw this is as slow as working the bolt, so swapping never fires faster.
-    draw: 1,
-  },
-  medic: {
-    name: "Carbine",
-    damage: 28,
-    interval: 60 / 700,
-    magazine: 30,
-    reserve: 180,
-    reload: 2,
-    minSpread: 0.004,
-    maxSpread: 0.065,
-    kick: 0.0065,
-    settle: 0.08,
-    aimFov: 44,
-    impact: 0.85,
-    draw: 0.5,
-  },
-};
-
-/** Everyone carries one of these besides their main weapon. */
-export const PISTOL: Weapon = {
-  name: "Pistol",
-  damage: 26,
-  interval: 0.19,
-  magazine: 12,
-  reserve: 48,
-  reload: 1.4,
-  minSpread: 0.006,
-  maxSpread: 0.06,
-  kick: 0.012,
-  settle: 0.1,
-  aimFov: 48,
-  impact: 0.7,
-  draw: 0.35,
-};
-
-/** 0 is the main weapon, 1 the pistol. */
-export type Slot = 0 | 1;
 export const slotOf = (buttons: number): Slot => (has(buttons, Button.Sidearm) ? 1 : 0);
-export const gunIn = (role: Role, slot: Slot): Weapon => (slot === 1 ? PISTOL : WEAPONS[role]);
 
 /** One tick of intent. Players and the AI host both steer soldiers with this. */
 export interface Input {
@@ -231,8 +123,7 @@ export interface Body {
   load: 0 | 1;
 }
 
-export function createBody(role: Role, x: number, y: number, z: number, yaw: number): Body {
-  const w = WEAPONS[role];
+export function createBody(guns: Guns, x: number, y: number, z: number, yaw: number): Body {
   return {
     x,
     y,
@@ -245,14 +136,11 @@ export function createBody(role: Role, x: number, y: number, z: number, yaw: num
     stance: Stance.Stand,
     buttons: 0,
     slot: 0,
-    ammo: w.magazine,
-    reserve: w.reserve,
-    stowedAmmo: PISTOL.magazine,
-    stowedReserve: PISTOL.reserve,
+    ...fullLoad(guns, 0),
     swap: 0,
     cooldown: 0,
     reloading: 0,
-    spread: w.minSpread,
+    spread: gunIn(guns, 0).minSpread,
     lean: 0,
     twist: 0,
     twistSpeed: 0,
@@ -391,14 +279,14 @@ export function moveDirection({ mx, mz, yaw }: Pick<Input, "mx" | "mz" | "yaw">)
 }
 
 /** Put one gun away and take out the other. */
-function stepSlot(b: Body, role: Role, input: Input): void {
+function stepSlot(b: Body, guns: Guns, input: Input): void {
   b.swap = Math.max(0, b.swap - DT);
   const wanted = slotOf(input.buttons);
   if (wanted !== b.slot && !isKnockedDown(b) && b.windup === 0) {
     b.slot = wanted;
     [b.ammo, b.stowedAmmo] = [b.stowedAmmo, b.ammo];
     [b.reserve, b.stowedReserve] = [b.stowedReserve, b.reserve];
-    const gun = gunIn(role, b.slot);
+    const gun = gunIn(guns, b.slot);
     b.swap = gun.draw;
     b.reloading = 0;
     b.cooldown = 0;
@@ -441,7 +329,7 @@ function stepLock(map: GameMap, b: Body, input: Input, vehicles: readonly CoverS
 }
 
 /** Advance one soldier by one tick. Runs identically on the server and in client prediction. */
-export function stepBody(map: GameMap, b: Body, role: Role, raw: Input, vehicles: readonly CoverSolid[] = []): { fired: boolean; thrown: number | null } {
+export function stepBody(map: GameMap, b: Body, guns: Guns, raw: Input, vehicles: readonly CoverSolid[] = []): { fired: boolean; thrown: number | null } {
   stepImpact(b);
   let input = raw;
   if (isKnockedDown(b)) input = { ...raw, mx: 0, mz: 0, buttons: raw.buttons & NO_CONTROL };
@@ -467,7 +355,7 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input, vehicles
   // Lying down in water would drown them.
   b.stance = input.stance === Stance.Prone && depth > SHALLOW ? Stance.Crouch : input.stance;
   b.buttons = input.buttons;
-  stepSlot(b, role, input);
+  stepSlot(b, guns, input);
 
   const len = Math.max(1, Math.hypot(input.mx, input.mz));
   const mx = input.mx / len;
@@ -510,11 +398,11 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input, vehicles
     b.vz *= share;
   }
   stepLean(map, b, input);
-  return { fired: stepWeapon(b, gunIn(role, b.slot), input, turned), thrown };
+  return { fired: stepWeapon(b, gunIn(guns, b.slot), input, turned), thrown };
 }
 
 /** Advance someone in a vehicle seat. They aim and shoot, but the vehicle moves them. */
-export function stepRider(b: Body, role: Role, input: Input, speed: number, driving: boolean): boolean {
+export function stepRider(b: Body, guns: Guns, input: Input, speed: number, driving: boolean): boolean {
   stepImpact(b);
   b.windup = b.dive = b.diveTime = 0;
   const turned = Math.abs(b.yaw - input.yaw) + Math.abs(b.pitch - input.pitch);
@@ -522,11 +410,11 @@ export function stepRider(b: Body, role: Role, input: Input, speed: number, driv
   b.pitch = input.pitch;
   b.stance = Stance.Crouch;
   b.buttons = driving ? input.buttons & ~(Button.Fire | Button.Aim) : input.buttons;
-  stepSlot(b, role, input);
+  stepSlot(b, guns, input);
   // A moving vehicle shakes the aim, less than running does.
   b.vx = speed * 0.25;
   b.vz = 0;
-  const fired = stepWeapon(b, gunIn(role, b.slot), { ...input, buttons: b.buttons }, turned);
+  const fired = stepWeapon(b, gunIn(guns, b.slot), { ...input, buttons: b.buttons }, turned);
   b.vx = 0;
   return fired;
 }
@@ -656,8 +544,8 @@ function stepWeapon(b: Body, w: Weapon, input: Input, turned: number): boolean {
 }
 
 /** After the shot leaves with the current spread, widen the cone for the next one. */
-export function applyKick(b: Body, role: Role): void {
-  const w = gunIn(role, b.slot);
+export function applyKick(b: Body, guns: Guns): void {
+  const w = gunIn(guns, b.slot);
   b.spread = Math.min(w.maxSpread, b.spread + w.kick * SPREAD_SCALE[b.stance]);
 }
 

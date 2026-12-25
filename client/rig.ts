@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Role } from "../shared/soldier";
+import { type CamoId, type GunId, type ModelId, type PrimaryId, type Role, SECONDARIES, type SecondaryId, type ToneId } from "../shared/loadout";
+import type { Biome } from "../shared/map";
+import { BODY_MODELS, ENEMY_GUN_MODELS, GUN_MODELS } from "./model-list";
 import { type OriginalSoldier, originalSoldier, originalWeapon } from "./originals";
 import type { CamoName } from "./textures";
 import { camoTexture } from "./textures";
@@ -50,13 +52,33 @@ const CAMO = 0;
 const PLAIN = 1;
 
 interface Kit {
-  camo: CamoName;
-  skin: number;
-  gear: number;
-  hostile: boolean;
+  side: "squad" | "red" | "hostile";
   role: Role;
+  model: ModelId;
+  /** What the player picked, and what that is on this map. */
+  camo: CamoId;
+  cloth: CamoName;
+  tone: ToneId;
   radio: boolean;
+  /** Colour of the bands that tell the sides of a versus match apart. */
+  band: number | null;
 }
+
+const TONE: Record<ToneId, number> = { light: 0xd3a586, tan: 0xb98a68, brown: 0x8a5d40, dark: 0x55382a };
+const HOSTILE_SKIN = 0x9b6f4c;
+/** Webbing and boots that go with each camouflage. */
+const GEAR: Record<CamoName, { web: number; boots: number }> = {
+  desert: { web: 0x74684c, boots: 0x8c7350 },
+  woodland: { web: 0x474830, boots: 0x2b2521 },
+  jungle: { web: 0x3f452e, boots: 0x2b2521 },
+  urban: { web: 0x3c4045, boots: 0x26272a },
+  snow: { web: 0x9a9d9b, boots: 0x5c5d5c },
+  black: { web: 0x1d1f21, boots: 0x161718 },
+  red: { web: 0x3b3226, boots: 0x8c7350 },
+  hostile: { web: 0x4a3f2c, boots: 0x2b2521 },
+};
+/** What blends in where nobody picked anything. */
+export const CLOTH: Record<Biome, CamoName> = { desert: "desert", forest: "woodland", swamp: "jungle", city: "urban" };
 
 class BodyBuilder {
   readonly parts: [THREE.BufferGeometry[], THREE.BufferGeometry[]] = [[], []];
@@ -111,27 +133,29 @@ function restPositions(): Record<BoneName, THREE.Vector3> {
 function bodyGeometry(kit: Kit): THREE.BufferGeometry {
   const b = new BodyBuilder();
   const cloth = 0xffffff;
-  const boots = kit.hostile ? 0x2b2521 : 0x8c7350;
+  const hostile = kit.side === "hostile";
+  const { boots } = GEAR[kit.cloth];
+  const skin = hostile ? HOSTILE_SKIN : TONE[kit.tone];
 
   b.tube("hips", [0, 0, 0], [0.34, 0.24, 0.24], 0.95, cloth);
   b.tube("belly", [0, 0.09, 0], [0.33, 0.22, 0.22], 1, cloth);
   b.tube("chest", [0, 0.15, 0], [0.42, 0.34, 0.26], 0.82, cloth);
-  b.tube("head", [0, 0.02, 0], [0.12, 0.12, 0.12], 1, kit.skin, PLAIN);
-  b.tube("head", [0, 0.14, -0.015], [0.165, 0.22, 0.19], 0.78, kit.skin, PLAIN);
-  b.box("head", [0, 0.115, -0.115], [0.03, 0.045, 0.03], kit.skin, PLAIN);
+  b.tube("head", [0, 0.02, 0], [0.12, 0.12, 0.12], 1, skin, PLAIN);
+  b.tube("head", [0, 0.12, -0.015], [0.165, 0.18, 0.19], 0.78, skin, PLAIN);
+  b.box("head", [0, 0.115, -0.115], [0.03, 0.045, 0.03], skin, PLAIN);
 
   for (const s of ["R", "L"] as const) {
     b.dome(`arm${s}`, [0, -0.02, 0], [0.16, 0.16, 0.16], cloth, CAMO, 1);
     b.tube(`arm${s}`, [0, -0.15, 0], [0.135, 0.3, 0.135], 0.8, cloth);
     b.tube(`fore${s}`, [0, -0.13, 0], [0.11, 0.28, 0.11], 0.75, cloth);
-    b.box(`hand${s}`, [0, -0.045, 0], [0.075, 0.11, 0.05], kit.hostile ? kit.skin : 0x59513c, PLAIN);
+    b.box(`hand${s}`, [0, -0.045, 0], [0.075, 0.11, 0.05], hostile ? skin : 0x59513c, PLAIN);
     b.tube(`leg${s}`, [0, -0.2, 0], [0.19, 0.48, 0.2], 0.7, cloth);
     b.tube(`shin${s}`, [0, -0.17, 0.01], [0.145, 0.38, 0.155], 0.75, cloth);
     b.tube(`shin${s}`, [0, -0.36, 0.005], [0.115, 0.16, 0.13], 0.95, boots, PLAIN);
     b.box(`foot${s}`, [0, -0.035, -0.055], [0.1, 0.09, 0.27], boots, PLAIN);
   }
 
-  if (kit.hostile) hostileKit(b, kit);
+  if (hostile) hostileKit(b, kit);
   else squadKit(b, kit);
   if (kit.radio) radioPack(b);
 
@@ -140,7 +164,7 @@ function bodyGeometry(kit: Kit): THREE.BufferGeometry {
 }
 
 function hostileKit(b: BodyBuilder, kit: Kit): void {
-  const web = 0x4a3f2c;
+  const { web } = GEAR.hostile;
   b.box("chest", [0, 0.06, -0.135], [0.3, 0.17, 0.06], web, PLAIN);
   b.tube("hips", [0, 0.09, 0], [0.36, 0.06, 0.27], 1, web, PLAIN);
   if (kit.role === "assault") {
@@ -161,7 +185,7 @@ function radioPack(b: BodyBuilder): void {
 }
 
 function squadKit(b: BodyBuilder, kit: Kit): void {
-  const gear = kit.gear;
+  const gear = GEAR[kit.cloth].web;
   b.box("chest", [0, 0.13, -0.13], [0.33, 0.29, 0.08], 0xd8d2c4);
   b.box("chest", [0, 0.14, 0.14], [0.33, 0.31, 0.07], 0xd8d2c4);
   b.tube("hips", [0, 0.1, 0], [0.37, 0.07, 0.28], 1, gear, PLAIN);
@@ -169,27 +193,34 @@ function squadKit(b: BodyBuilder, kit: Kit): void {
   for (const x of [-0.1, 0, 0.1]) b.box("belly", [x, 0.09, -0.14], [0.085, 0.16, 0.06], gear, PLAIN);
   for (const s of ["R", "L"] as const) b.box(`shin${s}`, [0, -0.02, -0.07], [0.11, 0.13, 0.05], 0x3c3930, PLAIN);
 
-  if (kit.role === "sniper") {
+  if (kit.model === "recon") {
+    reconKit(b, gear);
+    return;
+  }
+  if (kit.model === "scout") {
     // Ragged cloak and hood break up the outline.
-    b.dome("head", [0, 0.13, 0.02], [0.31, 0.34, 0.33], 0xc9bd96, CAMO, 0.62);
-    b.tube("chest", [0, 0.17, 0.05], [0.54, 0.36, 0.4], 1.1, 0xc9bd96);
+    const [cloak, light, dark] = kit.cloth === "desert" || kit.cloth === "red" ? [0xc9bd96, 0xb5a67c, 0x8b7c57] : [0xd6d6d0, 0xbcbcb6, 0x92928c];
+    b.dome("head", [0, 0.13, 0.02], [0.31, 0.34, 0.33], cloak, CAMO, 0.62);
+    b.tube("chest", [0, 0.17, 0.05], [0.54, 0.36, 0.4], 1.1, cloak);
     for (let i = 0; i < 13; i++) {
       const a = (i / 13) * Math.PI + Math.PI;
       b.box(
         "chest",
         [Math.cos(a) * 0.25, -0.08 - (i % 3) * 0.05, 0.06 - Math.sin(a) * 0.17],
         [0.09, 0.3 + (i % 4) * 0.05, 0.03],
-        i % 2 ? 0xb5a67c : 0x8b7c57,
+        i % 2 ? light : dark,
       );
     }
     return;
   }
   b.dome("head", [0, 0.15, 0.015], [0.27, 0.27, 0.3], 0xffffff);
   b.tube("head", [0, 0.155, 0.015], [0.28, 0.03, 0.31], 1, 0xbdb299);
-  if (kit.role === "gunner") {
+  if (kit.model === "breacher") {
+    breacherKit(b, gear);
+  } else if (kit.model === "support") {
     b.box("chest", [0, 0.1, 0.25], [0.38, 0.44, 0.2], 0xc4b795);
     b.box("chest", [0, 0.35, 0.25], [0.42, 0.13, 0.15], gear, PLAIN);
-  } else if (kit.role === "medic") {
+  } else if (kit.model === "medic") {
     b.box("chest", [0, 0.12, 0.24], [0.33, 0.36, 0.16], 0x7c8465, PLAIN);
     b.box("chest", [0, 0.14, 0.325], [0.13, 0.13, 0.015], 0xe4e0d0, PLAIN);
     b.box("chest", [0, 0.14, 0.334], [0.1, 0.034, 0.01], 0x3f7f4c, PLAIN);
@@ -197,6 +228,32 @@ function squadKit(b: BodyBuilder, kit: Kit): void {
   } else {
     b.box("chest", [0, 0.16, 0.21], [0.28, 0.26, 0.11], 0xc4b795);
     b.box("head", [0, 0.2, -0.13], [0.2, 0.06, 0.05], 0x20242a, PLAIN);
+  }
+}
+
+/** Travels light: a soft hat with a brim, a scarf, and a small pouch in place of the pack. */
+function reconKit(b: BodyBuilder, gear: number): void {
+  b.tube("head", [0, 0.235, 0.01], [0.2, 0.11, 0.23], 1.12, 0xffffff);
+  b.tube("head", [0, 0.185, 0.01], [0.36, 0.016, 0.39], 1.03, 0xe6e0d0);
+  b.tube("head", [0, 0.2, 0.01], [0.226, 0.022, 0.254], 1, gear, PLAIN);
+  b.tube("chest", [0, 0.31, -0.01], [0.2, 0.08, 0.2], 1.25, 0xb5a67c);
+  b.box("chest", [0, 0.06, 0.2], [0.24, 0.13, 0.07], gear, PLAIN);
+}
+
+/** Armour all round: a collar, plates on shoulders and thighs, and a helmet with a visor and a mask. */
+function breacherKit(b: BodyBuilder, gear: number): void {
+  const plate = 0x2a2d31;
+  b.box("head", [0, 0.155, -0.125], [0.2, 0.075, 0.05], 0x14171b, PLAIN);
+  b.box("head", [0, 0.07, -0.085], [0.15, 0.1, 0.1], plate, PLAIN);
+  b.tube("chest", [0, 0.31, 0.005], [0.27, 0.1, 0.27], 1.2, 0xbdb299);
+  b.box("chest", [0, 0.12, -0.165], [0.31, 0.3, 0.05], 0xb8b09c);
+  b.box("chest", [0, 0.12, 0.2], [0.31, 0.32, 0.07], 0xb8b09c);
+  b.box("hips", [0, -0.04, -0.13], [0.2, 0.17, 0.035], 0xb8b09c);
+  for (const x of [-0.1, 0, 0.1]) b.box("chest", [x, 0.03, -0.205], [0.075, 0.13, 0.045], gear, PLAIN);
+  for (const s of ["R", "L"] as const) {
+    const out = s === "R" ? 1 : -1;
+    b.box(`arm${s}`, [out * 0.045, -0.06, 0], [0.1, 0.19, 0.17], 0xb8b09c);
+    b.box(`leg${s}`, [0, -0.2, -0.085], [0.15, 0.24, 0.045], plate, PLAIN);
   }
 }
 
@@ -257,13 +314,13 @@ export interface Rig {
 }
 
 function placeholder(kit: Kit): THREE.SkinnedMesh {
-  const key = `${kit.camo}:${kit.role}:${kit.radio}`;
+  const key = [kit.side, kit.side === "hostile" ? kit.role : kit.model, kit.cloth, kit.tone, kit.radio].join();
   let geometry = geometries.get(key);
   if (!geometry) geometries.set(key, (geometry = bodyGeometry(kit)));
-  let camo = camoMaterials.get(kit.camo);
+  let camo = camoMaterials.get(kit.cloth);
   if (!camo) {
-    camo = new THREE.MeshLambertMaterial({ map: camoTexture(kit.camo), vertexColors: true });
-    camoMaterials.set(kit.camo, camo);
+    camo = new THREE.MeshLambertMaterial({ map: camoTexture(kit.cloth), vertexColors: true });
+    camoMaterials.set(kit.cloth, camo);
   }
   return new THREE.SkinnedMesh(geometry, [camo, plainMaterial]);
 }
@@ -279,6 +336,20 @@ function radioGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
+const bandMaterials = new Map<number, THREE.Material>();
+/** A band around each upper arm. */
+function armbands(color: number): THREE.SkinnedMesh {
+  let geometry = geometries.get("bands");
+  if (!geometry) {
+    const b = new BodyBuilder();
+    for (const s of ["R", "L"] as const) b.tube(`arm${s}`, [0, -0.17, 0], [0.165, 0.075, 0.165], 0.94, 0xffffff, PLAIN);
+    geometries.set("bands", (geometry = mergeGeometries(b.parts[PLAIN])));
+  }
+  let material = bandMaterials.get(color);
+  if (!material) bandMaterials.set(color, (material = new THREE.MeshLambertMaterial({ color })));
+  return new THREE.SkinnedMesh(geometry, material);
+}
+
 export function createRig(kit: Kit): Rig {
   const bones = {} as Record<BoneName, THREE.Bone>;
   for (const n of BONE_NAMES) {
@@ -289,7 +360,8 @@ export function createRig(kit: Kit): Rig {
     const parent = BONES[n].parent;
     if (parent) bones[parent].add(bone);
   }
-  const original = originalSoldier(`${kit.camo}:${kit.role}`);
+  const names = kit.side === "hostile" ? [kit.role] : BODY_MODELS[kit.model];
+  const original = originalSoldier(names.map((n) => `${kit.side}:${n}`), kit.camo);
   const mesh = original ? new THREE.SkinnedMesh(original.geometry, original.materials) : placeholder(kit);
   mesh.add(bones.hips);
   mesh.updateMatrixWorld(true);
@@ -299,6 +371,11 @@ export function createRig(kit: Kit): Rig {
     const pack = new THREE.SkinnedMesh(radioGeometry(), plainMaterial);
     pack.bind(plain(), new THREE.Matrix4());
     mesh.add(pack);
+  }
+  if (kit.band !== null) {
+    const bands = armbands(kit.band);
+    bands.bind(plain(), new THREE.Matrix4());
+    mesh.add(bands);
   }
   mesh.traverse((o) => {
     if (o instanceof THREE.Mesh) o.castShadow = o.receiveShadow = true;
@@ -345,16 +422,46 @@ export interface GunModel {
   reach: number;
 }
 
+/** How the game's own guns are built. */
+interface Build {
+  barrel: number;
+  /** Length of the stock behind the grip, or 0 for none. */
+  stock: number;
+  /** A curved or straight magazine and how long it is, or a box of belted rounds. */
+  feed: { length: number; tilt: number } | "belt" | "drum";
+  scope?: true;
+  bipod?: true;
+  launcher?: true;
+  wood?: true;
+}
+
+const BUILDS: Record<PrimaryId, Build> = {
+  rifle: { barrel: 0.62, stock: 0.26, feed: { length: 0.17, tilt: 0.15 }, launcher: true },
+  carbine: { barrel: 0.5, stock: 0.26, feed: { length: 0.17, tilt: 0.15 } },
+  battle: { barrel: 0.72, stock: 0.29, feed: { length: 0.14, tilt: 0.05 }, wood: true },
+  smg: { barrel: 0.3, stock: 0.17, feed: { length: 0.21, tilt: 0.1 } },
+  machinegun: { barrel: 0.74, stock: 0.26, feed: "belt", bipod: true },
+  lightgun: { barrel: 0.7, stock: 0.26, feed: "drum", bipod: true, wood: true },
+  sniper: { barrel: 0.86, stock: 0.26, feed: { length: 0.07, tilt: 0 }, scope: true },
+  marksman: { barrel: 0.78, stock: 0.28, feed: { length: 0.12, tilt: 0.2 }, scope: true, wood: true },
+};
+/** Length of the slide and the magazine under the grip. */
+const SIDEARMS: Record<SecondaryId, { slide: number; magazine: number }> = {
+  pistol: { slide: 0.21, magazine: 0 },
+  heavypistol: { slide: 0.25, magazine: 0 },
+  machinepistol: { slide: 0.24, magazine: 0.12 },
+};
+
 /** Weapon model with its origin at the trigger grip and barrel along -Z. */
-export function createWeapon(kind: Role | "pistol", hostile: boolean): GunModel {
-  const original = originalWeapon(`${hostile ? "hostile" : "squad"}:${kind}`);
+export function createWeapon(gun: GunId, hostile: boolean): GunModel {
+  const sidearm = isSidearm(gun);
+  const original = originalWeapon((hostile && ENEMY_GUN_MODELS[gun]) || GUN_MODELS[gun]);
   if (original) {
     const { model, muzzle, support } = original;
-    const reach = kind === "pistol" ? -0.45 : -0.27;
+    const reach = sidearm ? -0.45 : -0.27;
     return { model: new THREE.Group().add(model.clone()), muzzle: muzzle.z, fore: support.p.z, feed: -0.12, rise: muzzle.y, support, reach };
   }
   const model = new THREE.Group();
-  const grip = hostile ? wood : furniture;
   const add = (m: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
     mesh.position.set(x, y, z);
@@ -362,29 +469,32 @@ export function createWeapon(kind: Role | "pistol", hostile: boolean): GunModel 
     mesh.castShadow = true;
     model.add(mesh);
   };
-  if (kind === "pistol") {
-    add(steel, 0, 0.062, -0.07, 0.034, 0.04, 0.21);
+  if (sidearm) {
+    const { slide, magazine } = SIDEARMS[gun];
+    const grip = hostile ? wood : furniture;
+    add(steel, 0, 0.062, 0.035 - slide / 2, 0.034, 0.04, slide);
     add(steel, 0, 0.032, -0.05, 0.028, 0.025, 0.14);
     add(grip, 0, -0.02, 0.01, 0.034, 0.11, 0.05, 0.22);
-    return { model, muzzle: -0.18, fore: 0, feed: 0.03, rise: 0.065, reach: -0.45 };
+    if (magazine > 0) add(steel, 0, -0.06 - magazine / 2, 0.025, 0.024, magazine, 0.036, 0.22);
+    return { model, muzzle: 0.03 - slide, fore: 0, feed: 0.03, rise: 0.065, reach: -0.45 };
   }
-  const barrel = kind === "sniper" ? 0.86 : kind === "gunner" ? 0.74 : kind === "medic" ? 0.5 : 0.62;
+  const { barrel, stock, feed, ...has } = BUILDS[gun];
+  const grip = hostile || has.wood ? wood : furniture;
+  // Short guns have a short handguard.
+  const guard = Math.min(0.24, barrel * 0.6);
   add(steel, 0, 0.055, -0.1, 0.05, 0.08, 0.34);
   add(steel, 0, 0.065, -barrel / 2 - 0.1, 0.022, 0.022, barrel);
-  add(grip, 0, 0.055, -0.36, 0.052, 0.06, 0.24);
+  add(grip, 0, 0.055, -0.24 - guard / 2, 0.052, 0.06, guard);
   add(grip, 0, -0.02, 0.01, 0.036, 0.11, 0.045, 0.3);
-  add(grip, 0, 0.03, 0.2, 0.042, 0.075, 0.26, -0.08);
+  add(grip, 0, 0.03, 0.07 + stock / 2, 0.042, 0.075, stock, -0.08);
   add(steel, 0, 0.12, -0.02, 0.02, 0.03, 0.12);
-  if (kind === "sniper") {
-    add(steel, 0, 0.14, -0.06, 0.045, 0.045, 0.28);
-    add(steel, 0, -0.01, -0.12, 0.035, 0.07, 0.08);
-  } else if (kind === "gunner") {
-    add(furniture, 0, -0.05, -0.15, 0.13, 0.14, 0.14);
-    add(steel, 0.03, 0.0, -0.66, 0.014, 0.17, 0.014, 0.25);
-    add(steel, -0.03, 0.0, -0.66, 0.014, 0.17, 0.014, 0.25);
-  } else {
-    add(steel, 0, -0.06, -0.15, 0.03, 0.17, 0.065, hostile ? 0.4 : 0.15);
-    if (kind === "assault" && !hostile) add(steel, 0, 0.005, -0.38, 0.042, 0.042, 0.26);
-  }
-  return { model, muzzle: -barrel - 0.1, fore: -0.3, feed: -0.15, rise: 0.065, reach: -0.27 };
+  if (has.scope) add(steel, 0, 0.14, -0.06, 0.045, 0.045, 0.28);
+  if (has.bipod) for (const x of [0.03, -0.03]) add(steel, x, 0, -barrel + 0.08, 0.014, 0.17, 0.014, 0.25);
+  if (has.launcher && !hostile) add(steel, 0, 0.005, -0.38, 0.042, 0.042, 0.26);
+  if (feed === "belt") add(furniture, 0, -0.05, -0.15, 0.13, 0.14, 0.14);
+  else if (feed === "drum") add(steel, 0, -0.05, -0.15, 0.07, 0.15, 0.15);
+  else add(steel, 0, 0.025 - feed.length / 2, gun === "sniper" ? -0.12 : -0.15, 0.03, feed.length, 0.065, hostile ? 0.4 : feed.tilt);
+  return { model, muzzle: -barrel - 0.1, fore: Math.max(-0.3, -0.24 - guard / 2), feed: -0.15, rise: 0.065, reach: -0.27 };
 }
+
+const isSidearm = (gun: GunId): gun is SecondaryId => gun in SECONDARIES;

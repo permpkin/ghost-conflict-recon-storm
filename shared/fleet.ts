@@ -358,7 +358,7 @@ export class Fleet {
     if (has(pressed, Button.Handbrake)) this.takeWheel(s, ride);
     const { v } = vehicle.state;
     const driving = vehicle.seats[0] === s.id;
-    const fired = stepRider(s.body, s.role, input, Math.hypot(v.x, v.z), driving);
+    const fired = stepRider(s.body, s.outfit, input, Math.hypot(v.x, v.z), driving);
     if (driving) {
       vehicle.idle = 0;
       this.advance(vehicle, driveFrom(input));

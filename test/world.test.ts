@@ -1,3 +1,4 @@
+import { PRIMARIES, SECONDARIES, STANDARD } from "../shared/loadout";
 import { Dive } from "../shared/dive";
 import { describe, expect, it } from "vitest";
 import { AiDirector } from "../shared/ai";
@@ -20,8 +21,6 @@ import {
   sightOrigin,
   Stance,
   stepBody,
-  PISTOL,
-  WEAPONS,
 } from "../shared/soldier";
 import { World } from "../shared/world";
 
@@ -82,8 +81,8 @@ describe("movement", () => {
 
 describe("leaning", () => {
   it("moves the eye and the head hitbox sideways, but not through walls", () => {
-    const b = createBody("assault", 0, 0, 64, 0);
-    for (let i = 0; i < 30; i++) stepBody(map, b, "assault", still(0, { buttons: Button.Lean | Button.LeftShoulder }));
+    const b = createBody(STANDARD.assault, 0, 0, 64, 0);
+    for (let i = 0; i < 30; i++) stepBody(map, b, STANDARD.assault, still(0, { buttons: Button.Lean | Button.LeftShoulder }));
     expect(b.lean).toBeLessThan(-0.95);
     expect(eyePosition(b).x).toBeLessThan(-0.4);
     const from = { x: b.x - 0.43, y: b.y + 1.6, z: 70 };
@@ -91,9 +90,9 @@ describe("leaning", () => {
     expect(raySoldier(from, { x: 0, y: 0, z: -1 }, target)?.zone).toBe("head");
     expect(raySoldier(from, { x: 0, y: 0, z: -1 }, { ...target, lean: 0 })).toBeNull();
     // Compound wall face at x = -17.8.
-    const wall = createBody("assault", -17.4, 0, -19, 0);
+    const wall = createBody(STANDARD.assault, -17.4, 0, -19, 0);
     wall.y = terrainHeight(map, wall.x, wall.z);
-    for (let i = 0; i < 30; i++) stepBody(map, wall, "assault", still(0, { buttons: Button.Lean | Button.LeftShoulder }));
+    for (let i = 0; i < 30; i++) stepBody(map, wall, STANDARD.assault, still(0, { buttons: Button.Lean | Button.LeftShoulder }));
     expect(eyePosition(wall).x).toBeGreaterThan(-17.8);
   });
 });
@@ -102,7 +101,7 @@ describe("hit reactions", () => {
   const bullet = { x: 0, y: 0, z: 1 };
   /** Facing -Z, so a bullet travelling +Z hits the chest from the front. */
   const hit = (x: number, force: number, zone: "body" | "legs" = "body") => {
-    const b = createBody("assault", 0, 0, 0, 0);
+    const b = createBody(STANDARD.assault, 0, 0, 0, 0);
     applyImpact(b, zone, { at: { x, y: 1.3, z: -0.2 }, dir: bullet, force }, 0.07);
     const peak = { ...b };
     for (let i = 0; i < 5; i++) {
@@ -121,28 +120,28 @@ describe("hit reactions", () => {
   });
 
   it("sends shots where the twisted gun points, then recovers", () => {
-    const b = createBody("assault", 0, 0, 64, 0);
+    const b = createBody(STANDARD.assault, 0, 0, 64, 0);
     applyImpact(b, "body", { at: { x: 0.2, y: 1.3, z: 63.8 }, dir: bullet, force: 1 }, 0.07);
-    for (let i = 0; i < 4; i++) stepBody(map, b, "assault", still(0));
+    for (let i = 0; i < 4; i++) stepBody(map, b, STANDARD.assault, still(0));
     expect(gunDirection(b).x).toBeGreaterThan(0.2);
-    for (let i = 0; i < 60; i++) stepBody(map, b, "assault", still(0));
+    for (let i = 0; i < 60; i++) stepBody(map, b, STANDARD.assault, still(0));
     expect(Math.abs(gunDirection(b).x)).toBeLessThan(0.01);
   });
 
   it("knocks a soldier down with a sniper round, blocks firing, then stands them up", () => {
-    const b = createBody("assault", 0, 0, 64, 0);
-    applyImpact(b, "body", { at: { x: 0, y: 1.3, z: 63.8 }, dir: bullet, force: WEAPONS.sniper.impact }, 0.07);
+    const b = createBody(STANDARD.assault, 0, 0, 64, 0);
+    applyImpact(b, "body", { at: { x: 0, y: 1.3, z: 63.8 }, dir: bullet, force: PRIMARIES.sniper.impact }, 0.07);
     expect(b.knock).toBeGreaterThan(2);
     let shots = 0;
-    for (let i = 0; i < 80; i++) if (stepBody(map, b, "assault", still(0, { buttons: Button.Fire })).fired) shots++;
+    for (let i = 0; i < 80; i++) if (stepBody(map, b, STANDARD.assault, still(0, { buttons: Button.Fire })).fired) shots++;
     expect(shots).toBe(0);
-    for (let i = 0; i < 20; i++) if (stepBody(map, b, "assault", still(0, { buttons: Button.Fire })).fired) shots++;
+    for (let i = 0; i < 20; i++) if (stepBody(map, b, STANDARD.assault, still(0, { buttons: Button.Fire })).fired) shots++;
     expect(b.knock).toBe(0);
     expect(shots).toBeGreaterThan(0);
   });
 
   it("only staggers from one rifle round, but quick follow-ups put a soldier down", () => {
-    const b = createBody("assault", 0, 0, 0, 0);
+    const b = createBody(STANDARD.assault, 0, 0, 0, 0);
     const shoot = () => applyImpact(b, "legs", { at: { x: 0, y: 0.5, z: -0.2 }, dir: bullet, force: 1 }, 0.07);
     shoot();
     expect(b.knock).toBe(0);
@@ -176,7 +175,7 @@ describe("combat", () => {
     const w = world();
     w.addPlayer(1, "A");
     const me = w.soldiers[w.players.get(1)!.soldier!];
-    const used = () => WEAPONS.assault.magazine + WEAPONS.assault.reserve - me.body.ammo - me.body.reserve;
+    const used = () => PRIMARIES.rifle.magazine + PRIMARIES.rifle.reserve - me.body.ammo - me.body.reserve;
     for (let i = 1; i <= 60; i++) {
       w.queueInput(1, still(i, { pitch: 1, buttons: Button.Fire }), w.tick);
       w.step();
@@ -206,16 +205,16 @@ describe("combat", () => {
 
   const open = { ...map, heights: new Float32Array(map.heights.length), boxes: [] as typeof map.boxes };
   const sprint = (b: ReturnType<typeof createBody>, on = open) => {
-    for (let i = 0; i < 30; i++) stepBody(on, b, "assault", still(i, { mz: 1, buttons: Button.Sprint }));
+    for (let i = 0; i < 30; i++) stepBody(on, b, STANDARD.assault, still(i, { mz: 1, buttons: Button.Sprint }));
   };
 
   it.each([[Stance.Prone, Dive.Slide, 2.5, 4.5], [Stance.Crouch, Dive.Roll, 2.2, 4]] as const)(
     "dives when going down to stance %i at a sprint, and only then",
     (stance, kind, least, most) => {
-      const b = createBody("assault", 0, 0, 40, 0);
+      const b = createBody(STANDARD.assault, 0, 0, 40, 0);
       sprint(b);
       const from = b.z;
-      const down = (more: Partial<Input> = {}) => stepBody(open, b, "assault", still(99, { stance, ...more }));
+      const down = (more: Partial<Input> = {}) => stepBody(open, b, STANDARD.assault, still(99, { stance, ...more }));
       down();
       expect(b.dive).toBe(kind);
       // Hands are busy, and changing your mind doesn't stop it.
@@ -225,9 +224,9 @@ describe("combat", () => {
       expect(from - b.z).toBeGreaterThan(least);
       expect(from - b.z).toBeLessThan(most);
 
-      const walker = createBody("assault", 0, 0, 40, 0);
-      for (let i = 0; i < 30; i++) stepBody(open, walker, "assault", still(i, { mz: 1 }));
-      stepBody(open, walker, "assault", still(31, { mz: 1, stance }));
+      const walker = createBody(STANDARD.assault, 0, 0, 40, 0);
+      for (let i = 0; i < 30; i++) stepBody(open, walker, STANDARD.assault, still(i, { mz: 1 }));
+      stepBody(open, walker, STANDARD.assault, still(31, { mz: 1, stance }));
       expect(walker.dive).toBe(Dive.None);
     },
   );
@@ -235,20 +234,20 @@ describe("combat", () => {
   it("rolls into cover and locks on to it", () => {
     const wall = { x: 0, y: 1, z: 30, hx: 3, hy: 1, hz: 0.3, kind: "wall" as const };
     const near = { ...open, boxes: [wall] };
-    const b = createBody("assault", 0, 0, 40, 0);
+    const b = createBody(STANDARD.assault, 0, 0, 40, 0);
     sprint(b, near);
-    while (b.z > 32.6) stepBody(near, b, "assault", still(1, { mz: 1, buttons: Button.Sprint }));
-    for (let i = 0; i < 45; i++) stepBody(near, b, "assault", still(2, { stance: Stance.Crouch, buttons: Button.Cover }));
+    while (b.z > 32.6) stepBody(near, b, STANDARD.assault, still(1, { mz: 1, buttons: Button.Sprint }));
+    for (let i = 0; i < 45; i++) stepBody(near, b, STANDARD.assault, still(2, { stance: Stance.Crouch, buttons: Button.Cover }));
     expect(b.z).toBeGreaterThan(30.5);
     expect(b.z).toBeLessThan(30.6);
     expect(b.coverZ).toBeLessThan(-0.9);
   });
 
   it("moves the hit areas with a dive, and a hard hit ends it", () => {
-    const b = createBody("assault", 0, 0, 40, 0);
+    const b = createBody(STANDARD.assault, 0, 0, 40, 0);
     sprint(b);
     const top = () => Math.max(...Object.values(bodyPoints(b)).map((p) => p.y));
-    const roll = () => stepBody(open, b, "assault", still(1, { stance: Stance.Crouch }));
+    const roll = () => stepBody(open, b, STANDARD.assault, still(1, { stance: Stance.Crouch }));
     for (let i = 0; i < 11; i++) roll();
     expect(top()).toBeLessThan(0.95);
     // Halfway round, the head is lower than the hips.
@@ -343,14 +342,14 @@ describe("squads", () => {
     };
     hold(Button.Fire, 10);
     const left = body.ammo;
-    expect(left).toBeLessThan(WEAPONS.assault.magazine);
+    expect(left).toBeLessThan(PRIMARIES.rifle.magazine);
     w.takeEvents();
     // Not ready the moment it is drawn.
     hold(Button.Fire | Button.Sidearm, 8);
-    expect(body).toMatchObject({ slot: 1, ammo: PISTOL.magazine, stowedAmmo: left });
+    expect(body).toMatchObject({ slot: 1, ammo: SECONDARIES.pistol.magazine, stowedAmmo: left });
     expect(w.takeEvents().some((e) => e.k === "shot")).toBe(false);
     hold(Button.Fire | Button.Sidearm, 30);
-    expect(body.ammo).toBeLessThan(PISTOL.magazine);
+    expect(body.ammo).toBeLessThan(SECONDARIES.pistol.magazine);
     // Swapping gives up on a reload.
     hold(Button.Reload | Button.Sidearm, 5);
     expect(body.reloading).toBeGreaterThan(0);
