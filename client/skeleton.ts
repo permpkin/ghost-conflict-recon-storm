@@ -166,6 +166,7 @@ export class Skeleton {
   gun: Part | null = null;
   private gunJoint: RAPIER.SphericalImpulseJoint | null = null;
   private readonly joints: Muscle[] = [];
+  private readonly torn = new Set<PartName>();
 
   constructor(
     private readonly physics: Physics,
@@ -249,10 +250,12 @@ export class Skeleton {
 
   /** Seen from the joint, whichever side is lighter decides. */
   private resistance(n: PartName): number {
-    const hangs = (m: PartName | null): boolean => m !== null && (m === n || hangs(PARTS[m].parent));
+    const hangs = (m: PartName | null): boolean => m !== null && (m === n || (!this.torn.has(m) && hangs(PARTS[m].parent)));
+    const rootOf = (m: PartName): PartName => (this.torn.has(m) || PARTS[m].parent === null ? m : rootOf(PARTS[m].parent));
     const root = this.parts[n].p;
     let [near, far] = [0, 0];
     for (const m of PART_NAMES) {
+      if (rootOf(m) !== rootOf(n)) continue;
       const { com, mass, inertia } = this.parts[m];
       const i = inertia + mass * com.distanceToSquared(root);
       if (hangs(m)) near += i;
@@ -305,6 +308,16 @@ export class Skeleton {
     this.gunJoint = null;
   }
 
+  /** Take a joint apart. What hung from it falls by itself from then on. */
+  sever(n: PartName): void {
+    const at = this.joints.findIndex((j) => j.name === n);
+    if (at < 0) return;
+    this.physics.world!.removeImpulseJoint(this.joints[at].joint, true);
+    this.joints.splice(at, 1);
+    this.torn.add(n);
+    for (const j of this.joints) j.resistance = this.resistance(j.name);
+  }
+
   dispose(): void {
     const { world } = this.physics;
     if (!world) return;
@@ -350,10 +363,11 @@ export class Skeleton {
 
   /**
    * Turn a part toward `rel`, given relative to its parent. `strength` from 0 to 1 scales both how fast it
-   * reacts and how much torque it may use. The last call before `flush` counts.
+   * reacts and how much torque it may use. The last call before `flush` counts. Torn joints have no muscles.
    */
   muscle(n: PartName, rel: THREE.Quaternion, strength: number, quickness = 15): void {
-    const j = this.joints.find((x) => x.name === n)!;
+    const j = this.joints.find((x) => x.name === n);
+    if (!j) return;
     j.goal.copy(rel);
     j.strength = strength;
     j.quickness = quickness;

@@ -48,6 +48,7 @@ import { COVER_COLOR, CoverMove } from "./cover-move";
 import { Effects } from "./effects";
 import { GlassShards } from "./glass";
 import { Leaves } from "./leaves";
+import { Gore, goreIsOn, setGore } from "./gore";
 import { GrenadeView } from "./grenades";
 import { Hud } from "./hud";
 import { DrivePredictor, quat } from "./driving";
@@ -173,6 +174,7 @@ interface Stage {
   effects: Effects;
   glass: GlassShards;
   leaves: Leaves;
+  gore: Gore;
   grenades: GrenadeView;
   arsenal: ArsenalView;
   predictor: Predictor;
@@ -200,7 +202,13 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
   const effects = new Effects(scene);
   const paths = new GroundPaths(scene, map);
   const cover = new CoverMove(scene, map, (low) => (controls.stance = low ? Stance.Crouch : Stance.Stand));
-  scenery.listen((area) => {
+  const gore = new Gore(scene, map, sceneryView.physics, sceneryView.debris, (at) => {
+    const { distance, pan } = heardAt(at);
+    sound.splat(distance, pan);
+  });
+  scenery.listen((area, change) => {
+    if (change === "reload") gore.clear();
+    else gore.blood.mapChanged(area);
     paths.mapChanged(area);
     cover.mapChanged(area);
   });
@@ -214,6 +222,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
     effects,
     glass: new GlassShards(scene, (x, z, y) => terrainHeight(map, x, z, y)),
     leaves: new Leaves(scene, scenery),
+    gore,
     grenades: new GrenadeView(scene, map),
     arsenal: new ArsenalView(scene, zones, map, effects, (at) => {
       const { distance, pan } = heardAt(at);
@@ -246,7 +255,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
 const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(
+let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gore, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(
   buildMap(BUILT_IN[firstMap]()),
 );
 
@@ -266,7 +275,7 @@ function changeMap(next: GameMap, files?: LevelFiles): void {
   signs.reset();
   sceneryView.physics.dispose();
   disposeScene(scene);
-  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next, files));
+  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gore, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next, files));
   planner.opened(map);
 }
 
@@ -350,6 +359,7 @@ const label = (id: number): string => {
 };
 
 function onEvents(events: GameEvent[]): void {
+  gore.begin();
   for (const e of events) {
     switch (e.k) {
       case "shot": {
@@ -393,10 +403,12 @@ function onEvents(events: GameEvent[]): void {
           dir: new THREE.Vector3(...e.dir),
           force: e.force,
         });
+        gore.hit(e, views[e.id]);
         if (e.by === predictor.soldier) hud.hit();
         break;
       }
       case "down":
+        if (e.dead) gore.killed(e.id, views[e.id]);
         if (e.id === e.by) hud.addFeed(e.dead ? `${label(e.id)} died` : `${label(e.id)} went down`);
         else hud.addFeed(`${label(e.by)} ${e.dead ? "killed" : "downed"} ${label(e.id)}`);
         break;
@@ -418,6 +430,7 @@ function onEvents(events: GameEvent[]): void {
         const { distance, pan } = heardAt(at);
         sceneryView.blast(at, e.radius);
         for (const v of views) v.blast(at, e.radius);
+        gore.blast(e, views);
         effects.explosion(at, distance);
         sound.explosion(distance, pan);
         break;
@@ -710,6 +723,7 @@ function frame(now: number): void {
   arsenal.update(dt, net?.latest?.k ?? null, camera, now);
   glass.update(dt);
   leaves.update(dt);
+  gore.update(dt, views);
   updateEngine();
   updateHud(alive ? own : null, thrown);
   updateMeter(dt, alive ? own : null, car ? { driving: ride.seat === 0, speed: carViews[ride.id]?.speed ?? 0 } : null);
@@ -1056,6 +1070,10 @@ nameField.value = localStorage.getItem("name") ?? "";
 const linkedMode = MODES.find((m) => m === query.get("mode"));
 if (linkedMode) menu.querySelector<HTMLInputElement>(`[name="mode"][value="${linkedMode}"]`)!.checked = true;
 
+const goreField = document.querySelector<HTMLInputElement>("#gore")!;
+goreField.checked = goreIsOn();
+goreField.addEventListener("change", () => setGore(goreField.checked));
+
 const sides = document.querySelector<HTMLElement>("#sides")!;
 /** Each mode has its own sizes. */
 function showChoices(asked: unknown): void {
@@ -1144,6 +1162,8 @@ if (import.meta.env.DEV) {
       get zones() { return zones; },
       get scenery() { return scenery; },
       get sceneryView() { return sceneryView; },
+      get gore() { return gore; },
+      onEvents,
       controls, renderer, camera,
     },
   });

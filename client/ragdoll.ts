@@ -104,6 +104,8 @@ export class Ragdoll implements Actor {
   private time = Math.random() * 10;
   private age = 0;
   private muzzle = -0.7;
+  /** Joints that came apart. They stay that way until the soldier is replaced or comes back to life. */
+  private readonly torn = new Set<PartName>();
 
   constructor(
     private readonly map: GameMap,
@@ -115,6 +117,41 @@ export class Ragdoll implements Actor {
   get weight(): number {
     if (this.still) return 1;
     return this.skeleton ? clamp((1 - this.control) * 7, 0, 1) : 0;
+  }
+
+  /** Whether there is a body to tear at, or to look at. */
+  get isPhysical(): boolean {
+    return this.skeleton !== null || this.still !== null;
+  }
+
+  /** Where a dead body has come to rest, or null while it still moves. */
+  get rest(): V3 | null {
+    return this.still && this.condition.mood === "dead" ? this.still.parts.belly.p.clone() : null;
+  }
+
+  /** The part of the body that a hit at `at` lands on. */
+  partAt(zone: HitZone, at: V3): PartName {
+    return nearest(this.anim, zone, at).part;
+  }
+
+  /** Tear joints apart. Whoever loses a limb stops fighting for balance. */
+  sever(parts: readonly PartName[]): void {
+    for (const n of parts) this.torn.add(n);
+    this.fight = 0;
+    if (this.still) this.thaw();
+    const s = this.skeleton;
+    if (!s) return;
+    s.letGo();
+    for (const n of parts) s.sever(n);
+    this.quiet = 0;
+  }
+
+  mend(): void {
+    this.torn.clear();
+  }
+
+  private lost(n: PartName): boolean {
+    return this.torn.has(n) || (parentOf(n) !== n && this.lost(parentOf(n)));
   }
 
   hit(wound: Wound): void {
@@ -252,6 +289,7 @@ export class Ragdoll implements Actor {
 
   private build(pose: WorldPose, speed: (n: PartName) => { v: V3; w: V3 }): void {
     this.skeleton = new Skeleton(this.physics, pose, speed, this.pack);
+    for (const n of this.torn) this.skeleton.sever(n);
     this.physics.actors.add(this);
   }
 
@@ -355,16 +393,7 @@ export class Ragdoll implements Actor {
     const head = zone === "head";
     this.fight = Math.min(this.fight, head ? 0 : clamp(0.72 - 0.17 * force, 0.1, 0.6));
     this.fading = Math.min(this.fading, head ? 0.05 : clamp(1.15 - 0.27 * force, 0.25, 1));
-    let part: PartName = PLACES[zone][0];
-    let point = s.parts[part].com.clone();
-    let best = Infinity;
-    for (const n of PLACES[zone]) {
-      const a = s.parts[n].p;
-      const b = s.parts[n].at(new THREE.Vector3(0, LIMB_LENGTH[n] ? -LIMB_LENGTH[n] : 0.26, 0));
-      const near = new THREE.Line3(a, b).closestPointToPoint(at, true, new THREE.Vector3());
-      const d = near.distanceTo(at) - (LIMB_LENGTH[n] ? 0.05 : 0.14);
-      if (d < best) [best, part, point] = [d, n, near];
-    }
+    const { part, point } = nearest(s.parts, zone, at);
     // Lands on the skin, so off-centre hits spin the body.
     const off = at.clone().sub(point);
     off.addScaledVector(dir, -off.dot(dir)).clampLength(0, 0.14);
@@ -756,7 +785,7 @@ export class Ragdoll implements Actor {
   /** Reach for the wound, and press on it once there. */
   private clutch(s: Skeleton, strength: number): void {
     const { sore } = this;
-    if (!sore) return;
+    if (!sore || this.lost(sore.part) || this.lost(`fore${sore.hand}`)) return;
     const part = s.parts[sore.part];
     const { chest } = s.parts;
     const at = part.at(sore.at);
@@ -879,6 +908,21 @@ export class Ragdoll implements Actor {
       gun: s.gun ? between(s.gun) : { p: this.grip.p.clone(), q: this.grip.q.clone() },
     };
   }
+}
+
+/** The bone closest to a hit, and the closest point on it. */
+function nearest(parts: WorldPose, zone: HitZone, at: V3): { part: PartName; point: V3 } {
+  let part: PartName = PLACES[zone][0];
+  let point = parts[part].p.clone();
+  let best = Infinity;
+  for (const n of PLACES[zone]) {
+    const { p, q } = parts[n];
+    const end = new THREE.Vector3(0, LIMB_LENGTH[n] ? -LIMB_LENGTH[n] : 0.26, 0).applyQuaternion(q).add(p);
+    const near = new THREE.Line3(p, end).closestPointToPoint(at, true, new THREE.Vector3());
+    const d = near.distanceTo(at) - (LIMB_LENGTH[n] ? 0.05 : 0.14);
+    if (d < best) [best, part, point] = [d, n, near];
+  }
+  return { part, point };
 }
 
 const HALF_TURN = new THREE.Quaternion(0, 1, 0, 0);

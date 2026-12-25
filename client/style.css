@@ -102,7 +102,7 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 #menu fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
 #menu legend { padding: 0; margin-bottom: 6px; color: var(--glow); }
 #menu a { color: var(--glow); }
-#menu select, #menu input:not([type="radio"]) { display: block; width: 100%; margin-top: 6px; padding: 10px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); }
+#menu select, #menu input:not([type="radio"], [type="checkbox"]) { display: block; width: 100%; margin-top: 6px; padding: 10px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); }
 #menu #room { text-transform: uppercase; }
 button { padding: 7px 12px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--glow); }
