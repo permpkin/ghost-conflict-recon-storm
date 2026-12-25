@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { beforeAll, describe, expect, it } from "vitest";
 import { Blood, facing } from "../client/blood";
-import { tearGeometry } from "../client/tear";
+import { LIMB_REACH, tearGeometry, WAIST_REACH } from "../client/tear";
 import { isBurst, tollOfBlast, tollOfShot } from "../client/wounds";
 import { levelMap } from "../shared/level";
 import { raycastWorld, terrainHeight } from "../shared/map";
@@ -93,6 +93,17 @@ describe("torn models", () => {
       }
     }
   });
+});
+
+it("wide wounds are only closed where they are allowed to be", () => {
+  const wide = new THREE.CylinderGeometry(0.3, 0.3, 1, 8, 6);
+  const { count } = wide.attributes.position;
+  const share = (i: number) => Math.min(1, Math.max(0, wide.attributes.position.getY(i) + 0.5));
+  wide.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(Array.from({ length: count }, () => [0, 1, 0, 0]).flat(), 4));
+  wide.setAttribute("skinWeight", new THREE.Float32BufferAttribute(Array.from({ length: count }, (_, i) => [share(i), 1 - share(i), 0, 0]).flat(), 4));
+  const cuts = (reach: number) => tearGeometry(wide, [0, 1], new Map([[1, 0]]), new Set(), () => reach).cuts;
+  expect(cuts(LIMB_REACH)).toHaveLength(0);
+  expect(cuts(WAIST_REACH)).toHaveLength(2);
 });
 
 describe("blood", () => {
