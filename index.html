@@ -35,6 +35,26 @@
         <div id="grenades"></div>
       </div>
     </div>
+    <section id="plan" aria-label="Planning map" hidden>
+      <canvas id="plan-map"></canvas>
+      <div id="plan-side">
+        <h2>Planning map</h2>
+        <div id="plan-mates"></div>
+        <p id="plan-note" role="status"></p>
+        <div id="plan-tools"></div>
+        <label id="plan-storeys" hidden>Show up to <span id="plan-height"></span><input id="plan-cut" type="range" step="0.5" /></label>
+        <dl>
+          <dt>1–4, A</dt><dd>pick one, or all. Shift adds</dd>
+          <dt>Click</dt><dd>add a waypoint</dd>
+          <dt>Drag</dt><dd>move a waypoint, or pull a new one out of the line</dd>
+          <dt>Right-click</dt><dd>remove a waypoint</dd>
+          <dt>B</dt><dd>at the end, watch toward the pointer</dd>
+          <dt>Wheel</dt><dd>zoom</dd>
+          <dt>Right-drag</dt><dd>move the map</dd>
+        </dl>
+        <button type="button" id="plan-close" class="primary">Back to the fight (M)</button>
+      </div>
+    </section>
     <section id="board" aria-label="Scoreboard" hidden>
       <h2 id="board-title"></h2>
       <div id="board-table"></div>
@@ -106,6 +126,7 @@
         <dt>F</dt><dd>send teammates where you point: to a spot, onto a mounted gun or into a vehicle. A teammate at the wheel drives there</dd>
         <dt>Hold F</dt><dd>squad follow / hold</dd>
         <dt>B, wheel click</dt><dd>after sending them, watch where you point, or take the next seat (for one chosen teammate)</dd>
+        <dt>M</dt><dd>planning map: send teammates along several waypoints, and change or remove them</dd>
         <dt>Wheel</dt><dd>choose who gets orders</dd>
         <dt>Hold T</dt><dd>aim a grenade, release to throw</dd>
         <dt>G</dt><dd>revive, heal (medic), get in or out of a vehicle, open a supply crate, set up or man a gun</dd>

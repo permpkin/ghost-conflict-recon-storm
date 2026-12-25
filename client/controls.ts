@@ -11,6 +11,8 @@ export interface Actions {
   scroll(direction: 1 | -1): void;
   /** Take cover, or leave it. */
   coverKey(): void;
+  /** Bring up the planning map. */
+  openMap(): void;
 }
 
 /** Share of normal speed while creeping, by stance. Keeps everyone under `STEALTH.creep`, even on a diagonal. */
@@ -73,15 +75,17 @@ export class Controls {
       },
       { passive: false },
     );
-    const release = () => {
-      if (this.keys.has("KeyF")) this.actions.orderKey("cancel");
-      this.keys.clear();
-      this.firing = this.aiming = false;
-    };
-    addEventListener("blur", release);
+    addEventListener("blur", () => this.release());
     document.addEventListener("pointerlockchange", () => {
-      if (document.pointerLockElement !== canvas) release();
+      if (document.pointerLockElement !== canvas) this.release();
     });
+  }
+
+  /** Hand the mouse and keyboard to something else, and let go of everything held. */
+  suspend(): void {
+    this.enabled = false;
+    this.release();
+    document.exitPointerLock();
   }
 
   capture(): void {
@@ -95,6 +99,12 @@ export class Controls {
 
   get captured(): boolean {
     return document.pointerLockElement === this.canvas;
+  }
+
+  private release(): void {
+    if (this.keys.has("KeyF")) this.actions.orderKey("cancel");
+    this.keys.clear();
+    this.firing = this.aiming = false;
   }
 
   private press(e: KeyboardEvent): void {
@@ -118,6 +128,9 @@ export class Controls {
         break;
       case "KeyF":
         this.actions.orderKey("down");
+        break;
+      case "KeyM":
+        this.actions.openMap();
         break;
       case "KeyB":
         this.actions.refineOrder();

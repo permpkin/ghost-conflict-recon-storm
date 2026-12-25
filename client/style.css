@@ -123,6 +123,28 @@ p.row { margin: 0; }
 #menu summary { cursor: pointer; }
 #menu .room small, #menu .match small { margin-top: 2px; font-size: 14px; color: var(--glow); }
 
+#plan {
+  position: fixed; inset: 44px 16px 110px; display: grid; grid-template-columns: 1fr 270px;
+  background: rgb(8 14 19 / 0.94); border: 1px solid var(--line); font-size: 14px; user-select: none;
+}
+#plan-map { width: 100%; height: 100%; min-width: 0; min-height: 0; cursor: crosshair; touch-action: none; }
+#plan-side { display: flex; flex-direction: column; gap: 10px; padding: 14px; overflow: auto; border-left: 1px solid rgb(111 151 173 / 0.45); }
+#plan-side h2 { margin: 0; font-size: 20px; font-weight: 600; }
+#plan-mates, #plan-tools { display: grid; gap: 6px; }
+#plan-mates button { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; text-align: left; }
+#plan-mates b { font-weight: 600; white-space: pre; }
+#plan-mates small { font-size: 13px; color: var(--glow); }
+#plan-mates span { grid-column: 1 / -1; font-size: 13px; color: #dcebf2; }
+#plan-mates .blocked { color: #f0a48f; }
+#plan-note { margin: 0; color: var(--warn); }
+#plan-note:empty { display: none; }
+#plan-storeys input { display: block; width: 100%; }
+#plan-side dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; margin: 0; font-size: 13px; }
+#plan-side dt { color: var(--glow); }
+#plan-side dd { margin: 0; }
+#plan-close { position: sticky; bottom: -14px; margin-top: auto; }
+body:has(#plan:not([hidden])) :is(#orders, #weapon, #tags, #signs, #prompt, #banner, #reticle) { visibility: hidden; }
+
 #board {
   position: fixed; left: 50%; top: 50%; translate: -50% -50%; width: min(620px, calc(100% - 32px)); max-height: calc(100% - 32px);
   overflow: auto; padding: 22px 26px; background: rgb(8 14 19 / 0.92); border: 1px solid var(--line); font-size: 15px;
@@ -146,7 +168,7 @@ p.row { margin: 0; }
 .tally .you td:first-child { color: var(--warn); }
 .tally button { padding: 3px 8px; font-size: 13px; }
 
-:is(#menu, #board) :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
+:is(#menu, #board, #plan) :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
 #notice { margin: 0; color: #f0a48f; }
 #notice:empty { display: none; }
 #menu dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }

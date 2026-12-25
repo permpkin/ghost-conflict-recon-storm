@@ -179,10 +179,15 @@ export type VehicleRow = [
 ];
 
 /**
- * [soldier, index into ORDERS, player who gave it, x, z, yaw to watch or null, id of the gun or vehicle, seat, y or null].
- * Soldiers on plain follow are left out.
+ * [soldier, index into ORDERS, player who gave it, x, z, yaw to watch or null, id of the gun or vehicle, seat, y or null,
+ * places to go to after that]. Soldiers on plain follow are left out.
  */
-export type OrderRow = [number, number, number, number, number, number | null, number | null, number | null, number | null];
+export type OrderRow = [
+  number, number, number, number, number, number | null, number | null, number | null, number | null,
+  [x: number, y: number, z: number][],
+];
+/** Most places one soldier can be sent to in a row. */
+export const MAX_STOPS = 12;
 
 /**
  * What an alerted enemy knows: [soldier, x, z, seconds since a player was there, index into MOODS,
@@ -330,6 +335,8 @@ export type ClientMessage =
   | { t: "switch"; id: number }
   | { t: "order"; order: "follow" | "hold"; to: number | null }
   | { t: "mark"; x: number; y: number; z: number; to: number | null; yaw: number | null; station: Station | null }
+  /** Send one AI teammate from place to place. */
+  | { t: "path"; to: number; stops: Vec3[] }
   /** Which way soldiers sent somewhere should watch from there: toward this point. */
   | { t: "face"; x: number; z: number; to: number | null }
   | { t: "team"; team: Team }
@@ -450,6 +457,15 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         (m.yaw === null || inRange(m.yaw, -7, 7))
         ? { t: "mark", x: m.x, y: m.y, z: m.z, to: m.to, yaw: m.yaw, station }
         : null;
+    }
+    case "path": {
+      if (!isId(m.to) || !Array.isArray(m.stops) || m.stops.length === 0 || m.stops.length > MAX_STOPS) return null;
+      const stops: Vec3[] = [];
+      for (const p of m.stops as unknown[]) {
+        if (!isObject(p) || !isPosition(p.x) || !isPosition(p.y) || !isPosition(p.z)) return null;
+        stops.push({ x: p.x, y: p.y, z: p.z });
+      }
+      return { t: "path", to: m.to, stops };
     }
     case "face":
       return isPosition(m.x) && isPosition(m.z) && isRecipient(m.to) ? { t: "face", x: m.x, z: m.z, to: m.to } : null;

@@ -3,8 +3,8 @@ import { type Body, Life, type LifeId, gunIn, MAX_HP, type Role } from "../share
 import { find } from "./dom";
 import { mateColor } from "./orders";
 
-const ROLE: Record<Role, string> = { assault: "Assault", gunner: "Gunner", sniper: "Sniper", medic: "Medic" };
-const ORDER: Record<Order, string> = { follow: "Following", hold: "Holding", go: "To marker", man: "Gun crew", ride: "Vehicle crew" };
+export const ROLE_TEXT: Record<Role, string> = { assault: "Assault", gunner: "Gunner", sniper: "Sniper", medic: "Medic" };
+export const ORDER_TEXT: Record<Order, string> = { follow: "Following", hold: "Holding", go: "To marker", man: "Gun crew", ride: "Vehicle crew" };
 const STANCE = ["Standing", "Crouched", "Prone"];
 
 function setText(el: HTMLElement, text: string): void {
@@ -89,10 +89,10 @@ export class Hud {
       const life = row[7];
       const human = players.find((p) => p.id === row[10]);
       setText(card.name, human?.name ?? name);
-      const state = life === Life.Dead ? "Killed" : life === Life.Downed ? "Down" : ROLE[role];
+      const state = life === Life.Dead ? "Killed" : life === Life.Downed ? "Down" : ROLE_TEXT[role];
       setText(card.role, state);
       const order = human || life !== Life.Active ? null : orderOf(row[0]);
-      setText(card.order, order ? ORDER[order] : "");
+      setText(card.order, order ? ORDER_TEXT[order] : "");
       card.order.style.color = order === "go" ? mateColor(row[0]) : "";
       card.root.classList.toggle("picked", picked(row[0]));
       card.bar.style.width = `${(row[9] / MAX_HP) * 100}%`;

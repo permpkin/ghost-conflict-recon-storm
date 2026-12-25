@@ -1,6 +1,6 @@
 import { DIVE_TIME, type DiveKind } from "../shared/dive";
 import { AI_INTERVAL, AiDirector } from "../shared/ai";
-import { angleDelta, lerp } from "../shared/math";
+import { angleDelta, lerp, type Vec3 } from "../shared/math";
 import { keepsWheel } from "../shared/orders";
 import {
   type AlertRow,
@@ -282,6 +282,11 @@ export class Connection {
 
   setFacing(at: { x: number; z: number }, to: number | null): void {
     this.send({ t: "face", x: round(at.x, 2), z: round(at.z, 2), to });
+  }
+
+  /** Send an AI teammate from place to place. */
+  setPath(to: number, stops: readonly Vec3[]): void {
+    this.send({ t: "path", to, stops: stops.map((p) => ({ x: round(p.x, 2), y: round(p.y, 2), z: round(p.z, 2) })) });
   }
 
   placeMark(at: { x: number; y: number; z: number }, to: number | null, yaw: number | null, station: Station | null): void {

@@ -369,7 +369,12 @@ export class AiDirector {
     this.trackCars(vehicles);
     this.carCovers = null;
     this.grenades = grenades;
-    this.given = new Map(orders.map(([id, kind, by, x, z, yaw, on, seat, y]) => [id, { kind: ORDERS[kind], by, x, y: y ?? undefined, z, yaw, on, seat }]));
+    this.given = new Map(orders.map(([id, kind, by, x, z, yaw, on, seat, y, later]) => [id, {
+      kind: ORDERS[kind], by, x, y: y ?? undefined, z, on, seat,
+      // What to watch is for the last place. The ones before are only passed.
+      yaw: later.length > 0 ? null : yaw,
+      later: later.map(([lx, ly, lz]) => ({ x: lx, y: ly, z: lz })),
+    }]));
     const known = new Map(alerts.map((a) => [a[0], a]));
     const out: AiInput[] = [];
     for (const u of this.units) {
@@ -775,7 +780,7 @@ export class AiDirector {
 
   /** An empty gun nearby worth running to: one that covers the enemy, or any beside a spot this soldier was told to keep. */
   private findPost(u: Unit, b: Brain, enemy: Unit | null, order: Command): Post | null {
-    if (this.posts.length === 0 || this.now < b.nextGunAt || b.calling || (enemy && distance2d(u, enemy) < 10)) return null;
+    if (order.later.length > 0 || this.posts.length === 0 || this.now < b.nextGunAt || b.calling || (enemy && distance2d(u, enemy) < 10)) return null;
     // The same key gets into vehicles and is refused beside someone who needs help.
     if (this.cars.some((c) => c.usable && outline(c.pose, c.kind, u.x, u.z).gap < BOARD_RANGE + 0.5)) return null;
     if (this.units.some((o) => o.team === u.team && o.life === Life.Downed && distance2d(o, u) < 3)) return null;
@@ -848,7 +853,7 @@ export class AiDirector {
     const leader = u.zone || order.kind === "hold" ? undefined : this.leaderOf(u, order.by);
     if (told) b.gunBusyAt = this.now;
     const elsewhere = order.kind === "ride" || (order.kind === "man" && !told);
-    const strayed = order.kind === "go" ? distance2d(p, order) > 6 : leader !== undefined && distance2d(p, leader) > 18;
+    const strayed = order.kind === "go" ? order.later.length > 0 || distance2d(p, order) > 6 : leader !== undefined && distance2d(p, leader) > 18;
     const left = elsewhere || (!told && strayed);
     if (p.rounds === 0 || left || this.now - b.gunBusyAt > 5) return this.quitGun(u, b, p);
 
@@ -1159,6 +1164,8 @@ export class AiDirector {
 
   /** Cover beside a place to wait, on the side away from `yaw`. */
   private restNook(u: Unit, b: Brain, order: Command, at: Point, yaw: number | null): Nook | null {
+    // No stopping on the way.
+    if (order.later.length > 0) return null;
     // Holding means here, wherever that was when the order came.
     const key = `${order.kind} ${order.kind === "hold" ? "" : `${at.x.toFixed(0)} ${at.z.toFixed(0)} ${yaw?.toFixed(1)}`}`;
     if (b.rest?.key === key && this.now < b.rest.until && (!b.rest.nook || this.stillStands(u, b.rest.nook))) return b.rest.nook;
