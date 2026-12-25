@@ -4,7 +4,7 @@ import type { Role } from "../shared/soldier";
 import { type OriginalSoldier, originalSoldier, originalWeapon } from "./originals";
 import type { CamoName } from "./textures";
 import { camoTexture } from "./textures";
-import { makeStump, tearGeometry, woundMaterial } from "./tear";
+import { LIMB_REACH, makeStump, tearGeometry, WAIST_REACH, woundMaterial } from "./tear";
 import type { Tear } from "./wounds";
 
 /** Parents always come before their children. Bones point down -Y and face -Z at rest. */
@@ -340,6 +340,7 @@ export function createRig(kit: Kit): Rig {
         carriers.map((b) => pieceOf(b.name as BoneName)),
         new Map(joints.map((n) => [pieceOf(n), pieceOf(BONES[n].parent)])),
         new Set(gone.map((n) => pieceOf(n))),
+        (joint) => (BONE_NAMES[joint] === "belly" ? WAIST_REACH : LIMB_REACH),
       );
       mesh.geometry = geometry;
       mesh.material = [...skins, woundMaterial];
