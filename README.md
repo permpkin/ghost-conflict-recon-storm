@@ -246,7 +246,9 @@ draws it. Work in progress is kept in the browser until you save.
   teammate keeps their own marker until their order changes. People only see markers, for 20 seconds.
   Players who go down stay with that soldier, on a "You died" screen, until they switch or are brought back.
   Orders outlast switching soldiers. The one a player leaves goes back to the order they had, or else holds their
-  position, gun or seat. Moving them for half a second ends the old order. AI told to watch one way turns away only for someone nearby who shoots at it.
+  position, gun or seat. Taking over someone on their way to a marker doesn't stop them: they keep walking until
+  the player steers (`client/cover-move.ts`), and set off again once the player leaves. Moving someone who had already
+  arrived for half a second ends their order. AI told to watch one way turns away only for someone nearby who shoots at it.
   Pointed at a mounted gun or a vehicle, it sends them to man it or to take a seat (`client/stations.ts` finds what is
   under the reticle, `shared/world.ts` decides who goes). "Go here!" makes a teammate at the wheel drive there, with
   everyone aboard. Mortar crews shell enemies that anyone on the squad can see.

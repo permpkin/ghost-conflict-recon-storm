@@ -54,7 +54,7 @@ import { DrivePredictor, quat } from "./driving";
 import { Menu } from "./menu";
 import { Connection, type JoinOptions } from "./net";
 import { GroundPaths } from "./ground-paths";
-import { SquadOrders } from "./orders";
+import { mateColor, SquadOrders } from "./orders";
 import { Predictor } from "./prediction";
 import { ALERT } from "../shared/awareness";
 import { surfaceAt } from "../shared/surface";
@@ -305,7 +305,10 @@ function onOwn(state: OwnState | null): void {
   predictor.guns = (net?.latest?.k.guns ?? []).map(gunOfRow);
   predictor.covers = predictor.obstacles.filter((_, id) => speedOf(id) < COVER_SPEED).map((o) => vehicleCover(o.pose, o.kind));
   const switched = predictor.reconcile(state);
-  if (switched) cover.reset(state);
+  if (switched) {
+    const mark = state && net?.marks.find((m) => m.by === net!.you && m.station === null && m.to.includes(state.id));
+    cover.reset(state, mark ?? null);
+  }
   if (!switched) followPost(post);
   if (!switched || !state) return;
   lastPost = post && { id: post.id, lobs: KITS[post.gun.kind].fires.lob !== undefined };
@@ -693,7 +696,7 @@ function frame(now: number): void {
   }
   paths.begin(dt, predictor.obstacles.map((o, id) => ({ ...o, id })), predictor.guns);
   orders.update(camera, alive ? sightLine(own) : null, states, cars);
-  if (own && cover.run) paths.draw("me", own, cover.run.spot, { color: COVER_COLOR, route: cover.run.path });
+  if (own && mine !== null && cover.run) paths.draw("me", own, cover.run.spot, { color: cover.run.cover ? COVER_COLOR : mateColor(mine), route: cover.run.path });
   paths.end();
   signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states);
   hideFarAway();
