@@ -542,7 +542,7 @@ export class Planner {
     for (const [id, { stops, station, yaw }] of plans) {
       stops.forEach((at, i) => {
         const last = i === stops.length - 1;
-        const label = station ? (station.kind === "man" ? "G" : "V") : String(i + 1);
+        const label = station ? { man: "G", ride: "V", grab: "!" }[station.kind] : String(i + 1);
         const same = groups.find((o) => isShared(o.at, at));
         if (same) {
           same.ids.push(id);

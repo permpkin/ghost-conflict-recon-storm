@@ -379,6 +379,7 @@ function blend(a: SoldierRow, b: SoldierRow, t: number): SoldierState {
     hp: b[9] / MAX_HP,
     knock: a[17] > b[17] ? lerp(a[17], b[17], t) : b[17],
     rise: lerp(a[24], b[24], t),
+    grip: b[25],
     fall: b[22] === 0 && a[22] !== 0 ? a[18] : b[18],
     ...blendDive(a, b, t),
   };

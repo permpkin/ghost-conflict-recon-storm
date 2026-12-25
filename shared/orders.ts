@@ -11,7 +11,7 @@ export interface Command {
   z: number;
   /** Which way to watch at the end. */
   yaw: number | null;
-  /** The gun or vehicle it is about, and the seat. Any seat will do when that is null. */
+  /** The gun, vehicle or enemy it is about, and the seat. Any seat will do when that is null. */
   on: number | null;
   seat: number | null;
   /** Where to go after that, in order. Only `go` has any. */

@@ -92,6 +92,6 @@ export class Lineup {
 }
 
 const standing = (x: number, z: number, yaw: number, sidearm: boolean): SoldierState => ({
-  hidden: false, x, y: 0, z, yaw, pitch: 0, stance: Stance.Stand, life: Life.Active, buttons: sidearm ? Button.Sidearm : 0, reloading: false,
+  hidden: false, grip: 0, x, y: 0, z, yaw, pitch: 0, stance: Stance.Stand, life: Life.Active, buttons: sidearm ? Button.Sidearm : 0, reloading: false,
   lean: 0, twist: 0, tilt: 0, rise: 0, stagger: 0, knock: 0, fall: 0, hp: 1, dive: 0, diveTime: 0, coverX: 0, coverZ: 0,
 });

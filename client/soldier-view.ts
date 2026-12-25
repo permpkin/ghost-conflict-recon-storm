@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { Dive, DIVE_TIME, type DiveKind, type DivePose, divePose, VAULT_CLIMB } from "../shared/dive";
+import { HOLD } from "../shared/hold";
 import { type GameMap, standingHeight } from "../shared/map";
 import { RISE_TIME } from "../shared/impact";
 import { aimDirection, angleDelta, damp } from "../shared/math";
@@ -44,6 +45,8 @@ export interface SoldierState {
   diveTime: number;
   coverX: number;
   coverZ: number;
+  /** One more than the id of who they hold, or the same below zero for who holds them. */
+  grip: number;
   /** Set in a vehicle seat. Position is then the floor under the seat. */
   /** World positions of the right and left hand on a gun this soldier is manning. */
   hands?: [THREE.Vector3, THREE.Vector3];
@@ -63,7 +66,7 @@ interface Shape {
   spread: number;
 }
 
-const SHAPES: Record<"stand" | "run" | "sprint" | "crouch" | "sneak" | "prone" | "fallen" | "sit", Shape> = {
+const SHAPES: Record<"stand" | "run" | "sprint" | "crouch" | "sneak" | "prone" | "fallen" | "sit" | "held", Shape> = {
   stand: { hipY: 0.925, hipZ: 0.02, lie: 0, lean: 0.1, footY: 0, footZR: 0.1, footZL: -0.12, spread: 0.13 },
   run: { hipY: 0.88, hipZ: 0.02, lie: 0, lean: 0.2, footY: 0, footZR: 0, footZL: 0, spread: 0.1 },
   sprint: { hipY: 0.84, hipZ: 0.05, lie: 0, lean: 0.42, footY: 0, footZR: 0, footZL: 0, spread: 0.08 },
@@ -71,6 +74,7 @@ const SHAPES: Record<"stand" | "run" | "sprint" | "crouch" | "sneak" | "prone" |
   sneak: { hipY: 0.58, hipZ: 0.08, lie: 0, lean: 0.42, footY: 0, footZR: 0.05, footZL: -0.05, spread: 0.13 },
   prone: { hipY: 0.17, hipZ: 0.3, lie: 1.42, lean: -0.28, footY: 0.02, footZR: 1.08, footZL: 1.12, spread: 0.2 },
   sit: { hipY: 0.45, hipZ: 0.02, lie: 0, lean: 0.02, footY: 0, footZR: -0.44, footZL: -0.4, spread: 0.13 },
+  held: { hipY: 0.86, hipZ: 0.02, lie: 0, lean: -0.22, footY: 0, footZR: -0.12, footZL: 0.06, spread: 0.15 },
   fallen: { hipY: 0.15, hipZ: 0, lie: -1.5, lean: 0, footY: 0.02, footZR: -0.78, footZL: -0.68, spread: 0.18 },
 };
 
@@ -125,6 +129,9 @@ export class SoldierView {
   /** Arm drawn back for a throw, and time since letting go. */
   private windup = 0;
   private tossedFor = Infinity;
+  /** Share of the pose that an arm round a neck, or being the one held, decides. */
+  private holding = 0;
+  private captive = 0;
   private recoil = 0;
   /** The dive being drawn, and how much of the pose it decides. */
   private dive: DivePose & { kind: DiveKind; share: number; progress: number } = { ...divePose(Dive.Roll, 0), kind: Dive.None, share: 0, progress: 0 };
@@ -317,6 +324,8 @@ export class SoldierView {
     this.side = damp(this.side, sideOf(s.buttons), 10, dt);
     this.reload = damp(this.reload, s.reloading ? 1 : 0, 9, dt);
     this.recoil = damp(this.recoil, 0, 16, dt);
+    this.holding = damp(this.holding, up && s.grip > 0 ? 1 : 0, 10, dt);
+    this.captive = damp(this.captive, up && s.grip < 0 ? 1 : 0, 10, dt);
     this.windup = damp(this.windup, up && has(s.buttons, Button.Throw) ? 1 : 0, 14, dt);
     this.tossedFor += dt;
     this.breath += dt;
@@ -358,6 +367,8 @@ export class SoldierView {
     this.ragdoll.apply(this.pose, this.weapon, this.group);
     this.stow(this.held === 0 ? 1 : 0);
     if (this.hands) this.stow(this.held);
+    // Hanging on the back it would stick through whoever holds them.
+    if (this.captive > 0.5) for (const { model } of this.guns) model.visible = false;
     if (this.pack) {
       const { chest } = this.pose;
       this.pack.model.position.set(0, 0.02, this.backZ).applyQuaternion(chest.q).add(chest.p);
@@ -440,6 +451,8 @@ export class SoldierView {
     const name =
       s.life !== Life.Active || s.knock > RISE_TIME
         ? "fallen"
+        : s.grip < 0
+          ? "held"
         : s.ride && this.raised < 0.3
           ? "sit"
         : s.stance === Stance.Prone
@@ -471,7 +484,7 @@ export class SoldierView {
   /** Mix the recorded motions that fit how the soldier moves. Dives, falls, seats and mounted guns have none. */
   private stepMotion(dt: number, s: SoldierState, speed: number): void {
     if (!motions) return;
-    const fits = s.life === Life.Active && s.knock === 0 && !s.ride && !s.hands && s.dive === Dive.None;
+    const fits = s.life === Life.Active && s.knock === 0 && !s.ride && !s.hands && s.grip === 0 && s.dive === Dive.None;
     // Dives start from the pose that was last drawn, and seats have a pose of their own.
     this.acted = s.ride ? 0 : damp(this.acted, fits ? 1 : 0, 10, dt);
     const name: GaitName = s.stance === Stance.Prone ? "prone" : s.stance === Stance.Crouch ? "crouch" : this.hostile && this.raised < 0.5 ? "enemy" : "stand";
@@ -733,7 +746,7 @@ export class SoldierView {
     // Down behind the cover: sink at the hips as far as the legs allow, then bend over. Up over it: straighten.
     const sink = s.rise < 0 ? Math.max(-0.18, s.rise * 0.5) : s.rise * 0.92;
     const stoop = s.rise < 0 ? (sink - s.rise) * 2.1 : 0;
-    hips.p.set(bent * 0.12 + step + coverX * 0.04, hipY + sink + low * upright + bob, hipZ + coverZ * 0.04);
+    hips.p.set(bent * 0.12 + step + coverX * 0.04, hipY + sink + low * upright + bob, hipZ + coverZ * 0.04 - this.holding * 0.1);
     hips.q.setFromAxisAngle(X, -lie).premultiply(new THREE.Quaternion().setFromAxisAngle(Y, sway));
 
     const pitch = s.pitch + s.tilt;
@@ -769,7 +782,8 @@ export class SoldierView {
     );
     // Originals have proper sights, which sit above the barrel.
     const up = this.gun.support ? 0.02 - this.gun.rise : 0.03;
-    const aimP = new THREE.Vector3(side * (this.held === 1 ? 0.03 : 0.075), up, this.gun.reach + kick * 0.05)
+    // With a prisoner in front, out past the side of their head.
+    const aimP = new THREE.Vector3(side * (this.held === 1 ? 0.03 + 0.25 * this.holding : 0.075), up, this.gun.reach + kick * 0.05)
       .applyQuaternion(aimQ)
       .add(head.p);
 
@@ -786,6 +800,12 @@ export class SoldierView {
     if (this.held === 0 && this.acted >= 0.001) {
       w.quaternion.slerp(chest.q.clone().multiply(this.act.turn("gun")), this.acted);
       w.position.lerp(this.act.place("gunAt").applyQuaternion(chest.q).add(chest.p), this.acted);
+    }
+    if (this.holding > 0.01) {
+      // Against the side of the prisoner's head.
+      const at = new THREE.Vector3(side * 0.34, head.p.y + 0.03, -HOLD.gap + 0.1);
+      w.quaternion.slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.1, side * 1.25, 0, "YXZ")), this.holding);
+      w.position.lerp(at, this.holding);
     }
     w.quaternion.slerp(aimQ, this.raised);
     w.position.lerp(aimP, this.raised);
@@ -871,6 +891,12 @@ export class SoldierView {
       support.lerp(onWeapon(0, -0.1, this.gun.feed).lerp(pouch, cycle), this.reload);
     }
 
+    if (this.holding > 0.01) {
+      // The free arm goes round the prisoner's neck.
+      const neck = new THREE.Vector3(this.side * 0.05, chest.p.y + 0.27, -HOLD.gap - 0.12);
+      support.lerp(neck, this.holding * (1 - this.reload));
+    }
+
     const swing = Math.max(0, 1 - this.tossedFor / 0.4);
     if (this.windup > 0.01 || swing > 0) {
       // The free arm draws back past the ear, then follows through.
@@ -895,7 +921,10 @@ export class SoldierView {
       const target = support.clone().lerp(trigger, isTrigger);
       if (this.ride?.driving) target.copy(STEERING_WHEEL).add(new THREE.Vector3(out * 0.17, 0.03, 0.04));
       if (this.hands) target.copy(this.group.worldToLocal(this.hands[k === "R" ? 0 : 1].clone()));
+      // Prisoners claw at the arm round their neck.
+      if (this.captive > 0.01) target.lerp(new THREE.Vector3(out * 0.09, 0.24, -0.16).applyQuaternion(chest.q).add(chest.p), this.captive);
       const pole = new THREE.Vector3(out * (0.45 + 0.35 * isTrigger), -1, 0.25);
+      if (this.holding > 0.01) pole.lerp(new THREE.Vector3(out, -0.15, isTrigger ? 0.6 : 0), this.holding * (1 - this.raised * isTrigger));
       if (this.held === 0 && this.acted >= 0.001) pole.normalize().lerp(this.act.place(`elbow${k}`).applyQuaternion(chest.q), this.acted * (1 - this.raised));
       const arm = solveLimb(root, target, ARM.upper, ARM.lower, pole);
       const upper = this.pose[`arm${k}`];

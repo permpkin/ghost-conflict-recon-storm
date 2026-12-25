@@ -3,6 +3,7 @@ import { ALERT, Awareness } from "./awareness";
 import { Dive } from "./dive";
 import { Fleet } from "./fleet";
 import { type Grenade, GRENADE_BLAST, stepGrenade, throwGrenade } from "./grenade";
+import { Holds, HOLD, isBehind, type Pair } from "./hold";
 import { applyImpact, isKnockedDown, type Push, RISE_TIME } from "./impact";
 import { Feed, MAX_LAG, type Subject, type Viewpoint } from "./interest";
 import {
@@ -61,6 +62,7 @@ import { footNoise, isHidden, STEALTH } from "./stealth";
 import {
   applyKick,
   type Body,
+  bodyPoints,
   Button,
   createBody,
   DT,
@@ -247,6 +249,7 @@ export class World {
   fleet!: Fleet;
   arsenal!: Arsenal;
   awareness!: Awareness;
+  holds!: Holds<Soldier>;
   private waves: WaveDirector | null = null;
   /** Worked out once, because the ways in don't depend on the round. */
   private readonly entries: Entries | null;
@@ -608,6 +611,7 @@ export class World {
   private isUnderway({ id, body, order }: Soldier): boolean {
     const ride = this.fleet.rideOf(id);
     if (order.kind === "go") return order.later.length > 0 || distance2d(ride?.vehicle.state ?? body, order) > (ride ? PARKED : THERE);
+    if (order.kind === "grab") return true;
     if (order.kind === "man") return this.arsenal.gunOf(id)?.id !== order.on;
     return order.kind === "ride" && ride?.vehicle.id !== order.on;
   }
@@ -653,13 +657,14 @@ export class World {
     this.dropFinishedMarks();
   }
 
-  /** Send AI teammates to a spot, a gun or a vehicle. People only see the marker. */
+  /** Send AI teammates to a spot, a gun, a vehicle or an enemy to grab. People only see the marker. */
   placeMark(playerId: number, at: Vec3, to: number | null, yaw: number | null = null, station: Station | null = null): void {
     const p = this.players.get(playerId);
     if (!p || (to !== null && !this.inSquad(p, this.soldiers[to]))) return;
     if (station) {
       if (station.kind === "man") this.sendToGuns(p, to, yaw, station.on);
-      else this.sendToVehicle(p, to, station.on, station.seat);
+      else if (station.kind === "grab") this.sendToGrab(p, to, station.on);
+      else if (station.kind === "ride") this.sendToVehicle(p, to, station.on, station.seat);
       this.dropFinishedMarks();
       return;
     }
@@ -753,11 +758,11 @@ export class World {
     this.addMark(p, { to: human ? [] : [s.id], x, y, z, yaw, station, order, person: human ? s.id : null, all: false });
   }
 
-  /** The one soldier who was picked, or every AI teammate fit to go, nearest first. */
+  /** The one soldier who was picked, or every AI teammate fit to go, nearest first. Nobody goes with their hands full. */
   private crewFor(p: Player, to: number | null, at: { x: number; z: number }): Soldier[] {
-    if (to !== null) return this.soldiers[to].life === Life.Dead ? [] : [this.soldiers[to]];
+    if (to !== null) return this.soldiers[to].life === Life.Dead || this.holds.involves(to) ? [] : [this.soldiers[to]];
     return this.recipients(p, null)
-      .filter((s) => s.life === Life.Active)
+      .filter((s) => s.life === Life.Active && !this.holds.involves(s.id))
       .sort((a, b) => distance2d(a.body, at) - distance2d(b.body, at));
   }
 
@@ -812,11 +817,43 @@ export class World {
     }
   }
 
+  /** One soldier sneaks up on an enemy. Said again once they have them, it means kill them. */
+  private sendToGrab(p: Player, to: number | null, id: number): void {
+    const prey = this.soldiers[id];
+    if (!prey || prey.team === p.team || prey.life !== Life.Active) return;
+    // Orders mustn't tell where someone out of sight is.
+    if (this.viewOf(p.id) !== null && !this.sightings.sees(p.team, id, this.tick)) return;
+    const pair = this.holds.byPrisoner(id);
+    if (pair) {
+      if (this.inSquad(p, pair.holder) && pair.holder.controller === NOBODY) pair.finish = true;
+      return;
+    }
+    const [s] = this.crewFor(p, to, prey.body);
+    if (!s || !this.isWithinReach(prey) || this.isOnto(prey)) return;
+    if (s.controller === NOBODY) {
+      for (const o of this.soldiers) if (o !== s && o.team === p.team && o.order.kind === "grab" && o.order.on === id) o.order = followOrder(p.id);
+    }
+    this.station(p, s, prey.body, null, { kind: "grab", on: id });
+  }
+
+  /** On foot, and not behind a mounted gun. */
+  private isWithinReach(s: Soldier): boolean {
+    return !this.fleet.rideOf(s.id) && !this.arsenal.gunOf(s.id);
+  }
+
+  /** Someone who has noticed the squad, or is shooting, can't be crept up on. */
+  private isOnto(s: Soldier): boolean {
+    return this.awareness.watching(s.id) || this.tick - s.firedAt < TICK_RATE;
+  }
+
   private isTeammateAi(id: number, team: Team): boolean {
     return this.soldiers[id].team === team && this.soldiers[id].controller === NOBODY;
   }
 
-  /** Orders about a gun or vehicle that is gone, empty or taken by somebody else turn back into following. */
+  /**
+   * Orders about a gun or vehicle that is gone, empty or taken by somebody else turn back into following. So do those
+   * to grab an enemy who has noticed or got away.
+   */
   private dropDeadOrders(): void {
     for (const s of this.soldiers) {
       const { kind, on, by } = s.order;
@@ -828,6 +865,9 @@ export class World {
         const holder = s.order.seat === null ? null : v.seats[s.order.seat];
         const room = v.seats.some((held) => held === null || held === s.id) || (holder !== null && this.isTeammateAi(holder, s.team));
         if (!room || !this.fleet.isOpenTo(v, s.team)) s.order = followOrder(by);
+      } else if (kind === "grab") {
+        const prey = this.soldiers[on!];
+        if (prey.life !== Life.Active || this.holds.involves(prey.id) || !this.isWithinReach(prey) || this.isOnto(prey)) s.order = followOrder(by);
       }
     }
   }
@@ -966,6 +1006,10 @@ export class World {
       random: this.random,
     });
     this.awareness = new Awareness(this.soldiers, this.map, this.random, (e) => this.events.push(e));
+    this.holds = new Holds(this.map, {
+      killed: (prisoner, by) => this.fall(prisoner, by, "body"),
+      freed: (prisoner, from) => this.awareness.saw(prisoner, from),
+    });
     this.marks = [];
     this.waves = null;
     // Sides swap ends every round, because maps aren't symmetrical.
@@ -1232,6 +1276,7 @@ export class World {
         this.events.push({ k: "down", id: s.id, by: s.id, dead: true, zone: "body" });
       }
     }
+    this.holds.step();
     this.fleet.step();
     this.arsenal.step();
     this.stepGrenades();
@@ -1314,12 +1359,17 @@ export class World {
   }
 
   private applyInput(s: Soldier, input: Input, view: number): void {
+    const captive = this.holds.byPrisoner(s.id);
+    // Placed enemies never get loose. In versus, everyone tries to.
+    if (captive) return this.holds.struggle(captive, s.zone === undefined && (s.controller === NOBODY || has(input.buttons, Button.Use)));
+    const pair = this.holds.byHolder(s.id);
+    if (pair) return this.stepHolder(s, pair, input, view);
     const down = isKnockedDown(s.body) || s.body.dive !== Dive.None;
     const pressed = has(input.buttons & ~s.body.buttons, Button.Ride) && !down;
     const gun = this.arsenal.gunOf(s.id);
     if (gun && !pressed) return this.arsenal.control(s, gun, input, view);
     if (gun) this.arsenal.leave(s);
-    else if (pressed && !this.takeStation(s) && !this.canRevive(s) && !this.fleet.toggle(s)) this.arsenal.use(s);
+    else if (pressed && !this.takeStation(s) && !this.canRevive(s) && !this.grab(s) && !this.fleet.toggle(s)) this.arsenal.use(s);
     const ride = this.fleet.rideOf(s.id);
     if (ride) {
       s.useProgress = 0;
@@ -1343,11 +1393,59 @@ export class World {
     this.events.push({ k: "throw", id: s.id });
   }
 
+  /** Get hold of the nearest enemy who has their back turned and hasn't noticed. */
+  private grab(s: Soldier): boolean {
+    if (s.body.load === 1 || s.body.stance === Stance.Prone || this.fleet.rideOf(s.id)) return false;
+    const reach = HOLD.reach + HOLD.lagReach;
+    const [prey] = this.soldiers
+      .filter((o) => o.team !== s.team && o.life === Life.Active && isBehind(this.map, s.body, o.body, reach))
+      .filter((o) => o.body.dive === Dive.None && !isKnockedDown(o.body) && this.isWithinReach(o) && !this.holds.involves(o.id) && !this.isOnto(o))
+      .sort((a, b) => distance2d(a.body, s.body) - distance2d(b.body, s.body));
+    if (!prey) return false;
+    this.holds.grab(s, prey);
+    // Cuts off a radio call as well.
+    this.awareness.drop(prey.id);
+    if (s.controller !== NOBODY) {
+      if (s.paused?.kind === "grab") s.paused = null;
+    } else if (s.order.kind === "grab") {
+      s.order = { ...followOrder(s.order.by), kind: "hold" };
+    }
+    return true;
+  }
+
+  /** Someone with a prisoner: walk them about, shoot past them, or kill them. */
+  private stepHolder(s: Soldier, pair: Pair<Soldier>, input: Input, view: number): void {
+    const busy = this.holds.control(pair, input);
+    const applied = busy ? { ...input, mx: 0, mz: 0, buttons: input.buttons & ~Button.Fire } : input;
+    const { fired } = stepBody(this.map, s.body, s.outfit, applied, this.fleet.covers);
+    this.fleet.keepClear(s.body);
+    this.arsenal.keepClear(s.body);
+    const holds = this.holds.byHolder(s.id) === pair;
+    if (holds) this.holds.follow(pair);
+    if (!fired) return;
+    // The pistol is at the prisoner's head until they aim it at something else.
+    if (holds && !has(input.buttons, Button.Aim)) this.execute(s, pair.prisoner);
+    else this.shoot(s, view);
+  }
+
+  private execute(s: Soldier, prisoner: Soldier): void {
+    const from = muzzlePosition(s.body);
+    const { head } = bodyPoints(prisoner.body);
+    const dir = normalize({ x: head.x - from.x, y: head.y - from.y, z: head.z - from.z });
+    this.events.push({ k: "shot", id: s.id, from: tuple(from), to: tuple(head), hit: "flesh" });
+    const gun = gunIn(s.outfit, s.body.slot);
+    applyKick(s.body, s.outfit);
+    s.firedAt = this.tick;
+    this.awareness.heard(s.team, from, ALERT.hearing);
+    this.damage(prisoner, Math.max(prisoner.hp, gun.damage * ZONE_DAMAGE.head), "head", s, { at: head, dir, force: gun.impact });
+  }
+
   /** AI with orders for one gun or vehicle uses that and nothing else, however close other things are. */
   private takeStation(s: Soldier): boolean {
     const { kind, on, seat } = s.order;
     if (s.controller !== NOBODY || on === null || this.fleet.rideOf(s.id)) return false;
-    if (kind === "man") this.arsenal.manById(s, on);
+    if (kind === "grab") this.grab(s);
+    else if (kind === "man") this.arsenal.manById(s, on);
     else this.fleet.boardById(s, on, seat);
     return true;
   }
@@ -1546,8 +1644,11 @@ export class World {
     if (armour) t = armour.t;
     let soldier: Soldier | null = null;
     let zone: HitZone = "body";
+    const own = this.holds.byHolder(shooter.id)?.prisoner;
     for (const other of this.soldiers) {
-      if (other.team === shooter.team || other.life !== Life.Active) continue;
+      // Bullets pass teammates, but not one who is held up as a shield. Holders shoot past their own.
+      if (other === own || other === shooter || other.life !== Life.Active) continue;
+      if (other.team === shooter.team && !this.holds.byPrisoner(other.id)) continue;
       const hit = raySoldier(o, d, targets.get(other.id) ?? targetOf(other));
       if (hit && hit.t < t) {
         t = hit.t;
@@ -1590,11 +1691,18 @@ export class World {
     });
     applyImpact(s.body, zone, push, gunIn(s.outfit, s.body.slot).maxSpread);
     if (s.hp > 0) return;
+    this.fall(s, by, zone);
+  }
+
+  /** Someone has lost their last health. */
+  private fall(s: Soldier, by: Soldier, zone: HitZone): void {
+    s.hp = 0;
     // Squad members can be revived. Garrison enemies can't.
     const dead = s.zone !== undefined;
     s.life = dead ? Life.Dead : Life.Downed;
     s.bleedOut = BLEED_OUT_TICKS;
     s.useProgress = 0;
+    this.holds.drop(s.id);
     this.fleet.eject(s);
     this.awareness.drop(s.id);
     Object.assign(s.body, { vx: 0, vz: 0, buttons: s.body.buttons & Button.Sidearm, lean: 0, twist: 0, tilt: 0, stagger: 0, knock: 0, dive: 0, diveTime: 0, windup: 0, cover: 0, peek: 0, rise: 0, coverX: 0, coverZ: 0 });
@@ -1727,7 +1835,7 @@ export class World {
     let known = soldiers.get(view);
     if (!known) {
       known = this.rows(view).map((row) => ({
-        id: row[0], team: this.soldiers[row[0]].team, x: row[1], z: row[3], text: rowText(row), urgent: `${row[7]},${row[10]},${row[21]}`, blank: row[21] === 0,
+        id: row[0], team: this.soldiers[row[0]].team, x: row[1], z: row[3], text: rowText(row), urgent: `${row[7]},${row[10]},${row[21]},${row[25]}`, blank: row[21] === 0,
       }));
       soldiers.set(view, known);
     }
@@ -1739,7 +1847,7 @@ export class World {
     return this.soldiers.map((s) =>
       !s.gone && (view === null || s.team === view || s.life !== Life.Active || this.sightings.sees(view, s.id, this.tick))
         ? this.fullRow(s)
-        : [s.id, 0, 0, 0, 0, 0, 0, s.life, 0, 0, s.controller, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        : [s.id, 0, 0, 0, 0, 0, 0, s.life, 0, 0, s.controller, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     );
   }
 
@@ -1795,6 +1903,7 @@ export class World {
       s.body.dive,
       round(s.body.diveTime, 2),
       round(s.body.rise, 2),
+      this.holds.row(s.id),
     ];
   }
 
@@ -1877,6 +1986,8 @@ const idleInput = (b: Body): Input => ({
   buttons: b.buttons & (Button.LeftShoulder | Button.Sidearm | Button.Cover),
   stance: b.stance,
 });
+
+const tuple = (v: Vec3): [number, number, number] => [round(v.x, 2), round(v.y, 2), round(v.z, 2)];
 
 const roundVec = (v: Vec3): Vec3 => ({ x: round(v.x, 2), y: round(v.y, 2), z: round(v.z, 2) });
 
