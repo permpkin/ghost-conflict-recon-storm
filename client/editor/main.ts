@@ -7,7 +7,7 @@ import { isLevelId, type Level, levelMap } from "../../shared/level";
 import { contentsOf } from "../../shared/level-edit";
 import { type Biome, BIOMES, type EnemyZone, type Route, type Spawn, type VehicleSpawn, type WaveEntry, terrainHeight } from "../../shared/map";
 import { buildMap } from "../../shared/map-build";
-import { cleanMapName, fitsLevel, isLevelEdit, LIMITS, MAP_SIZES, type MapSize, parseSaved, type SavedFile, WHITE } from "../../shared/map-file";
+import { cleanMapName, fitsLevel, isLevelEdit, LIMITS, MAP_SIZES, type MapSize, parseMapFile, parseSaved, type SavedFile, WHITE } from "../../shared/map-file";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../../shared/maps";
 import { ApiError } from "../api";
 import { deleteMap, fetchMap, listMaps, saveMap } from "../maps";
@@ -15,6 +15,7 @@ import { Artboard } from "./artboard";
 import { VEHICLES } from "../../shared/vehicle";
 import { type Surface, SURFACES } from "../../shared/surface";
 import { type Brush, brushOn, dab } from "./brush";
+import { GROUND_KEY } from "../level-editor/to-heightmap";
 import { blankMap, MapDocument, type Ref, round, type Traveller } from "./document";
 import type { FloorPlan } from "./floor-plan";
 import { contourGap, SURFACE_LOOK } from "./topo";
@@ -1074,11 +1075,29 @@ choose(tool);
 
 async function start(): Promise<void> {
   const draft = readDraft();
-  if (draft) openFile(await withLevel(draft.file, draft.id));
-  keeps = true;
-  const linked = new URLSearchParams(location.search).get("map");
+  try {
+    if (draft) openFile(await withLevel(draft.file, draft.id));
+    keeps = true;
+  } catch (error) {
+    // Its level may be back later, so the draft stays as it is until another map is opened.
+    say(error instanceof Error ? error.message : "The last map couldn't be opened", true);
+  }
+  const query = new URLSearchParams(location.search);
+  if (query.has("ground")) return openGround();
+  const linked = query.get("map");
   if (!linked) return;
   const mine = !isBuiltIn(linked) && !isLevelId(linked) && (await listMaps()).some((m) => m.id === linked && m.mine);
   await load(linked, mine);
 }
+
+/** The ground of a level, handed over by the 3D level editor. */
+function openGround(): void {
+  const result = parseMapFile(JSON.parse(localStorage.getItem(GROUND_KEY) ?? "null"));
+  localStorage.removeItem(GROUND_KEY);
+  history.replaceState(null, "", location.pathname);
+  if ("error" in result) return;
+  swap({ file: result.file, id: null, level: null });
+  say("Opened the ground of a level as a new map. Open lists the one you were working on");
+}
+
 start().catch((error: unknown) => say(error instanceof Error ? error.message : "That map couldn't be opened", true));

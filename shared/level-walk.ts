@@ -1,5 +1,5 @@
-import { type Level, LEVEL_STEP, type Walk } from "../../shared/level.ts";
-import type { Box } from "../../shared/map.ts";
+import { type Level, LEVEL_STEP, type Walk } from "./level";
+import type { Box } from "./map";
 
 /** Side of a square in metres. */
 export const CELL = 0.5;

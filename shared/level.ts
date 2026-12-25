@@ -9,7 +9,7 @@ import { cut, type Mesh, Triangles } from "./triangles";
 /**
  * A level made of triangles instead of a height for every place, so floors can lie above each other: tunnels, caves,
  * bridges and buildings with stairs. These come from the original Ghost Recon, converted at home with
- * `npm run convert`, and are never part of the game itself.
+ * `npm run convert`, or from the 3D level editor, and are never part of the game itself.
  */
 
 /** What a triangle is for. One can be several things. */
@@ -86,6 +86,8 @@ export class Level {
   readonly shots: Triangles;
   /** Height of the lowest floor. */
   readonly bottom: number;
+  /** Tells versions of a level from the 3D editor apart. Converted ones have none. */
+  stamp = 0;
   /** Finds ways through it. */
   private readonly nav: LevelNav;
 
@@ -275,8 +277,10 @@ const VERSION = 1;
 const MAX_TRIANGLES = 1_000_000;
 const pad = (size: number) => Math.ceil(size / 4) * 4;
 
-/** Names of level files, which are also the ids of their maps. */
-export const isLevelId = (id: string): boolean => /^gr-[a-z0-9-]{1,40}$/.test(id);
+/** Whether this names a level from the 3D level editor, rather than a converted one. */
+export const isMadeId = (id: string): boolean => /^my-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
+/** Names of levels, which are also the ids of their maps. */
+export const isLevelId = (id: string): boolean => /^gr-[a-z0-9-]{1,40}$/.test(id) || isMadeId(id);
 
 export function packLevel(level: Pick<Level, "info" | "mesh" | "parts" | "surfaces" | "walk">): Uint8Array {
   const { info, mesh, parts, surfaces, walk } = level;

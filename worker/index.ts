@@ -3,6 +3,7 @@ import { BUILT_IN_IDS, isBuiltIn, isSavedId } from "../shared/maps";
 import { cleanName, isRoomCode, matchSize, MODES, type Mode, VISITS, type Visit } from "../shared/protocol";
 import { accountOf, handleAuth, handleMe, handleSignOut } from "./accounts";
 import { addressOf, fail, fromElsewhere, json } from "./http";
+import { handleLevels } from "./made-levels";
 import { handleMaps } from "./maps";
 import type { Match } from "./match";
 import type { SignInSettings } from "./providers";
@@ -67,6 +68,7 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   }
   if (area !== "api") return new Response("Not found", { status: 404 });
   if (first === "maps") return handleMaps(request, env, url, second);
+  if (first === "levels") return handleLevels(request, env, url, second);
   if (second !== undefined) return fail(404, "Not found");
   if (first === "sign-out") return handleSignOut(request, env, url);
   if (request.method !== "GET") return fail(405, "Method not allowed");

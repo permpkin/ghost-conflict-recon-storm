@@ -47,7 +47,7 @@ export async function openMap(env: Env, id: string): Promise<OpenedMap | null> {
 
 async function openLevel(env: Env, id: string, edit?: LevelEdit): Promise<OpenedMap | null> {
   const level = await loadLevel(env, id);
-  return level && { map: levelMap(level, edit), sent: { name: edit?.name ?? level.info.name, level: id, edit } };
+  return level && { map: levelMap(level, edit), sent: { name: edit?.name ?? level.info.name, level: id, edit, ...(level.stamp > 0 && { stamp: level.stamp }) } };
 }
 
 /**

@@ -299,6 +299,8 @@ export interface LevelRef {
   level: string;
   /** What an edited version puts in place of the level's own contents. */
   edit?: LevelEdit;
+  /** Which version of a level from the 3D editor. */
+  stamp?: number;
 }
 
 export type ServerMessage =

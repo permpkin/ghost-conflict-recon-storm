@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>3D level editor: Ghost Conflict</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/client/editor/style.css" />
+    <link rel="stylesheet" href="/client/level-editor/style.css" />
+  </head>
+  <body>
+    <header>
+      <a href="/">Back to the game</a>
+      <label>Name <input id="level-name" maxlength="40" autocomplete="off" /></label>
+      <button type="button" id="new">New</button>
+      <button type="button" id="open">Open</button>
+      <button type="button" id="undo" title="Ctrl+Z">Undo</button>
+      <button type="button" id="redo" title="Ctrl+Shift+Z">Redo</button>
+      <p id="status" role="status"></p>
+      <button type="button" id="ground">Make a heightmap</button>
+      <button type="button" id="save">Save</button>
+      <button type="button" id="play" class="primary">Save and play</button>
+    </header>
+    <nav id="tools" aria-label="Tools"></nav>
+    <main>
+      <canvas id="artboard" aria-label="Level in 3D"></canvas>
+      <div id="band" hidden></div>
+      <p id="legend"></p>
+      <p id="hint"></p>
+    </main>
+    <aside>
+      <section id="problems" hidden>
+        <h2>Fix before saving</h2>
+        <ul></ul>
+      </section>
+      <section>
+        <h2 id="settings-title"></h2>
+        <div id="settings"></div>
+      </section>
+      <section>
+        <h2>View</h2>
+        <div id="view-settings"></div>
+      </section>
+      <section>
+        <h2>Level</h2>
+        <div id="level-settings"></div>
+      </section>
+    </aside>
+    <dialog id="library">
+      <h2>Open a level</h2>
+      <ul></ul>
+      <p id="library-note" role="status"></p>
+      <form method="dialog"><button>Cancel</button></form>
+    </dialog>
+    <dialog id="ground-choice">
+      <h2>Make a heightmap from this level</h2>
+      <p>Opens in the map editor as a new map with the ground, the starts and up to 24 enemies. Buildings and tunnels don't come along, because that kind of map has one height for each spot.</p>
+      <form method="dialog">
+        <button value="lowest" class="primary">Ground people walk on</button>
+        <button value="highest">Highest surface, roofs included</button>
+        <button value="">Cancel</button>
+      </form>
+    </dialog>
+    <script type="module" src="/client/level-editor/main.ts"></script>
+  </body>
+</html>

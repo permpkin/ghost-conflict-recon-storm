@@ -1,10 +1,11 @@
 import { type LevelInfo, Level, Part, Hard, type Theme } from "../../shared/level.ts";
-import type { Box, Foliage, Guard, Route, Spawn, WaveEntry } from "../../shared/map.ts";
+import type { Box, Foliage, Guard, Route, Spawn } from "../../shared/map.ts";
 import { surfaceId } from "../../shared/surface.ts";
-import { findCovers } from "./covers.ts";
+import { flat, round, scatter, type Spot, tidy, wavesFrom } from "../../shared/level-build.ts";
+import { findCovers } from "../../shared/level-covers.ts";
+import { CELL, packWalk, Reach } from "../../shared/level-walk.ts";
 import { Flag, type GameLevel, type MapShape, type Placed, type Solid } from "./map.ts";
 import type { Mission, Surroundings, Zone } from "./mission.ts";
-import { CELL, packWalk, Reach } from "./walk.ts";
 
 /** From Z up to Y up, and from the level's own middle to the middle of where people can go. */
 export interface Placement {
@@ -12,7 +13,6 @@ export interface Placement {
   z: number;
 }
 
-export type Spot = { x: number; y: number; z: number };
 export const upright = ([x, y, z]: readonly number[], { x: ox, z: oz }: Placement = { x: 0, z: 0 }): Spot => ({ x: x - ox, y: z, z: -y - oz });
 /** Where a point of a shape ends up once the shape is put in its place. */
 export const placed = (m: readonly number[], [x, y, z]: readonly number[]): number[] =>
@@ -27,8 +27,6 @@ const SURFACE: Record<number, number> = {
 const PAST = 40;
 /** Room between the last place to walk and the edge of the map. */
 const MARGIN = 10;
-/** Enemies on levels that came without any. */
-const [GUARDS, KEEP_AWAY, APART] = [20, 45, 18];
 /** People further above a floor than this stay out. */
 const DROP = 15;
 /** Water deeper than this is no place to stand and wait. */
@@ -261,9 +259,6 @@ export function convertLevel(source: GameLevel, mission: Mission, around: Surrou
   return { level, shift, trees, bushes: bushes.map((b) => b.source) };
 }
 
-const round = (v: number) => Math.round(v * 100) / 100;
-const tidy = ({ x, y, z }: Spot): Spot => ({ x: round(x), y: round(y), z: round(z) });
-const flat = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 const mean = <T>(list: readonly T[], of: (v: T) => number) => list.reduce((sum, v) => sum + of(v), 0) / list.length;
 
 /** Floors in the area where a squad starts. */
@@ -287,30 +282,4 @@ function withRoom(spots: readonly Spot[], from: Spawn, size: number): Spawn & Sp
   const best = (roomy.length > 0 ? roomy : spots).reduce((a, b) => (flat(b, from) > flat(a, from) ? b : a));
   // Look back over the level.
   return { ...tidy(best), yaw: size > 0 ? Math.atan2(best.x - from.x, best.z - from.z) : 0 };
-}
-
-/** Spread enemies over a level that came without any. The same ones every time. */
-function scatter(spots: readonly Spot[], start: Spot): Guard[] {
-  const out: Guard[] = [];
-  // Steps through the list in an order that looks random.
-  const step = 7919;
-  for (let i = 0; i < spots.length && out.length < GUARDS; i++) {
-    const p = spots[(i * step) % spots.length];
-    if (flat(p, start) < KEEP_AWAY || out.some((o) => flat(o, p) < APART)) continue;
-    out.push({ ...tidy(p), yaw: Math.atan2(p.x - start.x, p.z - start.z) });
-  }
-  return out;
-}
-
-/** Up to twelve places around the start where waves of enemies arrive. */
-function wavesFrom(spots: readonly Spot[], start: Spot): WaveEntry[] {
-  const best = new Map<number, Spot>();
-  for (const p of spots) {
-    const d = flat(p, start);
-    if (d < 60 || d > 130) continue;
-    const way = Math.floor(((Math.atan2(p.x - start.x, p.z - start.z) + Math.PI) / (Math.PI * 2)) * 12);
-    const known = best.get(way);
-    if (!known || flat(known, start) < d) best.set(way, p);
-  }
-  return [...best.values()].map((p) => ({ ...tidy(p), by: "foot" }));
 }

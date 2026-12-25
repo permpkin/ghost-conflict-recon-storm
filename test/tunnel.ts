@@ -1,7 +1,7 @@
 import { Level, type LevelInfo, Part } from "../shared/level";
 import type { Spawn } from "../shared/map";
 import { surfaceId } from "../shared/surface";
-import { CELL, packWalk, Reach } from "../tools/ghost-recon/walk";
+import { CELL, packWalk, Reach } from "../shared/level-walk";
 
 type Corner = [x: number, y: number, z: number];
 
