@@ -166,9 +166,9 @@ export class Connection {
 
   private receive(m: ServerMessage): void {
     if (this.waiting) {
-      // Only the newest state counts.
+      // Each snapshot builds on the ones before it, but only lasting damage still matters from what happened meanwhile.
       const last = this.waiting.at(-1);
-      if (m.t === "snap" && last?.t === "snap") this.waiting.pop();
+      if (last?.t === "snap" && last.e) last.e = last.e.filter((e) => e.k === "break" || e.k === "dig");
       this.waiting.push(m);
       return;
     }
