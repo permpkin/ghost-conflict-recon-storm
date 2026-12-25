@@ -72,6 +72,8 @@ each expansion under "Desert Siege" and "Island Thunder". The training ground is
 With `npm start`, open "3D level editor" under the map menu, or `/level-editor.html`. It makes levels from scratch and edits
 copies of the converted ones, polygon by polygon. The map editor stays separate.
 
+- **Starting:** "New" offers an empty level, or a copy of a Ghost Recon level or one of your own, which stays as it is. "Open"
+  goes on with one of your own.
 - **Choosing:** points, sides or polygons (1, 2, 3). Shift-click adds, dragging draws a box, L adds the rest of a flat surface.
 - **Changing:** drag the handles to move (G), turn (R) or scale (S), or type X, Y and Z. Cut across a polygon (C), split it into
   pieces (K), pull it out (E), join (J), copy (Ctrl+D), delete (X). "Soft reach" pulls nearby points along, for hills.

@@ -837,12 +837,22 @@ function openBlank(): void {
   history.replaceState(null, "", location.pathname);
 }
 
-async function openLevel(from: string): Promise<void> {
+const renamed = (name: string, end: string): string => `${name.slice(0, MAX_NAME - end.length)}${end}`;
+
+/** A converted level always opens as a copy, your own only when asked. */
+async function openLevel(from: string, asCopy = false): Promise<void> {
   say("Opening the level…");
   if (isMadeId(from)) {
     const { level, source } = parseMade(await fetchMade(from));
     const { info } = parseLevel(from, level);
-    openSource(source, info, source.base === null ? null : await loadLevelModel(source.base), { id: from, before: level });
+    const model = source.base === null ? null : await loadLevelModel(source.base);
+    if (asCopy) {
+      openSource(source, { ...info, name: renamed(info.name, " copy") }, model, { id: null, before: level });
+      history.replaceState(null, "", location.pathname);
+      say(`Opened a copy of “${info.name}”`);
+      return;
+    }
+    openSource(source, info, model, { id: from, before: level });
     history.replaceState(null, "", `?${new URLSearchParams({ level: from })}`);
     say(`Opened “${info.name}”`);
     return;
@@ -856,7 +866,7 @@ async function openLevel(from: string): Promise<void> {
   }));
   const source = importLevel(level, drawn);
   for (const { geometry } of model.pieces) geometry.dispose();
-  const info = { ...level.info, name: `${level.info.name.slice(0, MAX_NAME - 7)} edited` };
+  const info = { ...level.info, name: renamed(level.info.name, " edited") };
   openSource(source, info, model, { id: null, before: bytes });
   history.replaceState(null, "", location.pathname);
   say(`Opened a copy of “${level.info.name}”`);
@@ -941,10 +951,8 @@ find("play").addEventListener("click", async () => {
 });
 find("undo").addEventListener("click", () => mesh.undo());
 find("redo").addEventListener("click", () => mesh.redo());
-find("new").addEventListener("click", () => {
-  if (mayLeave()) openBlank();
-});
-find("open").addEventListener("click", () => void showLibrary());
+find("new").addEventListener("click", () => void showLibrary(true));
+find("open").addEventListener("click", () => void showLibrary(false));
 find<HTMLInputElement>("level-name").addEventListener("change", (e) => {
   const input = e.target as HTMLInputElement;
   const name = input.value.replace(/\s+/g, " ").trim().slice(0, MAX_NAME) || mesh.extra.info.name;
@@ -968,24 +976,38 @@ function mayLeave(): boolean {
   return false;
 }
 
-async function showLibrary(): Promise<void> {
+/** The levels to open, or for a new level, those to start from. */
+async function showLibrary(asNew: boolean): Promise<void> {
   if (!mayLeave()) return;
   const dialog = find<HTMLDialogElement>("library");
   const list = dialog.querySelector("ul")!;
   const note = find("library-note");
-  const entry = (name: string, detail: string, from: string) => {
+  const choice = (name: string, detail: string, run: () => void) => {
     const b = makeButton(name, () => {
       dialog.close();
-      void during("Opening the level…", () => openLevel(from));
+      run();
     });
-    b.append(make("small", "", detail));
+    if (detail) b.append(make("small", "", detail));
     return make("li", "", b);
   };
+  const entry = (name: string, detail: string, from: string) =>
+    choice(name, detail, () => void during("Opening the level…", () => openLevel(from, asNew)));
+  find("library-title").textContent = asNew ? "Start a new level" : "Open a level";
   list.replaceChildren();
+  if (asNew) list.append(choice("Empty level", "Flat ground to build on", () => {
+    openBlank();
+    say("Started an empty level");
+  }));
   note.textContent = "Loading levels…";
   dialog.showModal();
   try {
     const [made, converted] = await Promise.all([listMade(), listConverted()]);
+    if (asNew) {
+      const groups = Map.groupBy([...converted, ...made.map(({ id, name }) => ({ id, name, game: "My levels" }))], (l) => l.game ?? "Ghost Recon");
+      for (const [game, levels] of groups) list.append(make("li", "", make("h3", "", `Copy from ${game}`)), ...levels.map((l) => entry(l.name, "", l.id)));
+      note.textContent = converted.length > 0 ? "" : "Ghost Recon levels show here after npm run convert.";
+      return;
+    }
     list.append(
       ...made.map((m) => {
         const li = entry(m.name, `Yours. Changed ${new Date(m.updated).toLocaleString()}`, m.id);
