@@ -202,7 +202,7 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
       expect(p.roster.filter((r) => r.team === 0)).toHaveLength(12);
       expect(p.latest!.s).toHaveLength(p.roster.length);
     }
-    expect(a.players.map((p) => p.squad)).toEqual([0, 1, 2]);
+    expect([a, b, c].map((c) => a.players.find((p) => p.id === c.you)?.squad)).toEqual([0, 1, 2]);
   });
 
   it("disconnects malformed and flooding clients", async () => {
