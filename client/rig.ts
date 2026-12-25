@@ -6,7 +6,7 @@ import { BODY_MODELS, ENEMY_GUN_MODELS, GUN_MODELS } from "./model-list";
 import { type OriginalSoldier, originalSoldier, originalWeapon } from "./originals";
 import type { CamoName } from "./textures";
 import { camoTexture } from "./textures";
-import { makeStump, tearGeometry, woundMaterial } from "./tear";
+import { LIMB_REACH, makeStump, tearGeometry, WAIST_REACH, woundMaterial } from "./tear";
 import type { Tear } from "./wounds";
 
 /** Parents always come before their children. Bones point down -Y and face -Z at rest. */
@@ -205,6 +205,10 @@ function squadKit(b: BodyBuilder, kit: Kit): void {
     // Ragged cloak and hood break up the outline.
     const [cloak, light, dark] = kit.cloth === "desert" || kit.cloth === "red" ? [0xc9bd96, 0xb5a67c, 0x8b7c57] : [0xd6d6d0, 0xbcbcb6, 0x92928c];
     b.dome("head", [0, 0.13, 0.02], [0.31, 0.34, 0.33], cloak, CAMO, 0.62);
+    // The face in the shade of the hood.
+    b.box("head", [0, 0.105, -0.115], [0.19, 0.12, 0.08], 0x1b1a17, PLAIN);
+    b.box("head", [0, 0.11, -0.13], [0.14, 0.07, 0.06], TONE[kit.tone], PLAIN);
+    b.box("head", [0, 0.1, -0.155], [0.03, 0.04, 0.03], TONE[kit.tone], PLAIN);
     b.tube("chest", [0, 0.17, 0.05], [0.54, 0.36, 0.4], 1.1, cloak);
     for (let i = 0; i < 13; i++) {
       const a = (i / 13) * Math.PI + Math.PI;
@@ -423,6 +427,7 @@ export function createRig(kit: Kit): Rig {
         carriers.map((b) => pieceOf(b.name as BoneName)),
         new Map(joints.map((n) => [pieceOf(n), pieceOf(BONES[n].parent)])),
         lostPieces,
+        (joint) => (BONE_NAMES[joint] === "belly" ? WAIST_REACH : LIMB_REACH),
       );
       mesh.geometry = geometry;
       mesh.material = [...skins, woundMaterial];

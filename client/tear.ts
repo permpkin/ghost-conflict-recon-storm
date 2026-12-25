@@ -14,7 +14,9 @@ export interface Cut {
 }
 
 /** Cloth can hang far from the joint it moves with. It is cut there too, but there is no flesh to show. In metres. */
-const CLOTH = 0.24;
+export const LIMB_REACH = 0.24;
+/** A waist is wider than any limb. */
+export const WAIST_REACH = 0.38;
 
 interface Edge {
   a: number;
@@ -35,6 +37,8 @@ export function tearGeometry(
   pieceOf: readonly number[],
   hungFrom: ReadonlyMap<number, number>,
   gone: ReadonlySet<number>,
+  /** How far from its middle a wound can reach, for each piece that came off. */
+  reachOf: (joint: number) => number = () => LIMB_REACH,
 ): { geometry: THREE.BufferGeometry; cuts: Cut[] } {
   const { skinIndex, skinWeight, position } = source.attributes;
   const corners = source.index?.array ?? Array.from({ length: position.count }, (_, i) => i);
@@ -114,7 +118,8 @@ export function tearGeometry(
   for (const { joint, piece, edges: rim } of rims.values()) {
     const all = rim.map(({ a }) => place(a));
     const rough = new THREE.Vector3(...(["x", "y", "z"] as const).map((axis) => middleOf(all.map((p) => p[axis]))));
-    const near = rim.filter(({ a, b }) => place(a).distanceTo(rough) < CLOTH && place(b).distanceTo(rough) < CLOTH);
+    const reach = reachOf(joint);
+    const near = rim.filter(({ a, b }) => place(a).distanceTo(rough) < reach && place(b).distanceTo(rough) < reach);
     if (near.length < 3) continue;
     const centre = near.reduce((sum, { a }) => sum.add(place(a)), new THREE.Vector3()).divideScalar(near.length);
     const radius = near.reduce((sum, { a }) => sum + place(a).distanceTo(centre), 0) / near.length;
