@@ -348,6 +348,48 @@ function radioGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
+/** What tells apart the models that share an original body. */
+function extras(kit: Kit): THREE.SkinnedMesh | null {
+  if (kit.model !== "recon" && kit.model !== "breacher") return null;
+  const key = `extras:${kit.model}:${kit.cloth}`;
+  let geometry = geometries.get(key);
+  if (!geometry) {
+    const b = new BodyBuilder();
+    const { web } = GEAR[kit.cloth];
+    if (kit.model === "recon") lightGear(b, web);
+    else armour(b, web);
+    geometries.set(key, (geometry = mergeGeometries(b.parts[PLAIN])));
+  }
+  return new THREE.SkinnedMesh(geometry, plainMaterial);
+}
+
+// Sized to fit the original bodies: their necks are further forward than ours, and their backs flatter.
+
+/** A scarf, a bedroll across the shoulders and a pouch on the thigh. */
+function lightGear(b: BodyBuilder, web: number): void {
+  const scarf = 0x8d8262;
+  b.tube("chest", [0, 0.28, -0.04], [0.23, 0.09, 0.25], 1.2, scarf, PLAIN);
+  b.box("chest", [0.05, 0.17, -0.16], [0.09, 0.17, 0.06], scarf, PLAIN);
+  b.box("chest", [0, 0.21, 0.135], [0.42, 0.13, 0.13], 0x5d5a45, PLAIN);
+  for (const x of [-0.13, 0.13]) b.box("chest", [x, 0.21, 0.135], [0.03, 0.14, 0.14], web, PLAIN);
+  b.box("legR", [0.13, -0.2, 0], [0.06, 0.17, 0.14], web, PLAIN);
+}
+
+/** Plates in front, behind, and on the upper arms and thighs, held by straps, and a collar. */
+function armour(b: BodyBuilder, web: number): void {
+  const plate = 0x2a2d31;
+  b.tube("chest", [0, 0.28, -0.04], [0.24, 0.08, 0.25], 1.2, plate, PLAIN);
+  b.box("chest", [0, 0.1, -0.17], [0.31, 0.24, 0.08], plate, PLAIN);
+  b.box("chest", [0, 0.12, 0.125], [0.31, 0.28, 0.09], plate, PLAIN);
+  for (const x of [-0.12, 0.12]) b.box("chest", [x, 0.25, -0.02], [0.05, 0.08, 0.28], web, PLAIN);
+  for (const x of [-0.1, 0, 0.1]) b.box("chest", [x, 0.03, -0.235], [0.075, 0.13, 0.06], web, PLAIN);
+  for (const s of ["R", "L"] as const) {
+    const out = s === "R" ? 1 : -1;
+    b.box(`arm${s}`, [out * 0.05, -0.1, 0], [0.11, 0.19, 0.19], plate, PLAIN);
+    b.box(`leg${s}`, [out * 0.01, -0.22, -0.125], [0.17, 0.24, 0.05], plate, PLAIN);
+  }
+}
+
 const bandMaterials = new Map<number, THREE.Material>();
 /** A band around each upper arm. */
 function armbands(color: number): THREE.SkinnedMesh {
@@ -372,22 +414,21 @@ export function createRig(kit: Kit): Rig {
     const parent = BONES[n].parent;
     if (parent) bones[parent].add(bone);
   }
-  const names = kit.side === "hostile" ? [kit.role] : BODY_MODELS[kit.model];
-  const original = originalSoldier(names.map((n) => `${kit.side}:${n}`), kit.camo);
+  const original = originalSoldier(`${kit.side}:${kit.side === "hostile" ? kit.role : BODY_MODELS[kit.model]}`, kit.camo);
   const mesh = original ? new THREE.SkinnedMesh(original.geometry, original.materials) : placeholder(kit);
   mesh.add(bones.hips);
   mesh.updateMatrixWorld(true);
   const plain = () => new THREE.Skeleton(BONE_NAMES.map((n) => bones[n]));
   mesh.bind(original ? originalSkeleton(original, bones) : plain(), new THREE.Matrix4());
-  if (original && kit.radio) {
-    const pack = new THREE.SkinnedMesh(radioGeometry(), plainMaterial);
-    pack.bind(plain(), new THREE.Matrix4());
-    mesh.add(pack);
-  }
-  const bands = kit.band === null ? null : armbands(kit.band);
-  if (bands) {
-    bands.bind(plain(), new THREE.Matrix4());
-    mesh.add(bands);
+  /** Things worn over the body, and their geometry when it is whole. */
+  const worn = [
+    original && kit.radio ? new THREE.SkinnedMesh(radioGeometry(), plainMaterial) : null,
+    original && kit.side !== "hostile" ? extras(kit) : null,
+    kit.band === null ? null : armbands(kit.band),
+  ].filter((m) => m !== null).map((m) => ({ mesh: m, whole: m.geometry }));
+  for (const { mesh: m } of worn) {
+    m.bind(plain(), new THREE.Matrix4());
+    mesh.add(m);
   }
   mesh.traverse((o) => {
     if (o instanceof THREE.Mesh) o.castShadow = o.receiveShadow = true;
@@ -395,16 +436,15 @@ export function createRig(kit: Kit): Rig {
   });
 
   const whole = mesh.geometry;
-  const wholeBands = bands?.geometry;
   const skins = mesh.material as THREE.Material[];
   const stumps: THREE.Mesh[] = [];
   const mend = () => {
     if (mesh.geometry !== whole) mesh.geometry.dispose();
     mesh.geometry = whole;
     mesh.material = skins;
-    if (bands && wholeBands) {
-      if (bands.geometry !== wholeBands) bands.geometry.dispose();
-      bands.geometry = wholeBands;
+    for (const w of worn) {
+      if (w.mesh.geometry !== w.whole) w.mesh.geometry.dispose();
+      w.mesh.geometry = w.whole;
     }
     for (const s of stumps.splice(0)) s.removeFromParent();
   };
@@ -431,10 +471,10 @@ export function createRig(kit: Kit): Rig {
       );
       mesh.geometry = geometry;
       mesh.material = [...skins, woundMaterial];
-      if (bands && wholeBands) {
-        // Cloth has no wound to close, so no piece hangs from another.
-        const pieces = bands.skeleton.bones.map((b) => pieceOf(b.name as BoneName));
-        bands.geometry = tearGeometry(wholeBands, pieces, new Map(), lostPieces).geometry;
+      for (const w of worn) {
+        // Gear has no wound to close, so no piece hangs from another.
+        const pieces = w.mesh.skeleton.bones.map((b) => pieceOf(b.name as BoneName));
+        w.mesh.geometry = tearGeometry(w.whole, pieces, new Map(), lostPieces).geometry;
       }
       const add = (joint: Tear, bone: BoneName, limb: boolean) => {
         if (lost(top(bone))) return;

@@ -130,8 +130,9 @@ of the four soldiers. The browser remembers them.
   magazines and rates of fire come from the server's own copy.
 - **Versus:** Alpha wears blue armbands and Bravo red ones, whatever the camouflage.
 - **With original models,** woodland, desert and jungle are the uniforms of Ghost Recon, Desert Siege and Island Thunder. The
-  other colours are dyed, and faces come with the model. `GUN_MODELS` and `BODY_MODELS` in `client/model-list.ts` say what
-  stands in for a file that wasn't converted.
+  other colours are dyed, and faces come with the model. Recon and Breacher have no body of their own there: they wear gear
+  of ours (`extras()` in `client/rig.ts`) over the rifleman and the demolition man. `GUN_MODELS` in `client/model-list.ts`
+  says what stands in for a gun that wasn't converted.
 
 ## Large matches
 

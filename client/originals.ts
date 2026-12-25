@@ -4,7 +4,7 @@ import type { Theme } from "../shared/level";
 import type { CamoId } from "../shared/loadout";
 import type { GameMap, TreeKind } from "../shared/map";
 import { loadLocalModel, loadLocalPicture } from "./local-files";
-import { CARDS, type Cover, LOOKS, SOLDIERS, type TreeModel, type WeaponModel } from "./model-list";
+import { CARDS, type Cover, LOOKS, type SoldierModel, SOLDIERS, type TreeModel, type WeaponModel } from "./model-list";
 
 /** Models of the original Ghost Recon, for people who converted their own copy with `npm run convert`. */
 
@@ -53,16 +53,15 @@ const WORN: Partial<Record<CamoId, Collection>> = { woodland: usual, desert: the
 /** Light and dark ends of a dye, as shares of red, green and blue. */
 const DYES: Partial<Record<CamoId, readonly [number, number, number]>> = { urban: [0.95, 1, 1.08], snow: [2.3, 2.35, 2.45], black: [0.36, 0.37, 0.4] };
 
-/** The first of these that was converted. */
-export function originalSoldier(names: readonly string[], camo: CamoId): OriginalSoldier | undefined {
-  const from = WORN[camo];
+export function originalSoldier(name: SoldierModel, camo: CamoId): OriginalSoldier | undefined {
   const dye = DYES[camo];
-  for (const name of names) {
-    const found = from ? (from.soldiers.get(name) ?? usual.soldiers.get(name)) : pick((c) => c.soldiers.get(name));
-    if (found) return dye ? { ...found, materials: found.materials.map((m) => dyed(m, camo, dye)) } : found;
-  }
+  // The expansions have paler uniforms, which would wash out.
+  const from = dye ? usual : WORN[camo];
+  const found = from ? (from.soldiers.get(name) ?? usual.soldiers.get(name)) : pick((c) => c.soldiers.get(name));
+  return found && dye ? { ...found, materials: found.materials.map((m) => dyed(m, camo, dye)) } : found;
 }
 
+/** The first of these that was converted. */
 export function originalWeapon(names: readonly WeaponModel[]): OriginalWeapon | undefined {
   for (const name of names) {
     const found = pick((c) => c.weapons.get(name));

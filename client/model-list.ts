@@ -1,5 +1,5 @@
 import type { Theme } from "../shared/level";
-import type { GunId, ModelId } from "../shared/loadout";
+import type { GunId, ModelId, Role } from "../shared/loadout";
 import type { Surface } from "../shared/surface";
 
 /** Original Ghost Recon models and textures the game uses. `npm run convert` packs exactly these, under these names. */
@@ -10,8 +10,6 @@ export const SOLDIERS = {
   "squad:gunner": { body: "ica_us_support", face: "icg_blk_cmo_03" },
   "squad:sniper": { body: "ica_us_sniper", face: "icg_wht_snp_01" },
   "squad:medic": { body: "ica_us_demolition", face: "icg_hsp_cmo_02" },
-  "squad:recon": { body: "ica_us_rifleman_a", face: "icg_wht_cmo_01" },
-  "squad:breacher": { body: "ica_us_demolition_a", face: "icg_hsp_cmo_02" },
   "hostile:assault": { body: "rs_south_ak74", face: "ice_rus_05" },
   "hostile:gunner": { body: "rs_south_pkm", face: "ice_rus_12" },
   "hostile:sniper": { body: "rs_south_svd", face: "ice_rus_20" },
@@ -64,14 +62,14 @@ export const ENEMY_GUN_MODELS: Partial<Record<GunId, readonly WeaponModel[]>> = 
   pistol: ["hostile:pistol"],
 };
 
-/** The same for soldiers, after the side they are on. */
-export const BODY_MODELS: Record<ModelId, readonly string[]> = {
-  rifleman: ["assault"],
-  support: ["gunner"],
-  scout: ["sniper"],
-  medic: ["medic"],
-  recon: ["recon", "assault"],
-  breacher: ["breacher", "gunner"],
+/** The original body for each model. There are only four, so the last two get gear of our own on top. */
+export const BODY_MODELS: Record<ModelId, Role> = {
+  rifleman: "assault",
+  support: "gunner",
+  scout: "sniper",
+  medic: "medic",
+  recon: "assault",
+  breacher: "medic",
 };
 
 /** Trees by kind, each as a level and the name of the tree in it. Palms are only in the expansions. */
@@ -119,8 +117,6 @@ export const LOOKS: Record<Theme, Look> = {
       "squad:gunner": { body: "ica_us_support_desert", face: "icg_blk_cmo_03" },
       "squad:sniper": { body: "ica_us_sniper_desert", face: "icg_wht_snp_01" },
       "squad:medic": { body: "ica_us_demolition_desert", face: "icg_hsp_cmo_02" },
-      "squad:recon": { body: "ica_us_rifleman_a_desert", face: "icg_wht_cmo_01" },
-      "squad:breacher": { body: "ica_us_demolition_a_desert", face: "icg_hsp_cmo_02" },
       "hostile:assault": { body: "reg2", face: "aface1" },
       "hostile:gunner": { body: "regmg", face: "aface10" },
       "hostile:sniper": { body: "reg4", face: "bface24" },
@@ -169,8 +165,6 @@ export const LOOKS: Record<Theme, Look> = {
       "squad:gunner": { body: "ica_us_support_cuba", face: "icg_blk_cmo_03" },
       "squad:sniper": { body: "ica_us_sniper_cuba", face: "icg_wht_snp_01" },
       "squad:medic": { body: "ica_us_demolition_cuba", face: "icg_hsp_cmo_02" },
-      "squad:recon": { body: "ica_us_rifleman_a_cuba", face: "icg_wht_cmo_01" },
-      "squad:breacher": { body: "ica_us_demolition_a_cuba", face: "icg_hsp_cmo_02" },
       "hostile:assault": { body: "cbn_reg_camo", face: "cuban_face_02" },
       "hostile:gunner": { body: "cbn_reg_green", face: "cuban_face_08" },
       "hostile:sniper": { body: "cbn_reg_sniper", face: "cuban_sniper_face_01" },

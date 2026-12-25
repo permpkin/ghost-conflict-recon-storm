@@ -66,3 +66,18 @@ it("armbands go with an arm that is gone, and come back with it", () => {
   rig.mend();
   expect(bands.geometry).toBe(whole);
 });
+
+it("recon and breacher wear gear of their own over an original body, which goes with a lost arm", () => {
+  const gearOf = (model: "rifleman" | "recon" | "breacher") => {
+    const rig = createRig({ ...kit, model, side: "squad", cloth: "desert", band: null });
+    return { rig, gear: rig.mesh.children.filter((c) => c instanceof THREE.SkinnedMesh) as THREE.SkinnedMesh[] };
+  };
+  expect(gearOf("rifleman").gear).toHaveLength(0);
+  expect(gearOf("recon").gear).toHaveLength(1);
+  const { rig, gear } = gearOf("breacher");
+  const faces = gear[0].geometry.index!.count;
+  rig.tear([], ["armL"]);
+  expect(gear[0].geometry.index!.count).toBeLessThan(faces);
+  rig.mend();
+  expect(gear[0].geometry.index!.count).toBe(faces);
+});

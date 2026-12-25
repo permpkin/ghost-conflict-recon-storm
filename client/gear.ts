@@ -133,7 +133,7 @@ export class Gear {
     const outfit = this.outfits[this.role];
     this.tabs.forEach((b, i) => b.setAttribute("aria-pressed", String(SQUAD_ROLES[i] === this.role)));
     // The original's people have faces of their own.
-    const originals = originalSoldier(["squad:assault"], "auto") !== undefined;
+    const originals = originalSoldier("squad:assault", "auto") !== undefined;
     this.fields.replaceChildren(
       ...FIELDS.filter(({ field }) => !(field === "tone" && originals)).map(({ field, title, options }) => {
         const box = make("fieldset", "", make("legend", "", title));
