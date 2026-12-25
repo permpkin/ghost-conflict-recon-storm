@@ -4,7 +4,7 @@ import type { Role } from "../shared/soldier";
 import { type OriginalSoldier, originalSoldier, originalWeapon } from "./originals";
 import type { CamoName } from "./textures";
 import { camoTexture } from "./textures";
-import { makeStump, tearGeometry } from "./tear";
+import { makeStump, tearGeometry, woundMaterial } from "./tear";
 import type { Tear } from "./wounds";
 
 /** Parents always come before their children. Bones point down -Y and face -Z at rest. */
@@ -314,10 +314,12 @@ export function createRig(kit: Kit): Rig {
   });
 
   const whole = mesh.geometry;
+  const skins = mesh.material as THREE.Material[];
   const stumps: THREE.Mesh[] = [];
   const mend = () => {
     if (mesh.geometry !== whole) mesh.geometry.dispose();
     mesh.geometry = whole;
+    mesh.material = skins;
     for (const s of stumps.splice(0)) s.removeFromParent();
   };
   const inverse = new THREE.Quaternion();
@@ -330,14 +332,29 @@ export function createRig(kit: Kit): Rig {
       /** The joint that a bone hangs from after the tearing, or null for the hips. */
       const top = (n: BoneName): BoneName | null => (joints.includes(n) ? n : BONES[n].parent && top(BONES[n].parent));
       const lost = (n: BoneName | null) => (gone as readonly (BoneName | null)[]).includes(n);
-      mesh.geometry = tearGeometry(whole, mesh.skeleton.bones.map((b) => {
-        const joint = top(b.name as BoneName);
-        return lost(joint) ? null : joint ? BONE_NAMES.indexOf(joint) : 0;
-      }));
+      // Pieces go by the number of the bone they start with, and the hips are the first.
+      const pieceOf = (n: BoneName | null) => BONE_NAMES.indexOf((n && top(n)) ?? "hips");
+      const { bones: carriers, boneInverses } = mesh.skeleton;
+      const { geometry, cuts } = tearGeometry(
+        whole,
+        carriers.map((b) => pieceOf(b.name as BoneName)),
+        new Map(joints.map((n) => [pieceOf(n), pieceOf(BONES[n].parent)])),
+        new Set(gone.map((n) => pieceOf(n))),
+      );
+      mesh.geometry = geometry;
+      mesh.material = [...skins, woundMaterial];
       const add = (joint: Tear, bone: BoneName, limb: boolean) => {
         if (lost(top(bone))) return;
         const stump = makeStump(joint, limb);
         if (!limb) stump.position.copy(boneOffset(joint));
+        // Models that bend smoothly are cut a little beside the joint, and wider than ours.
+        const cut = cuts.find((c) => c.joint === pieceOf(joint) && c.piece === pieceOf(bone));
+        if (cut) {
+          const carrier = carriers[cut.bone];
+          stump.position.copy(cut.centre).applyMatrix4(boneInverses[cut.bone]);
+          stump.scale.setScalar(cut.radius * 0.8);
+          if (carrier !== bones[bone]) bone = carrier.name as BoneName;
+        }
         bones[bone].add(stump);
         stumps.push(stump);
       };
