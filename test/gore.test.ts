@@ -41,23 +41,57 @@ describe("tolls", () => {
 });
 
 describe("torn models", () => {
+  /** A closed tube along Y that bends smoothly between two bones. */
+  const tube = () => {
+    const g = new THREE.CylinderGeometry(0.1, 0.1, 1, 8, 6);
+    const { count } = g.attributes.position;
+    const share = (i: number) => Math.min(1, Math.max(0, g.attributes.position.getY(i) + 0.5));
+    g.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(Array.from({ length: count }, () => [0, 1, 0, 0]).flat(), 4));
+    g.setAttribute("skinWeight", new THREE.Float32BufferAttribute(Array.from({ length: count }, (_, i) => [share(i), 1 - share(i), 0, 0]).flat(), 4));
+    return g;
+  };
+  const tear = (gone: number[]) => tearGeometry(tube(), [0, 1], new Map([[1, 0]]), new Set(gone));
+
   it("share no triangle or bone between pieces, and drop what is gone", () => {
-    // A strip along Y that bends smoothly between two bones.
-    const strip = new THREE.PlaneGeometry(1, 4, 1, 4);
-    const { count } = strip.attributes.position;
-    const y = (i: number) => strip.attributes.position.getY(i);
-    strip.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(Array.from({ length: count }, () => [0, 1, 0, 0]).flat(), 4));
-    strip.setAttribute("skinWeight", new THREE.Float32BufferAttribute(Array.from({ length: count }, (_, i) => [(y(i) + 2) / 4, (2 - y(i)) / 4, 0, 0]).flat(), 4));
-    const torn = tearGeometry(strip, [0, 1]);
-    expect(torn.index!.count).toBe(strip.index!.count);
-    const { skinIndex, skinWeight } = torn.attributes;
+    const { geometry } = tear([]);
+    const { skinIndex, skinWeight } = geometry.attributes;
     const bonesOf = (v: number) => [0, 1, 2, 3].filter((k) => skinWeight.getComponent(v, k) > 0).map((k) => skinIndex.getComponent(v, k));
-    for (let i = 0; i < torn.index!.count; i += 3) {
-      expect(new Set([0, 1, 2].flatMap((k) => bonesOf(torn.index!.getX(i + k)))).size).toBe(1);
+    const index = geometry.index!;
+    for (let i = 0; i < index.count; i += 3) {
+      expect(new Set([0, 1, 2].flatMap((k) => bonesOf(index.getX(i + k)))).size).toBe(1);
     }
-    const half = tearGeometry(strip, [0, null]);
-    expect(half.index!.count).toBeGreaterThan(0);
-    expect(half.index!.count).toBeLessThan(strip.index!.count);
+    const half = tear([1]);
+    expect(half.geometry.index!.count).toBeLessThan(index.count);
+    expect([...(half.geometry.attributes.skinWeight.array as Float32Array)].some((w, i) => w > 0 && half.geometry.attributes.skinIndex.array[i] === 1)).toBe(false);
+    expect(half.cuts.map((c) => c.piece)).toEqual([0]);
+  });
+
+  it("are closed where they were cut, with the wound in the middle of the cut", () => {
+    for (const gone of [[], [1]]) {
+      const { geometry, cuts } = tear(gone);
+      const { position, skinIndex } = geometry.attributes;
+      const index = geometry.index!;
+      const seen = new Map<string, number>();
+      const name = (v: number) => [skinIndex.getX(v), ...[position.getX(v), position.getY(v), position.getZ(v)].map((n) => Math.round(n * 1e4))].join();
+      const pieceName = (v: number, piece: number) => name(v).replace(/^\d+/, String(piece));
+      for (let i = 0; i < index.count; i += 3) {
+        const corners = [0, 1, 2].map((k) => index.getX(i + k));
+        const { skinWeight } = geometry.attributes;
+        const piece = [0, 1, 2, 3].map((k) => (skinWeight.getComponent(corners[0], k) > 0 ? skinIndex.getComponent(corners[0], k) : -1)).find((n) => n >= 0)!;
+        corners.forEach((v, k) => {
+          const [a, b] = [pieceName(v, piece), pieceName(corners[(k + 1) % 3], piece)];
+          // Each edge is used once in each direction when nothing is open or inside out.
+          seen.set(`${a}>${b}`, (seen.get(`${a}>${b}`) ?? 0) + 1);
+        });
+      }
+      for (const [edge, n] of seen) expect(seen.get(edge.split(">").reverse().join(">"))).toBe(n);
+      expect(cuts).toHaveLength(2 - gone.length);
+      for (const { centre, radius } of cuts) {
+        expect(Math.hypot(centre.x, centre.z)).toBeLessThan(0.02);
+        expect(radius).toBeGreaterThan(0.08);
+        expect(radius).toBeLessThan(0.15);
+      }
+    }
   });
 });
 
