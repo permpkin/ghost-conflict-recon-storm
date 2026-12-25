@@ -80,6 +80,22 @@ describe("paths with several waypoints", () => {
     expect(distance2d(w.soldiers[2].body, end)).toBeLessThan(2);
   });
 
+  it("counts the waypoints a player passes with that teammate, and tells the browser which are left", () => {
+    const { w, run, order } = setup();
+    const [first, second, end] = [at(-20, 40), at(-20, 10), at(20, 10)];
+    w.setPath(1, 2, [first, second, end]);
+    // Standing at the first of several isn't having got there, so steering doesn't end the order.
+    Object.assign(w.soldiers[2].body, { x: -20, z: 36 });
+    w.switchSoldier(1, 2);
+    expect(w.marksFor(1)).toMatchObject([{ to: [2], ...end, via: [first, second] }]);
+    Object.assign(w.soldiers[2].body, { x: -20, z: 39 });
+    w.soldiers[2].steered = 1000;
+    run(0.1);
+    expect(w.marksFor(1)).toMatchObject([{ to: [2], ...end, via: [second] }]);
+    w.switchSoldier(1, 0);
+    expect(order()).toMatchObject({ kind: "go", ...second, later: [end] });
+  });
+
   it("skips a waypoint that can't be reached", () => {
     const { w, run, order } = setup();
     w.setPath(1, 2, [at(0, 20), at(20, 10)]);

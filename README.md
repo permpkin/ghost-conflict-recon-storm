@@ -246,7 +246,9 @@ draws it. Work in progress is kept in the browser until you save.
   teammate keeps their own marker until their order changes. People only see markers, for 20 seconds.
   Players who go down stay with that soldier, on a "You died" screen, until they switch or are brought back.
   Orders outlast switching soldiers. The one a player leaves goes back to the order they had, or else holds their
-  position, gun or seat. Moving them for half a second ends the old order. AI told to watch one way turns away only for someone nearby who shoots at it.
+  position, gun or seat. Taking over someone on their way to a marker doesn't stop them: they keep walking until
+  the player steers (`client/cover-move.ts`), and set off again once the player leaves. Moving someone who had already
+  arrived for half a second ends their order. AI told to watch one way turns away only for someone nearby who shoots at it.
   Pointed at a mounted gun or a vehicle, it sends them to man it or to take a seat (`client/stations.ts` finds what is
   under the reticle, `shared/world.ts` decides who goes). "Go here!" makes a teammate at the wheel drive there, with
   everyone aboard. Mortar crews shell enemies that anyone on the squad can see.
@@ -254,7 +256,7 @@ draws it. Work in progress is kept in the browser until you save.
   levels, where "Show up to" takes storeys off. The match goes on while it is open. Teammates can be given up to
   `MAX_STOPS` waypoints, which are sent as one list whenever it changes (`path`). `Command.later` holds those still to
   come, and `stepPaths()` in `shared/world.ts` turns to the next one as each is passed. After 12 seconds without getting
-  anywhere it skips one. The marker and the way to watch belong to the last. Only enemies that somebody on the squad has
+  anywhere it skips one. A player who takes over someone on the way runs through the rest (`Mark.via`). The marker and the way to watch belong to the last. Only enemies that somebody on the squad has
   in view are shown.
 - **Lines on the ground:** `client/ground-paths.ts` shows the way each teammate will take. It plans in the browser with
   the same rules as the AI, so it needs nothing from the server.

@@ -220,6 +220,8 @@ export interface Mark {
   x: number;
   y: number;
   z: number;
+  /** Places they still pass on the way there. */
+  via: Vec3[];
   /** Which way to watch from there, or null when nobody said. */
   yaw: number | null;
   /** The gun or vehicle it is on, or null for a place on the ground. */

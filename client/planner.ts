@@ -466,6 +466,10 @@ export class Planner {
     for (const [id, plan] of plans) this.drawPath(id, plan);
     g.globalAlpha = 1;
     this.drawStops(plans);
+    // The player's own soldier, running to cover or carrying on with an order.
+    const own = this.links.mine();
+    const run = own === null || !states[own] ? undefined : this.links.paths().wayOf("me")?.points;
+    if (run && run.length > 1) this.line([states[own!], ...run.slice(1)], YOU, 1.75);
 
     for (const id of this.spotted) {
       const s = states[id];
@@ -505,28 +509,30 @@ export class Planner {
     return { ...plan, stops, dragged: true };
   }
 
-  private drawPath(id: number, { stops, dragged }: Plan & { dragged: boolean }): void {
+  private line(points: readonly { x: number; z: number }[], color: string, width: number, dashed = false): void {
     const { g, window: { px } } = this;
+    g.lineJoin = "round";
+    g.setLineDash(dashed ? [6 * px, 5 * px] : []);
+    g.beginPath();
+    for (const p of points) g.lineTo(p.x, p.z);
+    for (const [style, extra] of [["rgb(0 0 0 / 0.55)", 2.5], [color, 0]] as const) {
+      g.strokeStyle = style;
+      g.lineWidth = (width + extra) * px;
+      g.stroke();
+    }
+    g.setLineDash([]);
+  }
+
+  private drawPath(id: number, { stops, dragged }: Plan & { dragged: boolean }): void {
+    const { g } = this;
     const from = this.states[id];
     if (!from || stops.length === 0) return;
-    const line = (points: readonly { x: number; z: number }[], color: string, dashed: boolean) => {
-      g.beginPath();
-      for (const p of points) g.lineTo(p.x, p.z);
-      g.setLineDash(dashed ? [6 * px, 5 * px] : []);
-      const width = this.picked.has(id) ? 3 : 1.75;
-      for (const [style, extra] of [["rgb(0 0 0 / 0.55)", 2.5], [color, 0]] as const) {
-        g.strokeStyle = style;
-        g.lineWidth = (width + extra) * px;
-        g.stroke();
-      }
-      g.setLineDash([]);
-    };
-    g.lineJoin = "round";
+    const width = this.picked.has(id) ? 3 : 1.75;
     g.globalAlpha = this.picked.has(id) ? 1 : 0.7;
     const way = dragged ? null : this.links.paths().wayOf(pathKey(id));
-    if (!way) return line([from, ...stops], mateColor(id), true);
-    if (way.points.length > 1) line([from, ...way.points.slice(1)], mateColor(id), false);
-    if (way.blockedAt !== null) line([from, ...stops].slice(way.blockedAt), BLOCKED, true);
+    if (!way) return this.line([from, ...stops], mateColor(id), width, true);
+    if (way.points.length > 1) this.line([from, ...way.points.slice(1)], mateColor(id), width);
+    if (way.blockedAt !== null) this.line([from, ...stops].slice(way.blockedAt), BLOCKED, width, true);
   }
 
   /** Numbered waypoints. Ones that teammates share are split between their colors. */

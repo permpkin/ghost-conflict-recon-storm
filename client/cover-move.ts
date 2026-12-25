@@ -22,6 +22,8 @@ const VAULT_AHEAD = 0.35;
 const VAULT_WAIT = 0.7;
 /** Give up when this long goes by without getting anywhere. */
 const PATIENCE = 0.9;
+/** How close to a marker someone walks by themselves. */
+const AT_MARKER = 1;
 export const COVER_COLOR = "#ffa23e";
 
 const INTERRUPTS = Button.Aim | Button.Fire | Button.Throw | Button.Use;
@@ -32,12 +34,14 @@ interface Offer {
 }
 
 interface Run {
-  spot: CoverSpot;
+  spot: Point;
+  /** The cover to lock to at the end, or null when just walking to a marker. */
+  cover: CoverSpot | null;
   path: Waypoint[];
   checkAt: number;
-  /** What the player was holding when it started. Only something new interrupts. */
+  /** What the player was holding when it started. Only something new interrupts. Null until the first input. */
   held: number;
-  keys: string;
+  keys: string | null;
   still: number;
   last: Point;
 }
@@ -47,6 +51,8 @@ export class CoverMove {
   /** Where pressing the key would lead. */
   offer: Offer | null = null;
   run: Run | null = null;
+  /** The places that the soldier just taken over was being sent to. */
+  private goals: readonly Point[] = [];
   /** Whether pressing the key would vault over something ahead. */
   vault = false;
   /** Seconds left to get close enough for a vault that was asked for. */
@@ -76,8 +82,9 @@ export class CoverMove {
     this.nav.refresh(area);
   }
 
-  /** Start over for another soldier, who may be in cover already. */
-  reset(body: Body | null): void {
+  /** Start over for another soldier, who may be in cover already, or on their way through `goals`. */
+  reset(body: Body | null, goals: readonly Point[]): void {
+    this.goals = goals;
     this.offer = this.run = null;
     this.locked = this.wanted = body !== null && body.cover !== Cover.None;
     this.pulling = this.turn = this.hop = 0;
@@ -89,13 +96,32 @@ export class CoverMove {
     this.clock += dt;
     const facing = this.run && body ? angleDelta(sight ? Math.atan2(-sight.dir.x, -sight.dir.z) : body.yaw, body.yaw) : 0;
     this.turn += angleDelta(this.turn, facing) * (1 - Math.exp(-14 * dt));
+    if (body && this.goals.length > 0) this.carryOn(body, this.goals, around);
+    this.goals = [];
     if (!body || !sight || body.knock > 0 || body.dive !== Dive.None) {
       this.offer = null;
     } else if (!this.run && this.clock >= this.lookAt) {
       this.lookAt = this.clock + LOOK_EVERY;
       this.pick(body, sight, around);
     }
-    this.marker.show(this.run?.spot ?? this.offer?.spot ?? null, this.run !== null);
+    this.marker.show(this.run ? this.run.cover : (this.offer?.spot ?? null), this.run !== null);
+  }
+
+  /** Taking over someone on the move doesn't stop them. The player can still steer them away. */
+  private carryOn(body: Body, goals: readonly Point[], { cars, guns }: { cars: readonly Traffic[]; guns: readonly Point[] }): void {
+    closeForWalkers(this.nav, cars, guns);
+    const path: Waypoint[] = [];
+    let spot: Point | null = null;
+    for (const goal of goals) {
+      const leg = this.nav.findPath(spot ?? body, goal);
+      // The AI skips places it can't get to as well.
+      if (!leg) continue;
+      path.push(...leg);
+      spot = goal;
+    }
+    if (!spot) return;
+    this.run = { spot, cover: null, path, checkAt: this.clock + CHECK_EVERY, held: INTERRUPTS, keys: null, still: 0, last: { x: Infinity, z: 0 } };
+    this.wanted = false;
   }
 
   private pick(body: Body, sight: { from: Vec3; dir: Vec3 }, { cars, guns, covers }: { cars: readonly Traffic[]; guns: readonly Point[]; covers: readonly CoverSolid[] }): void {
@@ -126,7 +152,7 @@ export class CoverMove {
     } else if (this.offer) {
       const { spot, path } = this.offer;
       this.run = {
-        spot, path: [...path], checkAt: this.clock + CHECK_EVERY, held: input.buttons & INTERRUPTS,
+        spot, cover: spot, path: [...path], checkAt: this.clock + CHECK_EVERY, held: input.buttons & INTERRUPTS,
         keys: `${input.mx},${input.mz}`, still: 0, last: { x: Infinity, z: 0 },
       };
       this.offer = null;
@@ -192,6 +218,7 @@ export class CoverMove {
 
   private interrupted(run: Run, raw: Input, body: Body, covers: readonly CoverSolid[]): boolean {
     const keys = `${raw.mx},${raw.mz}`;
+    run.keys ??= keys;
     if (keys !== run.keys) {
       if (raw.mx !== 0 || raw.mz !== 0) return true;
       run.keys = keys;
@@ -200,13 +227,17 @@ export class CoverMove {
     if (pressed & ~run.held) return true;
     run.held &= pressed;
     if (body.dive === Dive.Vault) return false;
-    if (body.knock > 0 || raw.stance === Stance.Prone) return true;
+    if (raw.stance === Stance.Prone) return true;
+    // Someone knocked over on the way to a marker gets up and walks on.
+    if (body.knock > 0) return run.cover !== null;
     run.still = distance2d(body, run.last) > 0.25 ? 0 : run.still + DT;
     if (run.still === 0) run.last = { x: body.x, z: body.z };
     if (run.still > PATIENCE) return true;
+    // The way may pass by its own end before that.
+    if (!run.cover) return run.path.length <= 1 && distance2d(body, run.spot) < AT_MARKER;
     if (this.clock < run.checkAt) return false;
     run.checkAt = this.clock + CHECK_EVERY;
-    const { nx, nz } = run.spot;
+    const { nx, nz } = run.cover;
     const back = { x: run.spot.x - nx * 2, z: run.spot.z - nz * 2 };
     const now = coverSpot(this.map, run.spot, back, 1, covers);
     return !now || distance2d(now, run.spot) > 0.7;
@@ -218,11 +249,11 @@ export class CoverMove {
     const next: Waypoint = run.path[0] ?? run.spot;
     const yaw = headingTo(body, next);
     // Don't grab something else that is closer on the way.
-    const close = run.path.length <= 1 && gap < GRAB && !next.over && catches(this.map, body, run.spot, covers);
+    const close = run.cover !== null && run.path.length <= 1 && gap < GRAB && !next.over && catches(this.map, body, run.cover, covers);
     if (close) this.wanted = true;
     const kept = raw.buttons & (Button.LeftShoulder | Button.Sidearm | Button.Reload);
     return {
-      ...raw, yaw, pitch: 0, mx: 0, mz: close ? clamp(gap / 0.4, 0.2, 1) : 1, stance: Stance.Stand,
+      ...raw, yaw, pitch: 0, mx: 0, mz: close ? clamp(gap / 0.4, 0.2, 1) : 1, stance: run.cover ? Stance.Stand : raw.stance,
       buttons: kept | (close ? Button.Cover : Button.Sprint) | (next.over ? Button.Vault : 0),
     };
   }

@@ -316,7 +316,8 @@ describe("squads", () => {
     w.setOrder(1, "follow", 1);
     w.switchSoldier(1, 3);
     w.step();
-    expect(marks()).toEqual([[22, [2]]]);
+    // Soldier 3 was still on the way, so the player taking over doesn't end that.
+    expect(marks()).toEqual([[18, [3]], [22, [2]]]);
     // One marker for everyone, which those with newer orders drop out of.
     w.placeMark(1, { x: 5, y: 5, z: 50 }, null);
     expect(marks()).toEqual([[5, [0, 1, 2]]]);
