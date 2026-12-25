@@ -8,6 +8,7 @@ import { dropPassed, type Nav, navFor, type Point, type Waypoint } from "../shar
 import type { Area } from "../shared/scenery";
 import { type Body, Button, DT, has, type Input, isSprinting, moveDirection, Stance } from "../shared/soldier";
 import { findVault, VAULT_REACH } from "../shared/vault";
+import { markPaint, SpotRing } from "./spot-ring";
 
 /** How far away cover can be picked with the reticle, and the longest way there. */
 const RANGE = 24;
@@ -66,15 +67,18 @@ export class CoverMove {
   private lookAt = 0;
   private turn = 0;
   private readonly nav: Nav;
-  private readonly marker = new Marker();
+  private readonly marker: Marker;
 
   constructor(
     scene: THREE.Scene,
     private readonly map: GameMap,
     /** Told when cover is left behind, with the stance that suits the moment. */
+    /** Where the camera is. */
+    private readonly eye: THREE.Vector3,
     private readonly onLeave: (low: boolean) => void,
   ) {
     this.nav = navFor(map, undefined, undefined, true);
+    this.marker = new Marker(map);
     scene.add(this.marker.group);
   }
 
@@ -104,7 +108,7 @@ export class CoverMove {
       this.lookAt = this.clock + LOOK_EVERY;
       this.pick(body, sight, around);
     }
-    this.marker.show(this.run ? this.run.cover : (this.offer?.spot ?? null), this.run !== null);
+    this.marker.show(this.run ? this.run.cover : (this.offer?.spot ?? null), this.eye, this.run !== null);
   }
 
   /** Taking over someone on the move doesn't stop them. The player can still steer them away. */
@@ -268,33 +272,27 @@ function lengthOf(from: Point, path: readonly Point[]): number {
   return total;
 }
 
-/** A bracket standing against the cover, with the spot to stand on in front of it. */
+/** A thin line against the cover, with the spot to stand on in front of it. */
 class Marker {
   readonly group = new THREE.Group();
-  private readonly material = new THREE.MeshBasicMaterial({
-    color: COVER_COLOR, transparent: true, side: THREE.DoubleSide, fog: false, depthWrite: false,
-    polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8,
-  });
-  private readonly panel: THREE.Mesh;
+  private readonly material = markPaint();
+  private readonly ring: SpotRing;
+  private readonly bar = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.035), this.material);
 
-  constructor() {
-    const frame = new THREE.Shape([[-0.42, 0], [0.42, 0], [0.42, 0.62], [0, 0.86], [-0.42, 0.62]].map(([x, y]) => new THREE.Vector2(x, y)));
-    frame.holes.push(new THREE.Path([[-0.34, 0.08], [-0.34, 0.57], [0, 0.765], [0.34, 0.57], [0.34, 0.08]].map(([x, y]) => new THREE.Vector2(x, y))));
-    this.panel = new THREE.Mesh(new THREE.ShapeGeometry(frame), this.material);
-    const pad = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.38, 28).rotateX(-Math.PI / 2), this.material);
-    pad.position.y = 0.06;
-    this.group.add(this.panel, pad);
+  constructor(map: GameMap) {
+    this.ring = new SpotRing(map, this.material);
+    this.material.color.set(COVER_COLOR);
+    this.group.add(this.ring.group, this.bar);
     this.group.visible = false;
   }
 
-  show(spot: CoverSpot | null, chosen: boolean): void {
+  show(spot: CoverSpot | null, eye: THREE.Vector3, chosen: boolean): void {
     this.group.visible = spot !== null;
     if (!spot) return;
-    this.group.position.set(spot.x, spot.y, spot.z);
-    this.group.rotation.y = Math.atan2(-spot.nx, -spot.nz);
-    // Just in front of the surface. Behind low things it shrinks to fit.
-    this.panel.position.set(0, 0.06, -0.21);
-    this.panel.scale.setScalar(Math.min(1, spot.top / 0.95));
+    this.ring.show(spot, eye, null, chosen);
+    // Just in front of the surface, below the edge of low things.
+    this.bar.position.set(spot.x + spot.nx * 0.21, spot.y + Math.min(0.85, spot.top * 0.85), spot.z + spot.nz * 0.21);
+    this.bar.rotation.y = Math.atan2(-spot.nx, -spot.nz);
     this.material.opacity = chosen ? 1 : 0.7;
   }
 }

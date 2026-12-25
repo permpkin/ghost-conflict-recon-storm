@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { type GameMap, raycastWorld, standingHeight } from "../shared/map";
 import { distance2d, pointAlong, type Vec3 } from "../shared/math";
 import { type Mark, MOODS, type Order, ORDERS, type Station } from "../shared/protocol";
@@ -8,6 +7,7 @@ import type { GroundPaths } from "./ground-paths";
 import { type LabelBox, stackLabel } from "./label-stack";
 import type { Connection } from "./net";
 import type { SoldierState } from "./soldier-view";
+import { markPaint, SpotRing } from "./spot-ring";
 import { instruction, isManned, lobs, type Offer, offerInSight, placeOf, type Surroundings } from "./stations";
 import type { CarState } from "./vehicle-view";
 
@@ -88,7 +88,7 @@ export class SquadOrders {
     this.pressedAt = null;
     this.drafts.clear();
     this.known.clear();
-    for (const pin of this.pins.values()) this.scene.remove(pin.group);
+    for (const pin of this.pins.values()) this.scene.remove(pin.ring.group);
     this.pins.clear();
     this.tags.show([]);
   }
@@ -245,20 +245,20 @@ export class SquadOrders {
       live.add(key);
       let pin = this.pins.get(key);
       if (!pin) {
-        pin = new Pin();
+        pin = new Pin(this.links.map);
         this.pins.set(key, pin);
-        this.scene.add(pin.group);
+        this.scene.add(pin.ring.group);
       }
       // A marker for one teammate takes their color. Shared ones keep the squad color.
-      pin.show(at, kind, yaw, station?.kind !== "ride", names.length === 1 ? names[0].color : undefined);
-      const metres = Math.round(camera.position.distanceTo(pin.group.position));
-      tags.push({ key, at: { x: at.x, y: at.y + 1.75, z: at.z }, names, text: station ? instruction(station, this.around) : text, note: hint ?? `${metres} m`, kind });
+      pin.show(at, camera.position, kind, yaw, station?.kind !== "ride", names.length === 1 ? names[0].color : undefined);
+      const metres = Math.round(camera.position.distanceTo(pin.ring.group.position));
+      tags.push({ key, at: { x: at.x, y: at.y + (station ? 1.75 : 0.35), z: at.z }, names, text: station ? instruction(station, this.around) : text, note: hint ?? `${metres} m`, kind });
     };
     for (const mark of net.marks) this.showMark(mark, net.you, place);
     this.drawPaths(net, states);
     for (const [key, pin] of this.pins) {
       if (live.has(key)) continue;
-      this.scene.remove(pin.group);
+      this.scene.remove(pin.ring.group);
       this.pins.delete(key);
     }
     this.tags.show(tags, camera);
@@ -410,46 +410,19 @@ interface Name {
   color?: string;
 }
 
-/** An arrow at chest height, solid so that it reads from any side. */
-function arrow(): THREE.BufferGeometry {
-  const shaft = new THREE.CylinderGeometry(0.05, 0.05, 0.9, 6).translate(0, 0.45, 0);
-  const point = new THREE.ConeGeometry(0.19, 0.5, 8).translate(0, 1.15, 0);
-  return mergeGeometries([shaft, point]).rotateX(-Math.PI / 2).translate(0, 1.05, 0);
-}
-
 class Pin {
-  private static readonly ring = new THREE.RingGeometry(0.5, 0.64, 28).rotateX(-Math.PI / 2);
-  private static readonly pole = new THREE.CylinderGeometry(0.025, 0.025, 1.6, 5).translate(0, 0.8, 0);
-  private static readonly pointer = arrow();
   private static readonly colors = { sent: "#74e0a4", alert: "#e8c530" };
-  readonly group = new THREE.Group();
+  private readonly material = markPaint();
+  readonly ring: SpotRing;
 
-  private readonly material = new THREE.MeshBasicMaterial({
-    transparent: true,
-    opacity: 0.95,
-    side: THREE.DoubleSide,
-    fog: false,
-    // Slopes would otherwise swallow part of the ring.
-    polygonOffset: true,
-    polygonOffsetFactor: -8,
-    polygonOffsetUnits: -8,
-  });
-
-  /** Points along -Z at rest, like a soldier. */
-  private readonly arrow = new THREE.Mesh(Pin.pointer, this.material);
-
-  private readonly ring = new THREE.Mesh(Pin.ring, this.material);
-
-  constructor() {
-    this.group.add(this.ring, new THREE.Mesh(Pin.pole, this.material), this.arrow);
+  constructor(map: GameMap) {
+    this.ring = new SpotRing(map, this.material);
   }
 
-  show(p: Vec3, kind: Kind, yaw: number | null, onGround: boolean, color: string = Pin.colors[kind]): void {
+  show(p: Vec3, eye: THREE.Vector3, kind: Kind, yaw: number | null, onGround: boolean, color: string = Pin.colors[kind]): void {
     this.material.color.set(color);
-    this.ring.visible = onGround;
-    this.arrow.visible = yaw !== null;
-    this.arrow.rotation.y = yaw ?? 0;
-    this.group.position.set(p.x, p.y + 0.06, p.z);
+    this.ring.group.visible = onGround;
+    this.ring.show(p, eye, yaw);
   }
 }
 

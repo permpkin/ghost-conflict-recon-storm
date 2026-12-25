@@ -205,7 +205,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
   });
   const effects = new Effects(scene);
   const paths = new GroundPaths(scene, map);
-  const cover = new CoverMove(scene, map, (low) => (controls.stance = low ? Stance.Crouch : Stance.Stand));
+  const cover = new CoverMove(scene, map, camera.position, (low) => (controls.stance = low ? Stance.Crouch : Stance.Stand));
   const gore = new Gore(scene, map, sceneryView.physics, sceneryView.debris, (at) => {
     const { distance, pan } = heardAt(at);
     sound.splat(distance, pan);

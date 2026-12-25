@@ -46,9 +46,10 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 .tag { position: absolute; left: 0; top: 0; text-align: center; white-space: nowrap; font-size: 13px; color: var(--order); }
 .tag::after { content: ""; display: block; width: 0; margin: 3px auto 0; border: 6px solid transparent; border-top-color: currentColor; border-bottom: 0; }
 .tag b { font-weight: 600; }
-.tag.mark { font-size: 15px; font-weight: 600; line-height: 1.15; }
+.tag.mark { font-size: 13px; font-weight: 500; line-height: 1.2; }
+.tag.mark::after { width: 1px; height: 18px; border: 0; background: currentColor; opacity: 0.8; }
 .tag.mark > * { display: block; }
-.tag.mark small { font-size: 12px; font-weight: 400; color: #dcebf2; }
+.tag.mark small { font-size: 11px; font-weight: 400; color: #dcebf2; }
 .tag.alert { color: var(--warn); }
 /* What an enemy is up to, with their radio call below it. */
 .sign { position: absolute; left: 0; top: 0; display: grid; justify-items: center; gap: 4px; font-size: 13px; font-weight: 600; white-space: nowrap; }

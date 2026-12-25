@@ -30,7 +30,11 @@ const FADED = { open: 1, below: 0.45, above: 0.15 } as const;
 const SPOT_RANGE = 130;
 const SPOT_EVERY = 0.25;
 /** Pixels: size of a waypoint, how close a click counts, and how far the mouse moves before it drags. */
-const DOT = 9;
+const DOT = 8;
+/** Pixels: the dashes of a path, the gaps between them, and how far they drift in a second. */
+const DASH = 7;
+const GAP = 5;
+const DRIFT = 8;
 const GRAB = 12;
 const NEAR_LINE = 7;
 const DRAG = 5;
@@ -469,7 +473,7 @@ export class Planner {
     // The player's own soldier, running to cover or carrying on with an order.
     const own = this.links.mine();
     const run = own === null || !states[own] ? undefined : this.links.paths().wayOf("me")?.points;
-    if (run && run.length > 1) this.line([states[own!], ...run.slice(1)], YOU, 1.75);
+    if (run && run.length > 1) this.line([states[own!], ...run.slice(1)], YOU, 1.5);
 
     for (const id of this.spotted) {
       const s = states[id];
@@ -509,17 +513,22 @@ export class Planner {
     return { ...plan, stops, dragged: true };
   }
 
-  private line(points: readonly { x: number; z: number }[], color: string, width: number, dashed = false): void {
+  /** A thin dashed line, drifting toward its end unless it is `still`. */
+  private line(points: readonly { x: number; z: number }[], color: string, width: number, still = false): void {
     const { g, window: { px } } = this;
     g.lineJoin = "round";
-    g.setLineDash(dashed ? [6 * px, 5 * px] : []);
+    // Counted from the end, so that the dashes don't jump as the start moves along.
+    const length = points.reduce((sum, p, i) => (i === 0 ? 0 : sum + distance2d(points[i - 1], p)), 0);
+    g.lineDashOffset = -length - (still ? 0 : (performance.now() / 1000) * DRIFT * px);
     g.beginPath();
     for (const p of points) g.lineTo(p.x, p.z);
-    for (const [style, extra] of [["rgb(0 0 0 / 0.55)", 2.5], [color, 0]] as const) {
-      g.strokeStyle = style;
-      g.lineWidth = (width + extra) * px;
-      g.stroke();
-    }
+    g.strokeStyle = "rgb(0 0 0 / 0.5)";
+    g.lineWidth = (width + 1.5) * px;
+    g.stroke();
+    g.setLineDash([DASH * px, GAP * px]);
+    g.strokeStyle = color;
+    g.lineWidth = width * px;
+    g.stroke();
     g.setLineDash([]);
   }
 
@@ -527,7 +536,7 @@ export class Planner {
     const { g } = this;
     const from = this.states[id];
     if (!from || stops.length === 0) return;
-    const width = this.picked.has(id) ? 3 : 1.75;
+    const width = this.picked.has(id) ? 2 : 1.25;
     g.globalAlpha = this.picked.has(id) ? 1 : 0.7;
     const way = dragged ? null : this.links.paths().wayOf(pathKey(id));
     if (!way) return this.line([from, ...stops], mateColor(id), width, true);
@@ -553,20 +562,27 @@ export class Planner {
     }
     for (const { at, ids, label, yaw } of groups) {
       if (at.y !== Infinity) this.fade(g, at);
-      if (yaw !== null) drawFacing(g, at.x - Math.sin(yaw) * 14 * px, at.z - Math.cos(yaw) * 14 * px, yaw, mateColor(ids[0]), 5 * px, px);
+      ring(g, at.x, at.z, DOT * px);
+      g.fillStyle = "rgb(8 18 26 / 0.8)";
+      g.fill();
       const turn = (Math.PI * 2) / ids.length;
       ids.forEach((id, i) => {
         g.beginPath();
-        if (ids.length > 1) g.moveTo(at.x, at.z);
         g.arc(at.x, at.z, DOT * px, i * turn, (i + 1) * turn);
-        g.fillStyle = mateColor(id);
-        g.fill();
+        g.strokeStyle = mateColor(id);
+        g.lineWidth = (this.picked.has(id) ? 2 : 1.25) * px;
+        g.stroke();
       });
-      ring(g, at.x, at.z, DOT * px);
-      g.strokeStyle = ids.some((id) => this.picked.has(id)) ? "#fff" : "rgb(0 0 0 / 0.8)";
-      g.lineWidth = 1.5 * px;
-      g.stroke();
-      text(g, label, at.x, at.z + 0.5 * px, "#fff", px);
+      if (yaw !== null) {
+        // An arc on the side they will watch.
+        const facing = Math.atan2(-Math.cos(yaw), -Math.sin(yaw));
+        g.beginPath();
+        g.arc(at.x, at.z, (DOT + 4) * px, facing - Math.PI / 4, facing + Math.PI / 4);
+        g.strokeStyle = mateColor(ids[0]);
+        g.lineWidth = 2 * px;
+        g.stroke();
+      }
+      text(g, label, at.x, at.z + 0.5 * px, "#fff", px * 0.8);
     }
     g.globalAlpha = 1;
   }

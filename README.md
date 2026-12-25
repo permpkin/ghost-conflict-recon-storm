@@ -296,7 +296,8 @@ draws it. Work in progress is kept in the browser until you save.
   anywhere it skips one. A player who takes over someone on the way runs through the rest (`Mark.via`). The marker and the way to watch belong to the last. Only enemies that somebody on the squad has
   in view are shown.
 - **Lines on the ground:** `client/ground-paths.ts` shows the way each teammate will take. It plans in the browser with
-  the same rules as the AI, so it needs nothing from the server.
+  the same rules as the AI, so it needs nothing from the server. Lines are thin dashes that drift toward the end,
+  where `client/spot-ring.ts` draws a small circle, with an arc on the side to watch. Cover uses the same marks.
 
 ## Enemy awareness
 

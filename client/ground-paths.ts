@@ -12,10 +12,15 @@ const REPLAN = { now: 0.8, later: 5 };
 const OFF_TARGET = 8;
 /** How far from open ground a place to go may be picked: on foot, and at the wheel. */
 const SNAP = { walk: 3, drive: 8 };
-/** Metres between points on the ribbon, and how far it floats so that bumps don't swallow it. */
+/** Metres between points on the line, and how far it floats so that bumps don't swallow it. */
 const STEP = 0.6;
 const LIFT = 0.09;
-const WIDTH = { walk: 0.3, drive: 0.7 };
+/** Metres. Far away a line stays at least this many pixels wide. */
+const WIDTH = { walk: 0.035, drive: 0.06 };
+const THINNEST = 1.6;
+/** Metres from one dash to the next, and how fast they drift along, in metres a second. */
+const DASH = 0.8;
+const DRIFT = 0.5;
 
 export interface PathStyle {
   color: string;
@@ -43,8 +48,8 @@ export interface Way {
 }
 
 interface Line {
-  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
-  /** Centre of the ribbon at each step, and which one the traveller has reached. */
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  /** The line at each step, and which one the traveller has reached. */
   steps: Point[];
   reached: number;
   legs: Leg[];
@@ -58,7 +63,9 @@ export class GroundPaths {
   private readonly walkers: Nav;
   /** Built when somebody first drives. */
   private drivers: Nav | null = null;
-  private readonly chevrons = chevronTexture();
+  /** Shared by all lines, so that they drift together. */
+  private readonly drift = { value: 0 };
+  private readonly pixels = { value: 1 };
   private cars: (Traffic & { id: number })[] = [];
   private guns: readonly Point[] = [];
   private now = 0;
@@ -84,7 +91,8 @@ export class GroundPaths {
     this.searched = false;
     this.cars = cars;
     this.guns = guns;
-    this.chevrons.offset.y = -((this.now * 1.6) % 1);
+    this.drift.value = ((this.now * DRIFT) / DASH) % 1;
+    this.pixels.value = innerHeight;
   }
 
   /** Show the way through all of `stops`, in order. */
@@ -108,7 +116,7 @@ export class GroundPaths {
       line.key = kind;
       line.legs = legs.filter((l) => l !== null);
       // Until every stretch is known, the last complete line stays.
-      if (line.legs.length === stops.length) this.lay(line, from, style.drive === undefined ? WIDTH.walk : WIDTH.drive);
+      if (line.legs.length === stops.length) this.lay(line, from);
     }
     if (!line) return;
     line.drawn = true;
@@ -116,8 +124,8 @@ export class GroundPaths {
     const near = (i: number) => distance2d(line.steps[i], from);
     while (line.reached + 1 < line.steps.length && near(line.reached + 1) <= near(line.reached)) line.reached++;
     line.mesh.geometry.setDrawRange(line.reached * 6, Infinity);
-    line.mesh.material.color.set(style.color);
-    line.mesh.material.opacity = 0.85;
+    line.mesh.material.uniforms.color.value.set(style.color);
+    line.mesh.material.uniforms.width.value = style.drive === undefined ? WIDTH.walk : WIDTH.drive;
   }
 
   /** The line drawn for this key, for showing elsewhere. */
@@ -144,7 +152,6 @@ export class GroundPaths {
 
   dispose(): void {
     for (const [key, line] of this.lines) this.remove(key, line);
-    this.chevrons.dispose();
   }
 
   private search(from: Point, to: Point, drive?: number): readonly Waypoint[] | null {
@@ -165,12 +172,13 @@ export class GroundPaths {
   }
 
   private add(key: string): Line {
-    const material = new THREE.MeshBasicMaterial({
-      map: this.chevrons,
+    const material = new THREE.ShaderMaterial({
+      uniforms: { color: { value: new THREE.Color() }, width: { value: WIDTH.walk }, drift: this.drift, pixels: this.pixels },
+      vertexShader: VERTEX,
+      fragmentShader: FRAGMENT,
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
-      fog: false,
       polygonOffset: true,
       polygonOffsetFactor: -8,
       polygonOffsetUnits: -8,
@@ -190,8 +198,8 @@ export class GroundPaths {
     this.lines.delete(key);
   }
 
-  /** Drape a ribbon over the ground along the route, as far as there is a way. */
-  private lay(line: Line, from: Vec3, width: number): void {
+  /** Drape a line over the ground along the route, as far as there is a way. */
+  private lay(line: Line, from: Vec3): void {
     const steps: Waypoint[] = [{ x: from.x, z: from.z }];
     const blocked = line.legs.findIndex((l) => l.route === null);
     for (const p of line.legs.slice(0, blocked < 0 ? undefined : blocked).flatMap((l) => l.route ?? [])) {
@@ -202,51 +210,67 @@ export class GroundPaths {
     line.steps = steps;
     line.reached = 0;
     const position = new Float32Array(steps.length * 6);
-    const uv = new Float32Array(steps.length * 4);
+    // The way ahead, turned around for the second edge so that the shader puts it on the other side.
+    const along = new Float32Array(steps.length * 6);
+    const left = new Float32Array(steps.length * 2);
     const index: number[] = [];
-    // Chevrons keep their place on the ground as the start moves, because they are counted from the end.
-    let left = 0;
+    // Dashes keep their place on the ground as the start moves, because they are counted from the end.
+    for (let i = steps.length - 2; i >= 0; i--) left.fill(left[i * 2 + 2] + distance2d(steps[i], steps[i + 1]), i * 2, i * 2 + 2);
     let y = from.y;
-    for (let i = steps.length - 1; i >= 0; i--) {
-      if (i < steps.length - 1) left += distance2d(steps[i], steps[i + 1]);
-      uv.set([0, -left / (width * 2), 1, -left / (width * 2)], i * 4);
-    }
-    steps.forEach((p, i) => {
-      const [a, b] = [steps[Math.max(0, i - 1)], steps[Math.min(steps.length - 1, i + 1)]];
-      const len = distance2d(a, b) || 1;
-      const [sx, sz] = [((a.z - b.z) / len) * (width / 2), ((b.x - a.x) / len) * (width / 2)];
+    const path = steps.map((p) => {
       // Up and over what will be vaulted.
       y = standingHeight(this.map, p.x, p.z, p.over ? Math.max(y, terrainHeight(this.map, p.x, p.z) + VAULT_TOP) : y);
-      for (const [n, side] of [-1, 1].entries()) {
-        const [x, z] = [p.x + sx * side, p.z + sz * side];
-        position.set([x, standingHeight(this.map, x, z, y) + LIFT, z], i * 6 + n * 3);
-      }
+      return new THREE.Vector3(p.x, y + LIFT, p.z);
+    });
+    path.forEach((p, i) => {
+      const ahead = path[Math.min(path.length - 1, i + 1)].clone().sub(path[Math.max(0, i - 1)]).normalize();
+      p.toArray(position, i * 6);
+      p.toArray(position, i * 6 + 3);
+      ahead.toArray(along, i * 6);
+      ahead.negate().toArray(along, i * 6 + 3);
       if (i > 0) index.push(i * 2 - 2, i * 2 - 1, i * 2, i * 2, i * 2 - 1, i * 2 + 1);
     });
     line.mesh.geometry.dispose();
     line.mesh.geometry = new THREE.BufferGeometry()
       .setAttribute("position", new THREE.BufferAttribute(position, 3))
-      .setAttribute("uv", new THREE.BufferAttribute(uv, 2))
+      .setAttribute("along", new THREE.BufferAttribute(along, 3))
+      .setAttribute("left", new THREE.BufferAttribute(left, 1))
       .setIndex(index);
   }
 }
 
 const isSame = (a: Point, b: Point) => distance2d(a, b) < 0.3 && Math.abs((a.y ?? 0) - (b.y ?? 0)) < 1;
 
-/** Arrow heads pointing along the way, white so that the line's color shows. */
-function chevronTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 64;
-  const g = canvas.getContext("2d");
-  if (!g) throw new Error("2D canvas is unavailable");
-  g.fillStyle = "rgba(255, 255, 255, 0.28)";
-  g.fillRect(0, 0, 64, 64);
-  g.fillStyle = "#fff";
-  g.beginPath();
-  for (const [x, y] of [[0, 44], [32, 12], [64, 44], [64, 62], [32, 30], [0, 62]]) g.lineTo(x, y);
-  g.fill();
-  const t = new THREE.CanvasTexture(canvas);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 4;
-  return t;
-}
+const VERTEX = /* glsl */ `
+  attribute vec3 along;
+  attribute float left;
+  uniform float width;
+  uniform float pixels;
+  varying float vLeft;
+  void main() {
+    vec4 at = modelViewMatrix * vec4(position, 1.0);
+    float pixel = 2.0 * max(-at.z, 0.0) / (projectionMatrix[1][1] * pixels);
+    float reach = max(width, pixel * ${THINNEST.toFixed(1)}) * 0.5;
+    // Turned to the camera, or stretches that cross the view would be too flat to see. Raised to stay clear of the ground.
+    at.xyz += (modelViewMatrix * vec4(0.0, reach, 0.0, 0.0)).xyz;
+    at.xyz += normalize(cross(at.xyz, (modelViewMatrix * vec4(along, 0.0)).xyz)) * reach;
+    vLeft = left;
+    gl_Position = projectionMatrix * at;
+  }
+`;
+
+/** Dashes that drift toward the end. Where they are too small to tell apart they blend into a faint line. */
+const FRAGMENT = /* glsl */ `
+  uniform vec3 color;
+  uniform float drift;
+  varying float vLeft;
+  void main() {
+    float at = vLeft / ${DASH.toFixed(2)};
+    float blur = fwidth(at);
+    float off = abs(fract(at + drift) - 0.5);
+    float dash = 1.0 - smoothstep(0.28 - blur * 0.5, 0.28 + blur * 0.5, off);
+    gl_FragColor = vec4(color, 0.9 * mix(dash, 0.56, smoothstep(0.4, 1.0, blur)));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
