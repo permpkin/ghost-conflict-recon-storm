@@ -244,9 +244,39 @@ describe("switching soldiers", () => {
     expect(w.marksFor(1).flatMap((m) => m.to)).toContain(3);
   });
 
+  it("doesn't cancel a move, a gun or a seat someone is still on the way to, even when the player steers them", () => {
+    const { w, guns, jeep, run, send, act } = setup({ kits: ["turret"] });
+    w.placeMark(1, { x: 20, y: 5, z: 60 }, 1);
+    send({ kind: "man", on: guns[0].id }, 2);
+    send({ kind: "ride", on: 0, seat: 2 }, 3);
+    run(0.5);
+    for (const id of [1, 2, 3]) {
+      w.switchSoldier(1, id);
+      // The marker stays, so the player can see that the order stands.
+      expect(w.marksFor(1).flatMap((m) => m.to).sort()).toEqual([1, 2, 3]);
+      for (let i = 0; i < 30; i++) act({ mz: 1, buttons: Button.Handbrake });
+    }
+    w.switchSoldier(1, 0);
+    expect(kinds(w)).toEqual(["follow", "go", "man", "ride"]);
+    run(14);
+    expect(distance2d(w.soldiers[1].body, { x: 20, z: 60 })).toBeLessThan(2.5);
+    expect(guns[0].gunner).toBe(2);
+    expect(jeep.seats[2]).toBe(3);
+  });
+
+  it("lets the player call off a move by ordering the whole team", () => {
+    const { w } = setup();
+    w.placeMark(1, { x: 20, y: 5, z: 60 }, 1);
+    w.switchSoldier(1, 1);
+    w.setOrder(1, "hold", null);
+    expect(w.marksFor(1)).toEqual([]);
+    w.switchSoldier(1, 0);
+    expect(kinds(w)[1]).toBe("hold");
+  });
+
   it("leaves the player's soldier where they are, and ends an order once the player moves someone", () => {
     const { w, me, run, act } = setup();
-    w.placeMark(1, { x: 20, y: 5, z: 50 }, 1);
+    w.setOrder(1, "hold", 1);
     w.switchSoldier(1, 1);
     expect(kinds(w)[0]).toBe("hold");
     for (let i = 0; i < 40; i++) act({ mz: 1, yaw: Math.PI });
