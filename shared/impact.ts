@@ -72,7 +72,7 @@ export function applyImpact(b: Body, zone: HitZone, { at: point, dir, force }: P
 }
 
 /** Off their feet, with the head toward the given direction. */
-function knockDown(b: Body, x: number, z: number): void {
+export function knockDown(b: Body, x: number, z: number): void {
   b.knock = LIE_TIME + RISE_TIME;
   b.fall = Math.atan2(-x, -z);
   b.poise = 1;

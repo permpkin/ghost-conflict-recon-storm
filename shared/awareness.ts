@@ -1,3 +1,4 @@
+import { Grip } from "./hold";
 import { type GameMap, hasLineOfSight } from "./map";
 import { clamp, distance2d, type Vec3 } from "./math";
 import { type AlertRow, type GameEvent, type RosterEntry, round, type Team } from "./protocol";
@@ -219,5 +220,5 @@ export class Awareness {
   }
 }
 
-/** Only placed enemies work this way. Squads share what they see in `ai.ts`. */
-const canKnow = (s: Member) => s.zone !== undefined && s.life === Life.Active;
+/** Only placed enemies work this way, and not with an arm round their neck. Squads share what they see in `ai.ts`. */
+const canKnow = (s: Member) => s.zone !== undefined && s.life === Life.Active && s.body.hold !== Grip.Held;

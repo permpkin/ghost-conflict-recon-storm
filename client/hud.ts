@@ -4,7 +4,7 @@ import { find } from "./dom";
 import { mateColor } from "./orders";
 
 export const ROLE_TEXT: Record<Role, string> = { assault: "Assault", gunner: "Gunner", sniper: "Sniper", medic: "Medic" };
-export const ORDER_TEXT: Record<Order, string> = { follow: "Following", hold: "Holding", go: "To marker", man: "Gun crew", ride: "Vehicle crew" };
+export const ORDER_TEXT: Record<Order, string> = { follow: "Following", hold: "Holding", go: "To marker", man: "Gun crew", ride: "Vehicle crew", grab: "Sneaking up" };
 const STANCE = ["Standing", "Crouched", "Prone"];
 
 function setText(el: HTMLElement, text: string): void {

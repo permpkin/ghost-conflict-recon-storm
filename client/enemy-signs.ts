@@ -76,7 +76,7 @@ export class EnemySigns {
       const s = states[id];
       const row = rows.get(id);
       sign.calm = row ? CALM_TIME : sign.calm - dt;
-      if (!s || s.life !== Life.Active || sign.calm <= 0) {
+      if (!s || s.life !== Life.Active || sign.calm <= 0 || s.grip < 0) {
         sign.root.remove();
         this.signs.delete(id);
         continue;

@@ -307,6 +307,21 @@ server and the player's light and noise meter all use it.
   also leave the first shot of a round to the player unless an enemy comes within 25 m. While quiet, they never give a
   hiding player away.
 
+## Holds and human shields
+
+G right behind an enemy who hasn't noticed gets an arm round their neck and draws the pistol. `shared/hold.ts` has the rules,
+with the numbers to tune in `HOLD`, and `Holds` keeps who holds whom on the server.
+
+- **With a prisoner:** walk slowly, hold G to choke them without a sound, fire to shoot them, aim to shoot past them, or
+  press X to push them over and let them go. Going down or being knocked over loses them too.
+- **Shield:** a prisoner stops bullets from any side they cover. Enemies don't shoot through a teammate who is held. They
+  work their way round to a clear shot instead (`flank()` in `shared/ai.ts`), so keep turning.
+- **Radios:** grabbing a carrier cuts off their call. Prisoners neither see, hear nor shout.
+- **Orders:** F on an enemy sends the nearest teammate, or the one picked, round behind them. The order is off once the enemy
+  notices. The teammate then keeps hold and can be sent about like anyone else. F on their prisoner has them killed.
+- **Versus** works the same, but prisoners get loose after 5 seconds. People have to hold G for that.
+- **In snapshots** the last field of a soldier's row says who holds whom. `Body.hold` lets the browser predict the holder.
+
 ## Vehicles
 
 The jeep seats 4 and the truck seats 8. `shared/vehicle.ts` holds the driving physics, which the server

@@ -3,6 +3,7 @@ import {
   settleCover, slideAlong,
 } from "./cover";
 import { Dive, DIVE_SPEED, DIVE_TIME, diveDrag, type DiveKind, divePoints, VAULT_CLIMB } from "./dive";
+import { Grip, type GripId, HOLD, holderInput, keepRoom } from "./hold";
 import { isKnockedDown, land, lyingShare, RISE_TIME, stepImpact } from "./impact";
 import { type Level, LEVEL_STEP } from "./level";
 import { type GameMap, MAX_WADE, raycastWorld, standingHeight, STEP_HEIGHT, terrainHeight, waterDepth } from "./map";
@@ -229,6 +230,8 @@ export interface Body {
   windup: number;
   /** 1 while carrying a kit from a supply crate, which is too heavy to sprint with. */
   load: 0 | 1;
+  /** Holding somebody, or being held. */
+  hold: GripId;
 }
 
 export function createBody(role: Role, x: number, y: number, z: number, yaw: number): Body {
@@ -273,6 +276,7 @@ export function createBody(role: Role, x: number, y: number, z: number, yaw: num
     grenades: GRENADES,
     windup: 0,
     load: 0,
+    hold: Grip.None,
   };
 }
 
@@ -443,9 +447,12 @@ function stepLock(map: GameMap, b: Body, input: Input, vehicles: readonly CoverS
 /** Advance one soldier by one tick. Runs identically on the server and in client prediction. */
 export function stepBody(map: GameMap, b: Body, role: Role, raw: Input, vehicles: readonly CoverSolid[] = []): { fired: boolean; thrown: number | null } {
   stepImpact(b);
+  // Whoever holds them decides where they go.
+  if (b.hold === Grip.Held) return { fired: false, thrown: null };
   let input = raw;
   if (isKnockedDown(b)) input = { ...raw, mx: 0, mz: 0, buttons: raw.buttons & NO_CONTROL };
   else if (b.stagger > 0 || b.load === 1) input = { ...raw, buttons: raw.buttons & ~Button.Sprint };
+  if (b.hold === Grip.Holding) input = holderInput(input);
   const depth = waterDepth(map, b.x, b.z);
   startVault(map, b, input, vehicles);
   const lock = stepLock(map, b, input, vehicles);
@@ -477,6 +484,7 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input, vehicles
   else if (has(input.buttons, Button.Aim)) speed *= 0.5;
   if (has(input.buttons, Button.Lean)) speed *= 0.6;
   if (b.stagger > 0) speed *= 0.45;
+  if (b.hold === Grip.Holding) speed *= HOLD.pace;
   speed *= 1 - 0.55 * Math.min(1, depth / MAX_WADE);
   // Stumbling feet can't stop the push of a hit straight away.
   const grip = 1 - Math.exp(-(b.stagger > 0 || isKnockedDown(b) ? 4 : 11) * DT);
@@ -502,6 +510,7 @@ export function stepBody(map: GameMap, b: Body, role: Role, raw: Input, vehicles
   if (rise === 0 && Math.abs(b.rise) < 0.004) b.rise = 0;
   const [fromX, fromZ] = [b.x, b.z];
   moveAndCollide(map, b);
+  if (b.hold === Grip.Holding) keepRoom(map, b);
   if (b.dive === Dive.Slide || b.dive === Dive.Roll) {
     // Whatever stops the body takes its momentum too.
     const went = Math.hypot(b.x - fromX, b.z - fromZ) / DT;

@@ -19,12 +19,12 @@ import type { VehicleState } from "./vehicle";
 export const MODES = ["coop", "waves", "versus"] as const;
 export type Mode = (typeof MODES)[number];
 export type Team = 0 | 1;
-/** `man` is a gun somebody set up, and `ride` a vehicle. Whoever is at the wheel drives to where `go` says. */
-export const ORDERS = ["follow", "hold", "go", "man", "ride"] as const;
+/** `man` is a gun somebody set up, and `ride` a vehicle. Whoever is at the wheel drives to where `go` says. `grab` is an enemy to sneak up on. */
+export const ORDERS = ["follow", "hold", "go", "man", "ride", "grab"] as const;
 export type Order = (typeof ORDERS)[number];
 
-/** A gun to man, or a vehicle to get into. Without a seat, any will do. */
-export type Station = { kind: "man"; on: number } | { kind: "ride"; on: number; seat: number | null };
+/** A gun to man, a vehicle to get into, or an enemy to grab. Without a seat, any will do. */
+export type Station = { kind: "man"; on: number } | { kind: "grab"; on: number } | { kind: "ride"; on: number; seat: number | null };
 export type Phase = "playing" | "won0" | "won1" | "draw";
 export const TEAM_NAMES = ["Alpha", "Bravo"] as const;
 /** Squads share orders, and their AI follows its own people. */
@@ -161,14 +161,15 @@ export interface Me {
 
 /**
  * [id, x, y, z, yaw, pitch, stance, life, buttons, hp, controller, reloading, useProgress,
- *  lean, twist, tilt, stagger, knock, fall, coverX, coverZ, seen, dive, seconds into the dive, rise]
+ *  lean, twist, tilt, stagger, knock, fall, coverX, coverZ, seen, dive, seconds into the dive, rise,
+ *  one more than the id of who they hold, or the same below zero for who holds them]
  * When `seen` is 0 our side can't see this enemy, or they aren't on the map, and everything except id, life and controller is blank.
  */
 export type SoldierRow = [
   number, number, number, number, number, number,
   StanceId, LifeId, number, number, number, 0 | 1, number,
   number, number, number, number, number, number, number, number, 0 | 1,
-  DiveKind, number, number,
+  DiveKind, number, number, number,
 ];
 
 /** A row as it is sent, followed by the ticks since the copy before it was right, and the ticks between updates from now on. */
@@ -184,7 +185,7 @@ export type VehicleRow = [
 ];
 
 /**
- * [soldier, index into ORDERS, player who gave it, x, z, yaw to watch or null, id of the gun or vehicle, seat, y or null,
+ * [soldier, index into ORDERS, player who gave it, x, z, yaw to watch or null, id of the gun, vehicle or enemy, seat, y or null,
  * places to go to after that]. Soldiers on plain follow are left out.
  */
 export type OrderRow = [
@@ -229,7 +230,7 @@ export interface Mark {
   via: Vec3[];
   /** Which way to watch from there, or null when nobody said. */
   yaw: number | null;
-  /** The gun or vehicle it is on, or null for a place on the ground. */
+  /** The gun, vehicle or enemy it is on, or null for a place on the ground. */
   station: Station | null;
 }
 
@@ -392,7 +393,7 @@ const isId = (v: unknown): v is number => Number.isInteger(v) && inRange(v, 0, 1
 function parseStation(v: unknown): Station | null | undefined {
   if (v === null) return null;
   if (!isObject(v) || !isId(v.on)) return undefined;
-  if (v.kind === "man") return { kind: "man", on: v.on };
+  if (v.kind === "man" || v.kind === "grab") return { kind: v.kind, on: v.on };
   return v.kind === "ride" && isRecipient(v.seat) ? { kind: "ride", on: v.on, seat: v.seat } : undefined;
 }
 

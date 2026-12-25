@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { boardable, poseOf, VehicleStatus } from "../shared/fleet";
 import { GRENADE_BLAST } from "../shared/grenade";
+import { Grip, isBehind, prisonerSpot } from "../shared/hold";
 import { crateInReach, gunInReach, KIT_KINDS, KITS, limitAim, setupSpot } from "../shared/kits";
 import { isLevelId, levelMap } from "../shared/level";
 import { isLevelEdit, type LevelEdit } from "../shared/map-file";
@@ -17,6 +18,7 @@ import {
   matchSize,
   type MapInfo,
   MODES,
+  MOODS,
   type OwnState,
   type RosterEntry,
   type Team,
@@ -330,7 +332,10 @@ function onOwn(state: OwnState | null): void {
   predictor.post = post;
   predictor.guns = (net?.latest?.k.guns ?? []).map(gunOfRow);
   predictor.covers = predictor.obstacles.filter((_, id) => speedOf(id) < COVER_SPEED).map((o) => vehicleCover(o.pose, o.kind));
+  const before = predictor.body?.hold ?? Grip.None;
   const switched = predictor.reconcile(state);
+  // Whoever grabs someone has the pistol out. Putting it away lets them go.
+  if (!switched && state?.hold === Grip.Holding && before === Grip.None) [controls.sidearm, controls.stance] = [true, Stance.Stand];
   if (switched) {
     const mark = state && net?.marks.find((m) => m.by === net!.you && m.station === null && m.to.includes(state.id));
     cover.reset(state, mark ? [...mark.via, mark] : []);
@@ -470,7 +475,7 @@ function playShot(id: number, at: THREE.Vector3, mounted = false): void {
 // -- Frame loop ------------------------------------------------------------------
 
 /** On foot, with the hands free to use cover. */
-const usesCover = () => predictor.body !== null && !isDown() && !predictor.ride && !predictor.post;
+const usesCover = () => predictor.body !== null && predictor.body.hold === Grip.None && !isDown() && !predictor.ride && !predictor.post;
 
 /** Vehicles that stand still. */
 const parked = () => predictor.obstacles.filter((_, id) => speedOf(id) < 0.3).map((o) => ({ ...o, cover: vehicleCover(o.pose, o.kind) }));
@@ -629,7 +634,7 @@ function frame(now: number): void {
       x: own.x,
       y: own.y,
       z: own.z,
-      yaw: controls.yaw + cover.facing,
+      yaw: own.hold === Grip.Held ? own.yaw : controls.yaw + cover.facing,
       pitch: controls.pitch,
       stance: own.stance,
       buttons: own.buttons,
@@ -647,6 +652,7 @@ function frame(now: number): void {
       diveTime: own.diveTime,
     };
   }
+  placePrisoners(own);
   cars.forEach((c, i) => {
     let view = carViews[i];
     if (c.status === VehicleStatus.Gone) {
@@ -728,6 +734,19 @@ function frame(now: number): void {
   signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states);
   hideFarAway();
   renderer.render(scene, camera);
+}
+
+/** Prisoners are drawn right in front of whoever holds them, however far behind either of their updates is. */
+function placePrisoners(own: Body | null): void {
+  states.forEach((holder, id) => {
+    if (holder.grip <= 0 || holder.hidden) return;
+    const prisoner = holder.grip - 1;
+    const s = states[prisoner];
+    if (!s || s.hidden || s.life !== Life.Active) return;
+    const at = prisonerSpot(map, holder);
+    states[prisoner] = { ...s, ...at, yaw: holder.yaw, grip: -(id + 1) };
+    if (own && prisoner === predictor.soldier) Object.assign(own, at);
+  });
 }
 
 /** Leave out the zones of the map, soldiers and vehicles that this view can't show. */
@@ -887,6 +906,11 @@ function promptFor(own: Body | null, mine: number | null): string {
   }
   if (own.knock > 0) return "Knocked down";
   const progress = net.latest.s[mine]?.[12] ?? 0;
+  if (own.hold === Grip.Held) return progress > 0 ? `Breaking free ${Math.round(progress * 100)}%` : "Hold G to break free";
+  if (own.hold === Grip.Holding) {
+    if (progress > 0) return `Choking ${Math.round(progress * 100)}%`;
+    return has(own.buttons, Button.Aim) ? "Fire past your prisoner" : "Hold G to choke. Fire to shoot them. Aim to shoot past them. X to let go";
+  }
   if (predictor.post) return progress > 0 ? `Packing up ${Math.round(progress * 100)}%` : "";
   if (progress > 0) return `Treating ${Math.round(progress * 100)}%`;
   const near = vehiclePrompt(own) || armsPrompt(own, mine);
@@ -898,7 +922,18 @@ function promptFor(own: Body | null, mine: number | null): string {
     if (near) continue;
     if (medic && r[7] === Life.Active && r[9] < 100) return `Hold G to heal ${label(r[0])}`;
   }
-  return near || coverPrompt(own);
+  return grabPrompt(own, mine) || near || coverPrompt(own);
+}
+
+/** Whether G would get hold of an enemy, by the same rules as the server. */
+function grabPrompt(own: Body, mine: number): string {
+  if (own.load === 1 || own.stance === Stance.Prone) return "";
+  const alarmed = new Set(net!.alerts.filter((a) => MOODS[a[4]] === "watching").map((a) => a[0]));
+  const open = states.some(
+    (s, id) => id !== mine && roster(id)?.team !== myTeam() && !s.hidden && s.life === Life.Active && !s.ride && !s.hands && s.grip === 0 &&
+      s.knock === 0 && s.dive === 0 && !alarmed.has(id) && isBehind(map, { ...own, yaw: controls.yaw }, s),
+  );
+  return open ? "G to grab them" : "";
 }
 
 function coverPrompt(own: Body): string {

@@ -3,6 +3,7 @@ import { closeForWalkers, Driver, roadsOf } from "./driver";
 import { Dive, type DiveKind } from "./dive";
 import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
 import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } from "./grenade";
+import { HOLD, isBehind } from "./hold";
 import { type Emplacement, KIT_KINDS, KITS, lobAim, REACH } from "./kits";
 import { type GameMap, hasLineOfSight, type Route, standingHeight } from "./map";
 import { aimAngles, angleDelta, clamp, distance2d, headingTo, lerp, type Vec3 } from "./math";
@@ -26,7 +27,7 @@ import { headingOf } from "./quat";
 import { joinRoute, type Leg, nextLeg } from "./route";
 import type { Area } from "./scenery";
 import { foliageBetween, isHidden, lightAt, STEALTH, visibility } from "./stealth";
-import { bodyPoints, Button, eyePosition, type Input, Life, moveDirection, slotOf, Stance, type StanceId } from "./soldier";
+import { bodyPoints, Button, eyePosition, type Input, Life, moveDirection, rayCapsule, slotOf, Stance, type StanceId } from "./soldier";
 import { isOverturned, outline, type Pose, rayVehicle, VEHICLE_KINDS, vehicleCover, type VehicleKind, VEHICLES } from "./vehicle";
 
 /** The AI thinks ten times a second. The server repeats the last input in between. */
@@ -61,6 +62,9 @@ interface Unit extends RosterEntry {
   speed: number;
   dive: DiveKind;
   diveTime: number;
+  /** Has a prisoner, or is one. */
+  holding: boolean;
+  held: boolean;
 }
 
 interface Car {
@@ -219,6 +223,13 @@ const ROLL_LENGTH = 3;
 const NEAR_MISS = 2.5;
 const NEARBY = 40;
 const LEAD_MEMORY = 14;
+/** A shot passing this close to the middle of a teammate held as a shield isn't taken. */
+const SPARE = 0.34;
+/** Go round to someone's back at this distance, and creep up over the last few metres. */
+const ROUND = { least: 7, most: 12 };
+const CREEP_UP = 6;
+/** Stoop on the way to an enemy to grab from here on. */
+const STOOP = 30;
 /** Close enough to a place in cover to lock on to it, and how far from a marker to look for one. */
 const NOOK_REACH = 0.5;
 const NOOK_SEARCH = 1.5;
@@ -255,6 +266,8 @@ export class AiDirector {
   /** How visible each soldier is, worked out at most once per thought. */
   private readonly looks = new Map<number, Look>();
   private now = 0;
+  /** Enemies a teammate is creeping up on, whom nobody should shoot. */
+  private prey = new Set<number>();
   private plansLeft = 0;
   private carCovers: CoverSolid[] | null = null;
 
@@ -363,6 +376,8 @@ export class AiDirector {
       dive: r[22],
       diveTime: r[23],
       seen: r[21] === 1,
+      holding: r[25] > 0,
+      held: r[25] < 0,
       speed: paceOf(before[r[0]], r, dt),
     }));
     this.posts = arms.map(([id, kind, x, y, z, yaw, , , , rounds, gunner]) => ({ id, kind: KIT_KINDS[kind], x, y, z, yaw, rounds, gunner }));
@@ -375,10 +390,11 @@ export class AiDirector {
       yaw: later.length > 0 ? null : yaw,
       later: later.map(([lx, ly, lz]) => ({ x: lx, y: ly, z: lz })),
     }]));
+    this.prey = new Set([...this.given.values()].flatMap((o) => (o.kind === "grab" && o.on !== null ? [o.on] : [])));
     const known = new Map(alerts.map((a) => [a[0], a]));
     const out: AiInput[] = [];
     for (const u of this.units) {
-      if (u.human || u.life !== Life.Active || !teams.includes(u.team)) {
+      if (u.human || u.life !== Life.Active || u.held || !teams.includes(u.team)) {
         this.brains.delete(u.id);
         continue;
       }
@@ -388,7 +404,8 @@ export class AiDirector {
       const input = this.control(u, this.given.get(u.id) ?? NO_ORDER);
       if (goesOver(u, b, input)) input.buttons |= Button.Vault;
       this.pickGun(u, b);
-      if (b.sidearm) input.buttons |= Button.Sidearm;
+      // Putting it away would let the prisoner go.
+      if (b.sidearm || u.holding) input.buttons |= Button.Sidearm;
       b.ranSince = input.buttons & Button.Sprint ? (b.ranSince ?? this.now) : null;
       out.push({ id: u.id, input, sees: b.seenAt === this.now ? b.target : null });
     }
@@ -496,6 +513,7 @@ export class AiDirector {
     const skill = skillOf(u);
     // Nobody sees or shoots much while flat on the ground.
     if (u.knock > 0) return input(STILL, u.yaw, 0, Stance.Stand, 0);
+    if (u.holding) return this.escort(u, b, skill, order);
     const car = this.cars.find((c) => c.seats.includes(u.id));
     if (car) {
       b.throwing = null;
@@ -523,6 +541,8 @@ export class AiDirector {
       b.throwing = null;
       return input(STILL, yaw, pitch, Stance.Stand, 0);
     }
+    const prey = order.kind === "grab" ? this.units[order.on!] : undefined;
+    if (prey?.seen && prey.life === Life.Active) return this.stalk(u, b, prey);
     const lift = order.kind === "ride" ? this.cars.find((c) => c.id === order.on && c.usable) : order.kind === "follow" ? this.findLift(u) : null;
     if (lift) return this.climbIn(u, b, lift);
     const station = order.kind === "man" ? this.posts.find((p) => p.id === order.on && p.gunner === null) : undefined;
@@ -605,6 +625,60 @@ export class AiDirector {
       return input(rolling ? { mx: 0, mz: 1 } : STILL, headingTo(u, cover), 0, Stance.Crouch, 0);
     }
     return this.advance(u, b, cover, { sprint: true });
+  }
+
+  // -- Holds -----------------------------------------------------------------
+
+  /** Creep up on an enemy from behind, going round them first when they look this way. */
+  private stalk(u: Unit, b: Brain, prey: Unit): Input {
+    this.dropCover(b);
+    if (isBehind(this.map, u, prey)) return input(STILL, headingTo(u, prey), 0, Stance.Stand, this.pressRide(b));
+    const d = distance2d(u, prey);
+    const bearing = headingTo(prey, u);
+    const off = angleDelta(prey.yaw, bearing);
+    const from = (yaw: number, gap: number): Point => ({ x: prey.x - Math.sin(yaw) * gap, y: prey.y, z: prey.z - Math.cos(yaw) * gap });
+    const behind = Math.abs(off) > HOLD.behind + 0.15;
+    if (behind && d < 3) return input(this.moveTo(u, b, from(prey.yaw + Math.PI, 0.6), headingTo(u, prey)), headingTo(u, prey), 0, Stance.Crouch, 0);
+    const goal = behind ? from(prey.yaw + Math.PI, 1) : from(bearing + (off < 0 ? -0.9 : 0.9), clamp(d, ROUND.least, ROUND.most));
+    const stance = d < STOOP ? Stance.Crouch : Stance.Stand;
+    return this.advance(u, b, this.nav.nearestOpen(goal, 3) ?? goal, { slow: behind && d < CREEP_UP && prey.speed < 0.5, stance });
+  }
+
+  /** With a prisoner: go where told, and shoot past them at whoever turns up. */
+  private escort(u: Unit, b: Brain, skill: Skill, order: Command): Input {
+    b.throwing = b.dash = null;
+    this.dropCover(b);
+    const enemy = this.spot(u, b, skill);
+    if (enemy && !this.isQuiet(u, order) && !this.waitsForLeader(u, enemy, order)) {
+      const head = headOf(u);
+      const aim = this.aimAt(b, skill, { ...head, y: head.y - 0.12 }, enemy);
+      this.pace(u, b, distance2d(u, enemy));
+      return input(STILL, aim.yaw, aim.pitch, Stance.Stand, Button.Aim | (this.fires(u, b, skill, aim.yaw) ? Button.Fire : 0));
+    }
+    if (!u.zone && b.lead && this.now - b.leadAt > LEAD_MEMORY) b.lead = null;
+    const act = this.support(u, b, order);
+    return { ...act, stance: Stance.Stand, buttons: act.buttons & Button.Aim };
+  }
+
+  /** Whether a teammate held as a shield is in the way of a shot. */
+  private wouldHitHeld(u: Unit, from: Vec3, enemy: Unit): boolean {
+    const to = chestOf(enemy);
+    const len = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) || 1e-6;
+    const dir = { x: (to.x - from.x) / len, y: (to.y - from.y) / len, z: (to.z - from.z) / len };
+    return this.units.some((o) => {
+      if (!o.held || o.team !== u.team) return false;
+      const { head, feet } = bodyPoints(o);
+      return rayCapsule(from, dir, head, feet, SPARE) < len;
+    });
+  }
+
+  /** Work round an enemy who hides behind a teammate, without shooting. */
+  private flank(u: Unit, b: Brain, enemy: Unit, aim: { yaw: number; pitch: number }): Input {
+    this.dropCover(b);
+    const way = headingTo(enemy, u) + (u.id % 2 === 0 ? 0.6 : -0.6);
+    const gap = clamp(distance2d(u, enemy), 6, 16);
+    const goal = { x: enemy.x - Math.sin(way) * gap, y: enemy.y, z: enemy.z - Math.cos(way) * gap };
+    return input(this.moveTo(u, b, this.nav.nearestOpen(goal, 3) ?? goal, aim.yaw), aim.yaw, aim.pitch, Stance.Stand, 0);
   }
 
   // -- Vehicles --------------------------------------------------------------
@@ -816,7 +890,7 @@ export class AiDirector {
       );
     let best: Unit | null = null;
     for (const o of this.units) {
-      if (o.team === u.team || o.life !== Life.Active || !o.seen) continue;
+      if (o.team === u.team || o.life !== Life.Active || !o.seen || o.held || this.prey.has(o.id)) continue;
       if (best && distance2d(p, best) <= distance2d(p, o)) continue;
       if (this.covers(p, o, u.team) && inView(o)) best = o;
     }
@@ -872,7 +946,8 @@ export class AiDirector {
       b.burstUntil = this.now + 0.8 + this.random() * 0.8;
       b.nextBurstAt = b.burstUntil + 0.4 + this.random() * 0.6;
     }
-    const fire = !quiet && this.now - b.spottedAt > skill.reaction && this.now < b.burstUntil && Math.abs(angleDelta(u.yaw, aim.yaw)) < 0.12;
+    const clear = !this.wouldHitHeld(u, { x: p.x, y: p.y + pivot, z: p.z }, enemy);
+    const fire = clear && !quiet && this.now - b.spottedAt > skill.reaction && this.now < b.burstUntil && Math.abs(angleDelta(u.yaw, aim.yaw)) < 0.12;
     return input(STILL, aim.yaw, aim.pitch, stance, fire ? Button.Fire : 0);
   }
 
@@ -899,7 +974,7 @@ export class AiDirector {
     let glimpse: Unit | null = null;
     let surer = 0;
     for (const o of this.units) {
-      if (o.team === u.team || o.life !== Life.Active || !o.seen) continue;
+      if (o.team === u.team || o.life !== Life.Active || !o.seen || o.held || this.prey.has(o.id)) continue;
       const d = distance2d(u, o);
       const known = b.target === o.id || (b.lastTarget === o.id && this.now - b.seenAt < RECOGNISE);
       // Only squads can hide. Placed enemies have no reason to.
@@ -1060,20 +1135,30 @@ export class AiDirector {
     return aim;
   }
 
+  /** Shoot in bursts, with pauses that grow with the distance. */
+  private pace(u: Unit, b: Brain, d: number): void {
+    if (this.now <= b.burstUntil || this.now <= b.nextBurstAt) return;
+    const long = u.sidearm ? 0.6 : u.role === "gunner" ? 1.3 : u.role === "sniper" ? 0.15 : 0.45;
+    b.burstUntil = this.now + long * (0.7 + this.random() * 0.6);
+    b.nextBurstAt = b.burstUntil + 0.35 + this.random() * 0.6 + d * 0.008;
+    if (b.cover && this.random() < 0.45) b.duckUntil = b.nextBurstAt;
+  }
+
+  /** In a burst, on target and quick enough. */
+  private fires(u: Unit, b: Brain, skill: Skill, yaw: number): boolean {
+    const onTarget = Math.abs(angleDelta(u.yaw, yaw)) < 0.12;
+    return this.now - b.spottedAt > skill.reaction && this.now < b.burstUntil && onTarget && !u.reloading;
+  }
+
   private fight(u: Unit, b: Brain, enemy: Unit, skill: Skill, order: Command): Input {
     const d = distance2d(u, enemy);
     const muzzle = { ...headOf(u), y: headOf(u).y - 0.12 };
     const aim = this.aimAt(b, skill, muzzle, enemy);
-    const tracked = this.now - b.spottedAt;
-
-    if (this.now > b.burstUntil && this.now > b.nextBurstAt) {
-      const long = u.sidearm ? 0.6 : u.role === "gunner" ? 1.3 : u.role === "sniper" ? 0.15 : 0.45;
-      b.burstUntil = this.now + long * (0.7 + this.random() * 0.6);
-      b.nextBurstAt = b.burstUntil + 0.35 + this.random() * 0.6 + d * 0.008;
-      if (b.cover && this.random() < 0.45) b.duckUntil = b.nextBurstAt;
+    if (this.wouldHitHeld(u, muzzle, enemy)) {
+      return u.zone || order.kind === "follow" ? this.flank(u, b, enemy, aim) : input(STILL, aim.yaw, aim.pitch, Stance.Stand, Button.Aim);
     }
-    const onTarget = Math.abs(angleDelta(u.yaw, aim.yaw)) < 0.12;
-    const fire = tracked > skill.reaction && this.now < b.burstUntil && onTarget && !u.reloading;
+    this.pace(u, b, d);
+    const fire = this.fires(u, b, skill, aim.yaw);
 
     // Someone who got round the side makes this cover useless.
     if (b.cover && !shields(b.cover, enemy)) this.dropCover(b);
@@ -1451,7 +1536,7 @@ export class AiDirector {
 
   /** With no human leading, an AI squad pushes toward the nearest enemy. */
   private hunt(u: Unit, b: Brain): Input {
-    const alive = this.units.filter((o) => o.team !== u.team && o.life === Life.Active);
+    const alive = this.units.filter((o) => o.team !== u.team && o.life === Life.Active && !o.held);
     if (alive.length === 0) return input(STILL, u.yaw, 0, Stance.Stand, 0);
     const foes = alive.filter((o) => o.seen);
     if (foes.length === 0 && !b.lead) {
@@ -1470,6 +1555,7 @@ export class AiDirector {
   }
 
   private pickPatient(u: Unit, reach: number): Unit | null {
+    if (u.holding) return null;
     let best: Unit | null = null;
     for (const o of this.units) {
       if (o.team !== u.team || o === u) continue;
@@ -1486,7 +1572,7 @@ export class AiDirector {
     let best: Unit | null = null;
     let bestD = Infinity;
     for (const o of this.units) {
-      if (o.team !== patient.team || o.human || o.life !== Life.Active) continue;
+      if (o.team !== patient.team || o.human || o.life !== Life.Active || o.holding || o.held) continue;
       // Medics revive faster, so they count as closer.
       const d = distance2d(o, patient) - (o.role === "medic" ? 15 : 0);
       if (d < bestD) {
