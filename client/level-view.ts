@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { type Level, parseLevel } from "../shared/level";
-import { fetchLocal, loadLocalModel } from "./local-files";
+import type { Level } from "../shared/level";
+import { fetchLevel, loadLocalModel } from "./local-files";
 import { joinModel, type OriginalTree } from "./originals";
 import type { Zones } from "./zones";
 
@@ -15,9 +15,9 @@ export interface LevelFiles {
 }
 
 export async function loadLevel(id: string): Promise<LevelFiles> {
-  const [bytes, model] = await Promise.all([fetchLocal(`levels/${id}.bin`, "GRLV"), loadLocalModel(`levels/${id}`)]);
-  if (!bytes || !model) throw new Error("This level is only in games started at home, after npm run convert");
-  const files: LevelFiles = { level: parseLevel(id, bytes), pieces: [], trees: [], sky: [] };
+  const [level, model] = await Promise.all([fetchLevel(id), loadLocalModel(`levels/${id}`)]);
+  if (!model) throw new Error("The model of this level is missing. Run npm run convert again");
+  const files: LevelFiles = { level, pieces: [], trees: [], sky: [] };
   const materials = new Map<THREE.Material, THREE.Material>();
   const paint = (from: THREE.Material): THREE.Material => {
     const material = materials.get(from) ?? baked(from as THREE.MeshStandardMaterial);

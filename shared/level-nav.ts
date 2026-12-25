@@ -1,4 +1,6 @@
 import type { Walk } from "./level";
+import type { GameMap } from "./map";
+import type { Area } from "./scenery";
 import { MinHeap, type Nav, type Point, type Waypoint } from "./nav";
 
 /** Highest step between neighbouring places, in centimetres. A little more than when they were worked out, for rounding. */
@@ -9,7 +11,22 @@ const FLOOR = 150;
 const EAGER = 1.15;
 const EAGER_FAR = 1.6;
 const FAR = 40;
+/** Things lower than this don't stop anyone, and neither do those that hang higher than the second number, in metres. */
+const [LOW, HIGH] = [0.35, 1.75];
+/** Clearance that people need. Anyone who asks for more is driving. */
+const ON_FOOT = 0.42;
+/** Highest step between places that a wheel can take, in centimetres. */
+const WHEEL_CLIMB = 25;
+/** How far from a road drivers look for the place on it that is closest to where they should go, in metres. */
+const OFF_ROAD = 60;
+/** Why a place is closed for now. */
+const Shut = { Tight: 1, Solid: 2, Parked: 4 } as const;
 const AROUND = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
+
+/** Places too tight for vehicles, which stay the same for a level. */
+const narrow = new WeakMap<Walk, Uint8Array>();
+
+const grown = (a: Area, by: number): Area => ({ minX: a.minX - by, maxX: a.maxX + by, minZ: a.minZ - by, maxZ: a.maxZ + by });
 
 /**
  * Finds ways through a level, whose floors can lie above each other. The places to walk come with the level, worked
@@ -26,8 +43,19 @@ export class LevelNav implements Nav {
   private readonly stamp: Uint32Array;
   private readonly closed: Uint32Array;
   private run = 0;
+  /** Flags from `Shut` for each place. */
+  private readonly shut: Uint8Array;
+  private readonly parked: number[] = [];
+  /** Whether anything closes places now. */
+  private solid = false;
 
-  constructor(private readonly walk: Walk) {
+  constructor(
+    private readonly walk: Walk,
+    /** Where to find what was put on the level later on. Its own walls and trees are in the places already. */
+    private readonly map: Pick<GameMap, "boxes"> | null = null,
+    /** Clearance to keep from solids, in metres. */
+    private readonly pad = ON_FOOT,
+  ) {
     const { n, cell, counts, heights } = walk;
     this.half = (n * cell) / 2;
     this.first = new Uint32Array(n * n + 1);
@@ -40,13 +68,97 @@ export class LevelNav implements Nav {
     this.from = new Int32Array(heights.length);
     this.stamp = new Uint32Array(heights.length);
     this.closed = new Uint32Array(heights.length);
+    this.shut = new Uint8Array(heights.length);
+    if (pad > ON_FOOT) this.shut.set(this.tight(pad));
+    this.refresh({ minX: -this.half, maxX: this.half, minZ: -this.half, maxZ: this.half });
   }
 
-  /** A felled tree opens hardly any new ways, so they stay as they were. */
-  refresh(): void {}
+  /** Close every place that is too near a wall or a drop for something this wide. */
+  private tight(room: number): Uint8Array {
+    let found = narrow.get(this.walk);
+    if (found) return found;
+    const { n, cell, heights } = this.walk;
+    found = new Uint8Array(heights.length);
+    const gap = new Float32Array(heights.length).fill(Infinity);
+    const beside = (i: number, k: number) => {
+      const s = this.square[i];
+      const [x, z] = [(s % n) + AROUND[k][0], Math.floor(s / n) + AROUND[k][1]];
+      return x < 0 || z < 0 || x >= n || z >= n ? -1 : this.placeNear(z * n + x, heights[i], k < 4 ? WHEEL_CLIMB : WHEEL_CLIMB * 1.4);
+    };
+    let edge: number[] = [];
+    for (let i = 0; i < heights.length; i++) {
+      if ([0, 1, 2, 3].every((k) => beside(i, k) >= 0)) continue;
+      gap[i] = 0;
+      edge.push(i);
+    }
+    // A place at the edge already has room for a person.
+    const wanted = room - ON_FOOT;
+    while (edge.length > 0) {
+      const next: number[] = [];
+      for (const i of edge) {
+        found[i] = Shut.Tight;
+        for (let k = 0; k < 8; k++) {
+          const to = beside(i, k);
+          const d = gap[i] + (k < 4 ? cell : cell * 1.414);
+          if (to < 0 || d >= wanted || d >= gap[to]) continue;
+          gap[to] = d;
+          next.push(to);
+        }
+      }
+      edge = next;
+    }
+    narrow.set(this.walk, found);
+    return found;
+  }
 
-  /** Levels have no vehicles. */
-  setParked(): void {}
+  /** The squares from one corner to another, as far as they are on the level. */
+  private squaresIn({ minX, maxX, minZ, maxZ }: Area): number[] {
+    const { n, cell } = this.walk;
+    const at = (v: number) => Math.min(n - 1, Math.max(0, Math.floor((v + this.half) / cell)));
+    const out: number[] = [];
+    if (maxX < -this.half || minX > this.half || maxZ < -this.half || minZ > this.half) return out;
+    for (let z = at(minZ); z <= at(maxZ); z++) for (let x = at(minX); x <= at(maxX); x++) out.push(z * n + x);
+    return out;
+  }
+
+  /** A felled tree opens hardly any new ways, so only what was put on the level counts. */
+  refresh(area: Area): void {
+    if (!this.map) return;
+    this.setParked([]);
+    const { shut, first, pad, walk: { n, cell, heights } } = this;
+    const added = this.map.boxes.filter((b) => !b.tree);
+    const touched = grown(area, pad);
+    if (this.solid) for (const s of this.squaresIn(touched)) for (let i = first[s]; i < first[s + 1]; i++) shut[i] &= ~Shut.Solid;
+    this.solid = added.length > 0;
+    for (const b of added) {
+      const near = grown({ minX: b.x - b.hx, maxX: b.x + b.hx, minZ: b.z - b.hz, maxZ: b.z + b.hz }, pad);
+      if (near.minX > touched.maxX || near.maxX < touched.minX || near.minZ > touched.maxZ || near.maxZ < touched.minZ) continue;
+      for (const s of this.squaresIn(near)) {
+        const [x, z] = [((s % n) + 0.5) * cell - this.half, (Math.floor(s / n) + 0.5) * cell - this.half];
+        if (Math.abs(x - b.x) >= b.hx + pad || Math.abs(z - b.z) >= b.hz + pad) continue;
+        for (let i = first[s]; i < first[s + 1]; i++) {
+          const y = heights[i] / 100;
+          if (b.y + b.hy > y + LOW && b.y - b.hy < y + HIGH) shut[i] |= Shut.Solid;
+        }
+      }
+    }
+  }
+
+  setParked(around: readonly Point[], reach = 0, covers: (x: number, z: number) => boolean = () => false): void {
+    const { shut, first, parked, walk: { n, cell, heights } } = this;
+    for (const i of parked) shut[i] &= ~Shut.Parked;
+    parked.length = 0;
+    for (const p of around) {
+      for (const s of this.squaresIn({ minX: p.x - reach, maxX: p.x + reach, minZ: p.z - reach, maxZ: p.z + reach })) {
+        if (first[s] === first[s + 1] || !covers(((s % n) + 0.5) * cell - this.half, (Math.floor(s / n) + 0.5) * cell - this.half)) continue;
+        for (let i = first[s]; i < first[s + 1]; i++) {
+          if (shut[i] & Shut.Parked || (p.y !== undefined && Math.abs(heights[i] / 100 - p.y) > 2)) continue;
+          shut[i] |= Shut.Parked;
+          parked.push(i);
+        }
+      }
+    }
+  }
 
   isOpen(x: number, z: number, y?: number): boolean {
     return this.placeIn(this.squareAt(x, z), y, y === undefined ? Infinity : FLOOR) >= 0;
@@ -57,8 +169,26 @@ export class LevelNav implements Nav {
     return i < 0 ? null : this.settle(p, i);
   }
 
-  reachable(): (p: Point, reach?: number) => boolean {
-    return (p, reach) => this.nearestOpen(p, reach) !== null;
+  reachable(from: Point): (p: Point, reach?: number) => boolean {
+    const { n, heights } = this.walk;
+    const seen = new Uint8Array(heights.length);
+    const start = this.nearest(from, 6, from.y);
+    const queue = start < 0 ? [] : [start];
+    for (const i of queue) seen[i] = 1;
+    for (let head = 0; head < queue.length; head++) {
+      const s = this.square[queue[head]];
+      for (let k = 0; k < 4; k++) {
+        const [x, z] = [(s % n) + AROUND[k][0], Math.floor(s / n) + AROUND[k][1]];
+        const next = x < 0 || z < 0 || x >= n || z >= n ? -1 : this.placeNear(z * n + x, heights[queue[head]], CLIMB);
+        if (next < 0 || seen[next]) continue;
+        seen[next] = 1;
+        queue.push(next);
+      }
+    }
+    return (p, reach = 6) => {
+      const i = this.nearest(p, reach, p.y);
+      return i >= 0 && seen[i] === 1;
+    };
   }
 
   walkable(a: Point, b: Point): boolean {
@@ -80,7 +210,8 @@ export class LevelNav implements Nav {
 
   findPath(a: Point, b: Point): Waypoint[] | null {
     const start = this.nearest(a, 6, a.y);
-    const goal = this.nearest(b, 6, b.y, a.y);
+    const driving = this.pad > ON_FOOT;
+    const goal = this.nearest(b, driving ? OFF_ROAD : 6, b.y, a.y);
     if (start < 0 || goal < 0) return null;
     const end = this.settle(b, goal);
     if (this.walkable(a, end)) return [end];
@@ -100,10 +231,13 @@ export class LevelNav implements Nav {
     open.push(start, estimate(start));
     /** Whether the four straight neighbours are open, in the order of AROUND. */
     const beside = [false, false, false, false];
+    /** The closest a vehicle has come. Roads rarely lead all the way. */
+    let [closest, left] = [start, estimate(start)];
     for (let cur = open.pop(); cur !== undefined; cur = open.pop()) {
       if (closed[cur] === run) continue;
       if (cur === goal) return this.smooth(a, goal, end);
       closed[cur] = run;
+      if (estimate(cur) < left) [closest, left] = [cur, estimate(cur)];
       const [ix, iz] = [square[cur] % n, Math.floor(square[cur] / n)];
       for (let k = 0; k < 8; k++) {
         const [dx, dz] = AROUND[k];
@@ -125,7 +259,7 @@ export class LevelNav implements Nav {
         open.push(next, c + estimate(next));
       }
     }
-    return null;
+    return driving && closest !== start ? this.smooth(a, closest, this.point(closest)) : null;
   }
 
   private smooth(a: Point, goal: number, end: Required<Point>): Waypoint[] {
@@ -167,10 +301,15 @@ export class LevelNav implements Nav {
   private placeNear(square: number, cm: number | undefined, most: number): number {
     if (square < 0) return -1;
     const [from, to] = [this.first[square], this.first[square + 1]];
-    if (cm === undefined) return to - 1 < from ? -1 : to - 1;
+    const { shut } = this;
+    if (cm === undefined) {
+      for (let i = to - 1; i >= from; i--) if (shut[i] === 0) return i;
+      return -1;
+    }
     let best = -1;
     let gap = most;
     for (let i = from; i < to; i++) {
+      if (shut[i] !== 0) continue;
       const d = Math.abs(this.walk.heights[i] - cm);
       if (d <= gap) [best, gap] = [i, d];
     }

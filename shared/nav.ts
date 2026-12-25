@@ -36,7 +36,7 @@ export interface Nav {
 
 /** The kind of navigation that suits a map. See `NavGrid` for what can be asked of it. Levels bring their own. */
 export const navFor = (map: GameMap, pad?: number, maxGrade?: number, vaults?: boolean): Nav =>
-  map.level ? new LevelNav(map.level.walk) : new NavGrid(map, pad, maxGrade, vaults);
+  map.level ? new LevelNav(map.level.walk, map, pad) : new NavGrid(map, pad, maxGrade, vaults);
 
 /** What a vault costs on top of its length, in metres of walking. Low enough that they rarely run round something instead. */
 const VAULT_COST = 0.5;

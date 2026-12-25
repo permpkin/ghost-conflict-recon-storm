@@ -5,6 +5,7 @@ import { SQUAD_SPACING } from "../../shared/soldier";
 import { joinRoute } from "../../shared/route";
 import type { Area } from "../../shared/scenery";
 import type { MapDocument, Ref } from "./document";
+import { FloorPlan } from "./floor-plan";
 import { Topo } from "./topo";
 
 const TEAM = ["#6fb7e0", "#e08a5b"];
@@ -30,6 +31,9 @@ export interface Cursor {
   ghost: ((g: CanvasRenderingContext2D) => void) | null;
 }
 
+/** How clearly things on other storeys are drawn. */
+const FADED = { open: 1, below: 0.45, above: 0.15 } as const;
+
 const layer = () => document.createElement("canvas").getContext("2d")!;
 
 /**
@@ -39,6 +43,8 @@ const layer = () => document.createElement("canvas").getContext("2d")!;
 export class Artboard {
   private readonly g: CanvasRenderingContext2D;
   private readonly topo = new Topo();
+  /** Stands in for the terrain on converted levels. */
+  plan: FloorPlan | null = null;
   private readonly ground = layer();
   private readonly things = layer();
   private readonly stale = { survey: true, ground: true, things: true };
@@ -69,6 +75,9 @@ export class Artboard {
     };
   }
 
+  /** Whether something isn't hidden in or taken off with a higher storey. */
+  inView = (o: { x: number; y?: number; z: number }): boolean => !this.plan || this.plan.seen(o) !== "above";
+
   /** Metres covered by a few pixels, for forgiving clicks. */
   get slack(): number {
     return (4 * devicePixelRatio) / this.scale;
@@ -85,6 +94,14 @@ export class Artboard {
     this.zoom = clamp(this.zoom * Math.exp(-e.deltaY * 0.0015), 1, Math.max(10, this.doc.body.size / 18));
     const after = this.toMap(e);
     this.pan(before.x - after.x, before.z - after.z);
+  }
+
+  /** Start on another map. */
+  opened(): void {
+    this.plan = this.doc.level && new FloorPlan(this.doc.level);
+    this.resetView();
+    this.groundChanged();
+    this.thingsChanged();
   }
 
   resetView(): void {
@@ -125,8 +142,12 @@ export class Artboard {
       stale.ground = stale.things = true;
       for (const { canvas: c } of [ground, things]) if (c.width !== width || c.height !== height) Object.assign(c, { width, height });
     }
-    if (stale.survey) topo.update(this.doc, this.changed);
-    if (stale.ground) topo.draw(ground, this.doc.body.size, this.aim(ground));
+    if (stale.survey && !this.plan) topo.update(this.doc, this.changed);
+    if (stale.ground) {
+      const metre = this.aim(ground);
+      if (this.plan) this.plan.draw(ground, this.doc.body.size);
+      else topo.draw(ground, this.doc.body.size, metre);
+    }
     if (stale.things) this.drawThings(things, this.aim(things));
     stale.survey = stale.ground = stale.things = false;
 
@@ -143,18 +164,36 @@ export class Artboard {
   private drawThings(g: CanvasRenderingContext2D, px: number): void {
     const { doc } = this;
     const { items, zones, guards, spawns, vehicles, routes, stands, entries } = doc.body;
+    const fade = (o: { x: number; y?: number; z: number }) => (g.globalAlpha = this.plan ? FADED[this.plan.seen(o)] : 1);
     for (const o of items) if (o.kind === "road") drawItem(g, o, px);
-    for (const o of items) if (o.kind !== "road") drawItem(g, o, px);
-    vehicles.forEach((v) => drawVehicle(g, v.kind, v.x, v.z, v.yaw, v.crew ? ENEMY : TEAM[v.team], px));
+    for (const o of items) {
+      fade(o);
+      if (o.kind !== "road") drawItem(g, o, px);
+    }
+    vehicles.forEach((v) => {
+      fade(v);
+      drawVehicle(g, v.kind, v.x, v.z, v.yaw, v.crew ? ENEMY : TEAM[v.team], px);
+    });
     zones.forEach((z) => drawZone(g, z.x, z.z, z.radius, z.count, px));
-    guards.forEach((o) => drawFacing(g, o.x, o.z, o.yaw, ENEMY, 1.3, px));
+    guards.forEach((o) => {
+      fade(o);
+      drawFacing(g, o.x, o.z, o.yaw, ENEMY, 1.3, px);
+    });
     spawns.forEach((s, team) => {
+      fade(s);
       for (let i = 0; i < 4; i++) drawFacing(g, s.x + (i - 1.5) * SQUAD_SPACING, s.z, s.yaw, TEAM[team], 0.8, px);
       text(g, `Team ${team + 1}`, s.x, s.z + 3.4, TEAM[team], px);
     });
 
-    stands.forEach((s) => drawStand(g, s.x, s.z, s.yaw, px));
-    entries.forEach((e) => drawEntry(g, e, px));
+    stands.forEach((s) => {
+      fade(s);
+      drawStand(g, s.x, s.z, s.yaw, px);
+    });
+    entries.forEach((e) => {
+      fade(e);
+      drawEntry(g, e, px);
+    });
+    g.globalAlpha = 1;
 
     // A dashed line ties each traveller to where it joins its route.
     g.strokeStyle = ROUTE;

@@ -722,7 +722,7 @@ export class AiDirector {
       const end = this.roads().nearestOpen(order, 15) ?? order;
       trip = {
         to: order,
-        route: { end: "stay", points: [{ x: end.x, z: end.z }] },
+        route: { end: "stay", points: [end] },
         driver: new Driver(car.kind, this.roads(), STOP_WITHIN),
         waitUntil: this.now + 10,
       };

@@ -1,4 +1,6 @@
 import type { Box, BoxKind, Foliage, GameMap, Guard, Route, Spawn, WaveEntry } from "./map";
+import { cratesOf, itemBoxes, plantsOf } from "./items";
+import type { LevelEdit } from "./map-file";
 import type { Vec3 } from "./math";
 import { type Surface, SURFACES } from "./surface";
 import { LevelNav } from "./level-nav";
@@ -317,11 +319,12 @@ export function parseLevel(id: string, bytes: ArrayBuffer): Level {
   return new Level(id, info, points, corners, parts, surfaces, walk);
 }
 
-/** The world that the game plays a level in. */
-export function levelMap(level: Level): GameMap {
+/** The world that the game plays a level in, with its own contents or those of an edited version. */
+export function levelMap(level: Level, edit?: LevelEdit): GameMap {
   const { info } = level;
+  const { items, guards, spawns, vehicles, routes, stands, entries } = edit ? settled(level, edit) : { ...info, items: [], vehicles: [], stands: [] };
   return {
-    name: info.name,
+    name: edit?.name ?? info.name,
     biome: "forest",
     hour: info.hour,
     water: null,
@@ -331,17 +334,38 @@ export function levelMap(level: Level): GameMap {
     samples: 2,
     heights: new Float32Array(4).fill(level.bottom),
     ground: null,
-    boxes: info.boxes,
+    boxes: [...info.boxes, ...items.flatMap((o) => itemBoxes(o, (x, z) => sameFloor(level, x, z, o.y!)))],
     roads: [],
-    foliage: info.foliage,
+    foliage: [...info.foliage, ...plantsOf(items)],
     zones: [],
-    guards: info.guards,
-    spawns: info.spawns,
-    vehicles: [],
-    routes: info.routes,
-    stands: [],
-    entries: info.entries,
-    crates: [],
+    guards,
+    spawns,
+    vehicles,
+    routes,
+    stands,
+    entries,
+    crates: cratesOf(items),
     level,
   };
+}
+
+/** The same edit with everything on a floor. The level may have changed since it was made. */
+export function settled(level: Level, edit: LevelEdit): LevelEdit {
+  const settle = <T extends { x: number; y?: number; z: number }>(o: T): T => ({ ...o, y: level.floorAt(o.x, o.z, o.y)?.y ?? o.y ?? level.bottom });
+  return {
+    ...edit,
+    items: edit.items.map(settle),
+    guards: edit.guards.map(settle),
+    spawns: edit.spawns.map(settle) as [Spawn, Spawn],
+    vehicles: edit.vehicles.map(settle),
+    routes: edit.routes.map((r) => ({ ...r, points: r.points.map(settle) })),
+    stands: edit.stands.map(settle),
+    entries: edit.entries.map(settle),
+  };
+}
+
+/** Height of the floor there, unless it is another storey or a drop. */
+function sameFloor(level: Level, x: number, z: number, y: number): number {
+  const floor = level.floorAt(x, z, y);
+  return floor && Math.abs(floor.y - y) < 1.5 ? floor.y : y;
 }

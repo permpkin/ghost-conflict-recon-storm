@@ -43,17 +43,17 @@ describe("painted ground", () => {
 
   it("is kept by the editor through saving, undo and a change of size", () => {
     const doc = new MapDocument(field(), null, () => {});
-    expect(doc.toFile().ground).toBeNull();
+    expect(doc.toMap().ground).toBeNull();
     doc.begin();
     brushOn(doc.ground, doc.samples, { x: 30, z: 30, radius: 9, surface: "tarmac", cover: 1 });
-    const saved = doc.toFile();
+    const saved = doc.toMap();
     expect(surfaceAt(buildMap(saved), 0, 0)).toBe("tarmac");
     expect(surfaceAt(buildMap(saved), 40, 0)).toBeNull();
     doc.resize(480);
-    expect(surfaceAt(buildMap(doc.toFile()), 0, 0)).toBe("tarmac");
-    expect(surfaceAt(buildMap(doc.toFile()), 40, 0)).toBeNull();
+    expect(surfaceAt(buildMap(doc.toMap()), 0, 0)).toBe("tarmac");
+    expect(surfaceAt(buildMap(doc.toMap()), 40, 0)).toBeNull();
     doc.undo();
-    expect(doc.toFile()).toEqual(field());
+    expect(doc.toMap()).toEqual(field());
   });
 
   it("is optional in saved maps, and checked", () => {

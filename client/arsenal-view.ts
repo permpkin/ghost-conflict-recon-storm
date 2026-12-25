@@ -63,9 +63,9 @@ export class ArsenalView {
   ) {
     addCrates(zones, map);
     const diamond = new THREE.SpriteMaterial({ map: diamondTexture(), color: READY, transparent: true, fog: false, depthWrite: false });
-    this.marks = map.crates.map(({ x, z }) => {
+    this.marks = map.crates.map(({ x, y, z }) => {
       const mark = new THREE.Sprite(diamond);
-      mark.position.set(x, terrainHeight(map, x, z) + 1.5, z);
+      mark.position.set(x, terrainHeight(map, x, z, y) + 1.5, z);
       mark.scale.setScalar(0.28);
       scene.add(mark);
       return mark;
@@ -137,9 +137,9 @@ export class ArsenalView {
 
   update(dt: number, state: ArmsState | null, camera: THREE.Camera, now: number): void {
     this.marks.forEach((mark, i) => {
-      const { x, z } = this.map.crates[i];
+      const { x, y, z } = this.map.crates[i];
       mark.visible = (state?.stock[i] ?? CRATE_STOCK) > 0 && Math.hypot(camera.position.x - x, camera.position.z - z) < MARK_RANGE;
-      mark.position.y = terrainHeight(this.map, x, z) + 1.5 + Math.sin(now / 400) * 0.06;
+      mark.position.y = terrainHeight(this.map, x, z, y) + 1.5 + Math.sin(now / 400) * 0.06;
     });
     this.flights = this.flights.filter((f) => {
       f.owed += dt;

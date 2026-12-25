@@ -1,4 +1,5 @@
 import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
+import { type Level, parseLevel } from "../shared/level";
 
 /**
  * Whether this build may look for files converted from the player's own copy of Ghost Recon.
@@ -37,6 +38,13 @@ export async function listLevels(): Promise<LevelEntry[]> {
   if (import.meta.env.MODE !== "home") return [];
   const bytes = await fetchLocal("levels/index.json", "[");
   return bytes ? (JSON.parse(new TextDecoder().decode(bytes)) as LevelEntry[]) : [];
+}
+
+/** The level itself, without anything to draw. */
+export async function fetchLevel(id: string): Promise<Level> {
+  const bytes = await fetchLocal(`levels/${id}.bin`, "GRLV");
+  if (!bytes) throw new Error("This level is only in games started at home, after npm run convert");
+  return parseLevel(id, bytes);
 }
 
 export async function loadLocalPicture(name: string): Promise<ImageBitmap | null> {

@@ -1,5 +1,5 @@
-import type { KitKind } from "./kits";
-import type { Box, BoxKind, Look } from "./map";
+import type { Crate, KitKind } from "./kits";
+import type { Box, BoxKind, Foliage, Look } from "./map";
 
 /** Everything the editor's picker can place, apart from enemies, starts and vehicles. */
 export const ITEM_KINDS = [
@@ -17,6 +17,8 @@ export type Turn = 0 | 1 | 2 | 3;
 export interface MapItem {
   kind: ItemKind;
   x: number;
+  /** Which floor, where a level has several above each other. */
+  y?: number;
   z: number;
   turn: Turn;
   /** Width and depth in metres before turning. */
@@ -87,6 +89,14 @@ export const usualItem = (kind: ItemKind, x: number, z: number, turn: Turn = 0):
 /** Size on the map after turning. */
 export const footprint = ({ w, d, turn }: Pick<MapItem, "w" | "d" | "turn">): { w: number; d: number } =>
   turn % 2 ? { w: d, d: w } : { w, d };
+
+const onFloor = ({ x, y, z }: MapItem) => (y === undefined ? { x, z } : { x, y, z });
+
+export const plantsOf = (items: readonly MapItem[]): Foliage[] =>
+  items.filter((i) => isFoliage(i.kind)).map((i) => ({ kind: i.kind as Foliage["kind"], ...onFloor(i), rx: footprint(i).w / 2, rz: footprint(i).d / 2, h: i.h }));
+
+export const cratesOf = (items: readonly MapItem[]): Crate[] =>
+  items.flatMap((i) => (i.kind === "supply" && i.kit ? [{ ...onFloor(i), kit: i.kit }] : []));
 
 type Ground = (x: number, z: number) => number;
 

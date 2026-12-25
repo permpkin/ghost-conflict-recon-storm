@@ -1,11 +1,13 @@
-import { AT_HOME } from "../local-files";
+import { AT_HOME, fetchLevel, listLevels } from "../local-files";
 import {
   isFoliage, ITEM_KINDS, type ItemKind, ITEMS, type ItemSpec, type MapItem, usualItem,
 } from "../../shared/items";
 import { KIT_KINDS, KITS } from "../../shared/kits";
+import { isLevelId, type Level, levelMap } from "../../shared/level";
+import { contentsOf } from "../../shared/level-edit";
 import { type Biome, BIOMES, type EnemyZone, type Route, type Spawn, type VehicleSpawn, type WaveEntry, terrainHeight } from "../../shared/map";
 import { buildMap } from "../../shared/map-build";
-import { cleanMapName, LIMITS, MAP_SIZES, type MapFile, type MapSize, MAX_ENEMIES, MAX_ITEMS, parseMapFile, WHITE } from "../../shared/map-file";
+import { cleanMapName, fitsLevel, isLevelEdit, LIMITS, MAP_SIZES, type MapSize, parseSaved, type SavedFile, WHITE } from "../../shared/map-file";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../../shared/maps";
 import { ApiError } from "../api";
 import { deleteMap, fetchMap, listMaps, saveMap } from "../maps";
@@ -14,6 +16,7 @@ import { VEHICLES } from "../../shared/vehicle";
 import { type Surface, SURFACES } from "../../shared/surface";
 import { type Brush, brushOn, dab } from "./brush";
 import { blankMap, MapDocument, type Ref, round, type Traveller } from "./document";
+import type { FloorPlan } from "./floor-plan";
 import { contourGap, SURFACE_LOOK } from "./topo";
 import type { Viewer } from "./viewer";
 
@@ -36,6 +39,8 @@ function find<T extends HTMLElement>(id: string): T {
 }
 
 const DRAFT = "mapDraft";
+/** Off until the last draft is open, which takes a while with a level, so that it isn't written over before. */
+let keeps = false;
 /** Smallest and largest brush radius in metres. */
 const BRUSH_SIZE = [4, 50] as const;
 const PAINT_SIZE = [3, 50] as const;
@@ -103,7 +108,7 @@ function scheduleCheck(): void {
 
 function keepAndCheck(): void {
   const file = doc.toFile();
-  localStorage.setItem(DRAFT, JSON.stringify({ file, id: doc.id }));
+  if (keeps || doc.canUndo) localStorage.setItem(DRAFT, JSON.stringify({ file, id: doc.id }));
   const answer = findProblems(file);
   const id = checks;
   answer.then((problems) => {
@@ -116,7 +121,7 @@ const checker = new Worker(new URL("./check.ts", import.meta.url), { type: "modu
 let checks = 0;
 
 /** What makes a map unplayable. */
-const findProblems = (file: MapFile) =>
+const findProblems = (file: SavedFile) =>
   new Promise<string[]>((resolve, reject) => {
     const id = ++checks;
     const done = new AbortController();
@@ -197,7 +202,8 @@ function ghost({ x, z }: { x: number; z: number }) {
 }
 
 function hint(): string {
-  const at = pointer ? `${doc.metresAt(pointer.x, pointer.z).toFixed(1)} m high. ` : "";
+  const high = pointer && (board.plan ? board.plan.floorAt(pointer.x, pointer.z) : doc.metresAt(pointer.x, pointer.z));
+  const at = high === null ? "" : `${high.toFixed(1)} m high. `;
   switch (tool.type) {
     case "brush":
       return `${at}Drag to ${BRUSH_LABELS[tool.brush].toLowerCase()}. [ and ] change the brush size. Scroll to zoom, right-drag to move around.`;
@@ -205,7 +211,8 @@ function hint(): string {
       return `Drag to ${tool.surface ? "paint" : "clear the paint"}. [ and ] change the brush size. Scroll to zoom, right-drag to move around.`;
     case "select":
       if (selected?.list === "routes") return "Drag to move this point. Delete removes it.";
-      return selected ? "Drag to move, R to turn, Delete to remove." : "Click something to change it.";
+      if (selected) return "Drag to move, R to turn, Delete to remove.";
+      return board.plan ? `${at}Click something to change it. [ and ] take storeys off and put them back.` : "Click something to change it.";
     case "item":
       return paints(tool.kind) ? "Click to place one, or drag to scatter several." : "Click to place. R turns it.";
     case "route":
@@ -222,17 +229,26 @@ function hint(): string {
 const paints = (kind: ItemKind) => ITEMS[kind].group === "Trees and rocks" || isFoliage(kind);
 const vary = (v: number, [lo, , hi]: ItemSpec["h"]) => round(Math.min(hi, Math.max(lo, v * (0.8 + Math.random() * 0.4))));
 
-/** Returns false when a limit is reached. */
+/** Where something put here would go. On a level that is the floor in view, and null without one. */
+function spotAt({ x, z }: { x: number; z: number }): { x: number; y?: number; z: number } | null {
+  if (!board.plan) return { x: round(x), z: round(z) };
+  const y = board.plan.floorAt(x, z);
+  if (y === null) say("There is no floor here", true);
+  return y === null ? null : { x: round(x), y: round(y), z: round(z) };
+}
+
+/** Returns false when it can't go there or a limit is reached. */
 function place(x: number, z: number): boolean {
-  const at = { x: round(x), z: round(z) };
-  const { body } = doc;
+  const at = spotAt({ x, z });
+  if (!at) return false;
+  const { body, limits } = doc;
   const full = (what: string, max: number) => {
     say(`A map can have ${max} ${what} at most`, true);
     return false;
   };
   switch (tool.type) {
     case "item": {
-      if (body.items.length >= MAX_ITEMS[body.size]) return full("objects", MAX_ITEMS[body.size]);
+      if (body.items.length >= limits.items) return full("objects", limits.items);
       const o = { ...itemFor(tool.kind), ...at };
       const spec = ITEMS[tool.kind];
       if (paints(tool.kind)) Object.assign(o, { w: vary(o.w, spec.w), d: vary(o.d, spec.d), h: vary(o.h, spec.h) });
@@ -240,15 +256,15 @@ function place(x: number, z: number): boolean {
       break;
     }
     case "zone":
-      if (body.zones.length >= LIMITS.zones) return full("enemy zones", LIMITS.zones);
+      if (body.zones.length >= limits.zones) return full("enemy zones", limits.zones);
       body.zones.push({ ...nextZone, ...at });
       break;
     case "guard":
-      if (body.guards.length >= MAX_ENEMIES) return full("enemies", MAX_ENEMIES);
+      if (body.guards.length >= limits.enemies) return full("enemies", limits.enemies);
       body.guards.push({ ...nextSpawn, ...at });
       break;
     case "vehicle":
-      if (body.vehicles.length >= LIMITS.vehicles) return full("vehicles", LIMITS.vehicles);
+      if (body.vehicles.length >= limits.vehicles) return full("vehicles", limits.vehicles);
       body.vehicles.push({ ...nextVehicle, kind: tool.kind, ...at });
       break;
     case "stand":
@@ -256,7 +272,7 @@ function place(x: number, z: number): boolean {
       body.stands = [{ ...nextSpawn, ...at }];
       break;
     case "entry":
-      if (body.entries.length >= LIMITS.entries) return full("wave entry points", LIMITS.entries);
+      if (body.entries.length >= limits.entries) return full("wave entry points", limits.entries);
       body.entries.push({ ...at, by: tool.by });
       break;
     case "route":
@@ -267,8 +283,8 @@ function place(x: number, z: number): boolean {
 
 function placePoint(at: Route["points"][number]): boolean {
   const { routes } = doc.body;
-  if (!drawing && routes.length >= LIMITS.routes) {
-    say(`A map can have ${LIMITS.routes} routes at most`, true);
+  if (!drawing && routes.length >= doc.limits.routes) {
+    say(`A map can have ${doc.limits.routes} routes at most`, true);
     return false;
   }
   if (!drawing?.points.length) drawing = { points: [at], index: null, traveller: drawing?.traveller ?? null };
@@ -295,7 +311,7 @@ function finishRoute(): void {
 
 /** Draw a route that this enemy or vehicle will follow. */
 function drawRouteFrom(o: Traveller): void {
-  if (doc.body.routes.length >= LIMITS.routes) return say(`A map can have ${LIMITS.routes} routes at most`, true);
+  if (doc.body.routes.length >= doc.limits.routes) return say(`A map can have ${doc.limits.routes} routes at most`, true);
   choose({ type: "route" });
   drawing = { points: [], index: null, traveller: o };
   draw();
@@ -322,7 +338,7 @@ board.canvas.addEventListener("pointerdown", (e) => {
     return;
   }
   if (tool.type === "select") {
-    selected = doc.pick(p.x, p.z, board.slack);
+    selected = doc.pick(p.x, p.z, board.slack, board.inView);
     const o = selected && doc.get(selected);
     drag = o ? { kind: "move", from: p, grip: { x: o.x - p.x, z: o.z - p.z } } : null;
     drawSettings();
@@ -339,10 +355,12 @@ board.canvas.addEventListener("pointerdown", (e) => {
   if (!inside(p)) return;
   if (tool.type === "route" && !drawing?.points.length) {
     // One point isn't a route yet, so there is nothing to undo.
-    placePoint({ x: round(p.x), z: round(p.z) });
+    const at = spotAt(p);
+    if (at) placePoint(at);
     draw();
     return;
   }
+  if (!spotAt(p)) return;
   doc.begin();
   if (place(p.x, p.z) && tool.type === "item" && paints(tool.kind)) drag = { kind: "scatter", from: p };
   doc.changed();
@@ -445,6 +463,8 @@ new ResizeObserver(() => {
 
 function buildTools(): void {
   const nav = find("tools");
+  nav.replaceChildren();
+  const { level } = doc;
   const group = (title: string, tools: [string, Tool][]) => {
     const h = document.createElement("h2");
     h.textContent = title;
@@ -465,15 +485,16 @@ function buildTools(): void {
     nav.append(h, box);
   };
   const items = (name: ItemSpec["group"]) =>
-    ITEM_KINDS.filter((k) => ITEMS[k].group === name).map((kind): [string, Tool] => [ITEMS[kind].label, { type: "item", kind }]);
+    ITEM_KINDS.filter((k) => ITEMS[k].group === name && (!level || fitsLevel(k))).map((kind): [string, Tool] => [ITEMS[kind].label, { type: "item", kind }]);
   group("Edit", [["Select and move", { type: "select" }]]);
-  group("Terrain", Object.entries(BRUSH_LABELS).map(([b, label]) => [label, { type: "brush", brush: b as Brush }]));
-  group("Paint the ground", [
+  if (!level) group("Terrain", Object.entries(BRUSH_LABELS).map(([b, label]) => [label, { type: "brush", brush: b as Brush }]));
+  if (!level) group("Paint the ground", [
     ...SURFACES.map((surface): [string, Tool] => [SURFACE_LOOK[surface].label, { type: "surface", surface }]),
     ["Clear paint", { type: "surface", surface: null }],
   ]);
-  for (const name of ["Trees and rocks", "Foliage", "Buildings", "Walls", "Props"] as const) group(name, items(name));
-  group("Enemies", [["Enemy zone", { type: "zone" }], ["Enemy spawn point", { type: "guard" }]]);
+  for (const name of ["Trees and rocks", "Foliage", "Buildings", "Walls", "Props"] as const) if (items(name).length > 0) group(name, items(name));
+  const guard: [string, Tool] = ["Enemy spawn point", { type: "guard" }];
+  group("Enemies", level ? [guard] : [["Enemy zone", { type: "zone" }], guard]);
   group("Wave mode", [
     ["Squad start", { type: "stand" }], ["Entry on foot", { type: "entry", by: "foot" }], ["Vehicle entry", { type: "entry", by: "vehicle" }],
   ]);
@@ -602,6 +623,15 @@ const routeField = (o: Traveller) =>
     else o.route = v;
   }, true);
 
+/** Which storey of a level something is on, where there are several. */
+function floorField(o: { x: number; y?: number; z: number }): HTMLElement[] {
+  const floors = doc.floorsAt(o.x, o.z);
+  if (floors.length < 2 || o.y === undefined) return [];
+  const { y } = o;
+  const here = floors.reduce((best, f) => (Math.abs(f - y) < Math.abs(best - y) ? f : best));
+  return [picker("Floor at", here, floors.map((f) => [f, `${f} m`] as const), (v) => doc.setFloor(o, v), true)];
+}
+
 /** Vehicles belong to an enemy crew, or wait empty near a team's start. */
 function vehicleFields(o: VehicleSpawn, kind: VehicleSpawn["kind"], edits: boolean): HTMLElement[] {
   const crewed = (o.crew ?? 0) > 0;
@@ -643,17 +673,17 @@ function drawSettings(): void {
       const { index } = selected;
       row.append(button("Remove point", removeIt), button("Remove route", () => removeRoute(index)));
       const route = doc.body.routes[index];
-      return title(`Route ${index + 1}`, picker("At the end", route.end, ROUTE_ENDS, (v) => (route.end = v), true), row);
+      return title(`Route ${index + 1}`, picker("At the end", route.end, ROUTE_ENDS, (v) => (route.end = v), true), ...floorField(o), row);
     }
     if ("turn" in o || "yaw" in o) row.append(button("Turn", turnIt));
     if (selected.list !== "spawns") row.append(button("Remove", removeIt));
     row.append(button("Show in 3D", () => void show3d(o)));
     const travels = selected.list === "zones" || selected.list === "guards" || ("crew" in o && (o.crew ?? 0) > 0);
-    const extra = travels ? [routeField(o as Traveller)] : [];
+    const extra = [...floorField(o), ...(travels ? [routeField(o as Traveller)] : [])];
     if (travels) row.append(button("Draw a route", () => drawRouteFrom(o as Traveller)));
-    if ("by" in o) title("Wave entry point", picker("Arrive", o.by, ENTRY_KINDS, (v) => (o.by = v), true), row);
-    else if (selected.list === "stands") title("Wave mode start", row);
-    else if ("turn" in o) title(ITEMS[o.kind].label, ...itemFields(o, true), row);
+    if ("by" in o) title("Wave entry point", picker("Arrive", o.by, ENTRY_KINDS, (v) => (o.by = v), true), ...extra, row);
+    else if (selected.list === "stands") title("Wave mode start", ...extra, row);
+    else if ("turn" in o) title(ITEMS[o.kind].label, ...itemFields(o, true), ...extra, row);
     else if ("radius" in o) title("Enemy zone", ...zoneFields(o, true), ...extra, row);
     else if ("kind" in o) title(o.kind === "jeep" ? "Jeep" : "Truck", ...vehicleFields(o, o.kind, true), ...extra, row);
     else title(selected.list === "guards" ? "Enemy spawn point" : `Team ${selected.index + 1} start`, ...extra, row);
@@ -702,11 +732,12 @@ function drawMapSettings(): void {
   const { body } = doc;
   const name = find<HTMLInputElement>("map-name");
   if (document.activeElement !== name) name.value = body.name;
+  if (doc.level && board.plan) return drawLevelSettings(doc.level, board.plan);
   const wet = body.water !== null;
   const fields = [
     picker("Landscape", body.biome, BIOMES.map((b) => [b, BIOME_LABELS[b]] as const), (v) => (body.biome = v), true),
     slider({ label: "Time of day", value: body.hour, min: 0, max: 24, step: 0.5, show: clock, set: (v) => (body.hour = v) }, true),
-    picker<MapSize>("Size", body.size, MAP_SIZES.map((s) => [s, `${s} × ${s} m`] as const), resizeMap, true),
+    picker<MapSize>("Size", body.size as MapSize, MAP_SIZES.map((s) => [s, `${s} × ${s} m`] as const), resizeMap, true),
     slider({ label: "Highest", value: body.relief, min: LIMITS.relief[0], max: LIMITS.relief[1], step: 1, show: metres, set: setRelief }, true),
     checkbox("Water", "Enable water", wet, (on) => (body.water = on ? doc.lowGround() : null)),
   ];
@@ -726,6 +757,30 @@ function drawMapSettings(): void {
   const gap = contourGap(body.relief);
   find("legend").textContent = `Contour lines every ${gap} m, bold every ${gap * 5} m`;
   fill(find("map-settings"), fields);
+}
+
+/** The level itself stays as it is, so there is only the choice of what to look at. */
+function drawLevelSettings({ info }: Level, plan: FloorPlan): void {
+  const note = document.createElement("p");
+  note.textContent = `${info.name}, ${info.size} × ${info.size} m. Its ground, buildings and trees stay as they are.`;
+  const { low, high } = plan;
+  find("legend").textContent = `From ${low} m to ${high} m high. Dark lines are walls, and nobody can walk on grey ground`;
+  fill(find("map-settings"), [
+    note, slider({ label: "Show up to", value: plan.cut, min: low, max: high, step: 0.5, show: metres, set: cutAt }, false),
+  ]);
+}
+
+/** Take everything above this height off the level. */
+function cutAt(height: number): void {
+  const { plan } = board;
+  if (!plan) return;
+  plan.cut = Math.min(plan.high, Math.max(plan.low, height));
+  if (selected) {
+    const o = doc.get(selected);
+    if (o && !board.inView(o)) selected = null;
+    drawSettings();
+  }
+  redraw();
 }
 
 function resizeMap(size: MapSize): void {
@@ -790,6 +845,10 @@ addEventListener("keydown", (e) => {
     e.preventDefault();
     finishRoute();
   } else if (key === "escape") choose({ type: "select" });
+  else if ((key === "[" || key === "]") && board.plan) {
+    cutAt(board.plan.cut + (key === "]" ? 1 : -1));
+    drawMapSettings();
+  }
   else if ((key === "[" || key === "]") && brushInUse()) {
     const [used, [least, most]] = tool.type === "surface" ? [paint, PAINT_SIZE] : [brush, BRUSH_SIZE];
     used.radius = Math.min(most, Math.max(least, used.radius + (key === "]" ? 2 : -2)));
@@ -808,14 +867,28 @@ find<HTMLInputElement>("map-name").addEventListener("change", (e) => {
   doc.changed();
 });
 
-function openFile(file: MapFile, id: string | null): void {
+function openFile({ file, id, level }: Opened): void {
   selected = null;
-  doc.open(file, id);
-  board.resetView();
+  doc.open(file, id, level);
+  board.opened();
+  buildTools();
+  // The tool in use may not be there any more.
+  choose(level ? { type: "select" } : tool);
 }
 
+/** Anything the editor can have open. */
+interface Opened {
+  file: SavedFile;
+  id: string | null;
+  /** For edited levels. */
+  level: Level | null;
+}
+
+/** Get the level that a file needs, if it needs one. */
+const withLevel = async (file: SavedFile, id: string | null): Promise<Opened> => ({ file, id, level: isLevelEdit(file) ? await fetchLevel(file.level) : null });
+
 /** Check the map right away and list what is wrong. Null if the check itself failed. */
-async function checked(file: MapFile): Promise<string[] | null> {
+async function checked(file: SavedFile): Promise<string[] | null> {
   clearTimeout(refreshTimer);
   try {
     const problems = await findProblems(file);
@@ -830,7 +903,7 @@ async function checked(file: MapFile): Promise<string[] | null> {
 let viewer: Viewer | null = null;
 
 /** Build the map as the game draws it and open it on top, optionally close to one spot. */
-async function show3d(at?: { x: number; z: number }): Promise<void> {
+async function show3d(at?: { x: number; y?: number; z: number }): Promise<void> {
   say("Building the 3D view…");
   const file = doc.toFile();
   const problems = await checked(file);
@@ -844,10 +917,12 @@ async function show3d(at?: { x: number; z: number }): Promise<void> {
       if (AT_HOME) await (await import("../originals")).loadOriginals();
       viewer = new Viewer(find("scene"));
     }
-    const map = buildMap(file);
+    const files = isLevelEdit(file) ? await (await import("../level-view")).loadLevel(file.level) : undefined;
+    const map = files && isLevelEdit(file) ? levelMap(files.level, file) : buildMap(doc.toMap());
     dialog.showModal();
-    viewer.show(map);
-    if (at) viewer.lookAt(at.x, terrainHeight(map, at.x, at.z), at.z);
+    viewer.show(map, files);
+    const near = at ?? (files && map.spawns[0]);
+    if (near) viewer.lookAt(near.x, terrainHeight(map, near.x, near.z, near.y), near.z);
     say("");
   } catch (error) {
     dialog.close();
@@ -896,22 +971,31 @@ find("new").addEventListener("click", () => showLibrary(true));
 find("open").addEventListener("click", () => showLibrary(false));
 
 /** Opening replaces the current map, so the list also offers a way back to it. */
-let replaced: { file: MapFile; id: string | null } | null = null;
+let replaced: Opened | null = null;
 
 async function load(id: string, mine: boolean): Promise<void> {
+  if (isLevelId(id)) return loadOriginal(id);
   const file = await fetchMap(id);
-  swap(mine ? file : { ...file, name: cleanMapName(`${file.name.slice(0, LIMITS.name - 5)} copy`) }, mine ? id : null);
+  swap(await withLevel(mine ? file : { ...file, name: cleanMapName(`${file.name.slice(0, LIMITS.name - 5)} copy`) }, mine ? id : null));
   say(mine ? `Opened “${file.name}”` : `Opened a copy of “${file.name}”`);
 }
 
-function swap(file: MapFile, id: string | null): void {
-  replaced = { file: doc.toFile(), id: doc.id };
-  openFile(file, id);
+/** Start an edited version of a level from what it comes with. */
+async function loadOriginal(id: string): Promise<void> {
+  const level = await fetchLevel(id);
+  swap({ file: contentsOf(level), id: null, level });
+  say(`Opened a copy of “${level.info.name}”`);
+}
+
+function swap(next: Opened): void {
+  keeps = true;
+  replaced = { file: doc.toFile(), id: doc.id, level: doc.level };
+  openFile(next);
 }
 
 function showLibrary(fresh: boolean): void {
   if (fresh) {
-    swap(blankMap(), null);
+    swap({ file: blankMap(), id: null, level: null });
     say("Started a new map. Open lists the one you were working on");
     return;
   }
@@ -922,6 +1006,7 @@ function showLibrary(fresh: boolean): void {
   const entry = (name: string, detail: string, run: () => void | Promise<void>) => {
     const li = document.createElement("li");
     const b = button(name, () => {
+      note.textContent = `Opening “${name}”…`;
       Promise.resolve(run()).then(() => dialog.close(), fail);
     });
     const small = document.createElement("small");
@@ -934,19 +1019,21 @@ function showLibrary(fresh: boolean): void {
     ...BUILT_IN_IDS.map((id) => entry(BUILT_IN[id]().name, "Built in. Opens as a copy", () => load(id, false))),
   );
   if (replaced) {
-    const { file, id } = replaced;
-    list.prepend(entry(file.name, "The map you had open before this one", () => swap(file, id)));
+    const before = replaced;
+    list.prepend(entry(before.file.name, "The map you had open before this one", () => swap(before)));
   }
   note.textContent = "Loading saved maps…";
-  listMaps().then((maps) => {
+  Promise.all([listMaps(), listLevels()]).then(([maps, levels]) => {
     note.textContent = "";
+    const names = new Map(levels.map((l) => [l.id, l.name]));
     for (const m of maps.sort((a, b) => Number(b.mine) - Number(a.mine))) {
       const { mine } = m;
-      const about = `${BIOME_LABELS[m.biome]}, ${m.size} m, ${m.enemies} ${m.enemies === 1 ? "enemy" : "enemies"}`;
+      const about = `${m.level ? (names.get(m.level) ?? "Level that isn't here") : BIOME_LABELS[m.biome]}, ${m.size} m, ${m.enemies} ${m.enemies === 1 ? "enemy" : "enemies"}`;
       const li = entry(m.name, mine ? `Yours. ${about}` : `${about}. Opens as a copy`, () => load(m.id, mine));
       if (mine) li.append(deleteButton(m.id, li, fail));
       list.append(li);
     }
+    list.append(...levels.map((l) => entry(l.name, `${l.game ?? "Ghost Recon"}. Opens as a copy, with the level itself fixed`, () => load(l.id, false))));
   }, fail);
   dialog.showModal();
 }
@@ -971,10 +1058,10 @@ function deleteButton(id: string, li: HTMLElement, fail: (error: unknown) => voi
 
 // -- Start ---------------------------------------------------------------------------
 
-function readDraft(): { file: MapFile; id: string | null } | null {
+function readDraft(): Omit<Opened, "level"> | null {
   try {
     const { file, id } = JSON.parse(localStorage.getItem(DRAFT) ?? "null") as { file: unknown; id: unknown };
-    const result = parseMapFile(file);
+    const result = parseSaved(file);
     return "file" in result ? { file: result.file, id: typeof id === "string" ? id : null } : null;
   } catch {
     // No draft, or one from an older version of the editor.
@@ -984,10 +1071,14 @@ function readDraft(): { file: MapFile; id: string | null } | null {
 
 buildTools();
 choose(tool);
-const draft = readDraft();
-if (draft) openFile(draft.file, draft.id);
-const linked = new URLSearchParams(location.search).get("map");
-if (linked) {
-  const mine = isBuiltIn(linked) ? Promise.resolve(false) : listMaps().then((maps) => maps.some((m) => m.id === linked && m.mine));
-  mine.then((own) => load(linked, own)).catch((error: unknown) => say(error instanceof Error ? error.message : "That map couldn't be opened", true));
+
+async function start(): Promise<void> {
+  const draft = readDraft();
+  if (draft) openFile(await withLevel(draft.file, draft.id));
+  keeps = true;
+  const linked = new URLSearchParams(location.search).get("map");
+  if (!linked) return;
+  const mine = !isBuiltIn(linked) && !isLevelId(linked) && (await listMaps()).some((m) => m.id === linked && m.mine);
+  await load(linked, mine);
 }
+start().catch((error: unknown) => say(error instanceof Error ? error.message : "That map couldn't be opened", true));

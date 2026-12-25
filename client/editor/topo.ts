@@ -38,7 +38,7 @@ interface Label {
 /** Metres between contour lines. */
 export const contourGap = (relief: number) => (relief <= 8 ? 0.25 : relief <= 16 ? 0.5 : relief <= 40 ? 1 : 2);
 
-function tint(share: number): Rgb {
+export function tint(share: number): Rgb {
   const at = clamp(share, 0, 1) * (TINTS.length - 1);
   const i = Math.min(TINTS.length - 2, Math.floor(at));
   const [a, b] = [TINTS[i], TINTS[i + 1]];

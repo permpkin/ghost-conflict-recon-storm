@@ -112,7 +112,7 @@ export class Driver {
     const half = VEHICLES[this.kind].hull.half.z;
     const open = (way: number) => {
       const d = (half + 1.2) * way;
-      return this.nav.isOpen(pose.x + ahead.x * d, pose.z + ahead.z * d);
+      return this.nav.isOpen(pose.x + ahead.x * d, pose.z + ahead.z * d, pose.y);
     };
 
     const backing = now < this.reverseUntil;

@@ -3,6 +3,7 @@ import { boardable, poseOf, VehicleStatus } from "../shared/fleet";
 import { GRENADE_BLAST } from "../shared/grenade";
 import { crateInReach, gunInReach, KIT_KINDS, KITS, limitAim, setupSpot } from "../shared/kits";
 import { isLevelId, levelMap } from "../shared/level";
+import { isLevelEdit, type LevelEdit } from "../shared/map-file";
 import { type GameMap, raycastWorld, terrainHeight } from "../shared/map";
 import { buildMap } from "../shared/map-build";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
@@ -227,9 +228,9 @@ let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gren
 );
 
 /** Get a level ready. Returns a function that shows it. */
-async function openLevel(id: string): Promise<() => void> {
+async function openLevel(id: string, edit?: LevelEdit): Promise<() => void> {
   const files = await loadLevel(id);
-  return () => changeMap(levelMap(files.level), files);
+  return () => changeMap(levelMap(files.level, edit), files);
 }
 
 function changeMap(next: GameMap, files?: LevelFiles): void {
@@ -955,7 +956,7 @@ function join(choice: Omit<JoinOptions, "name" | "team" | "invite"> & Partial<Jo
       },
       notice: (text) => hud.addFeed(text),
       async map(given) {
-        const show = "level" in given ? await openLevel(given.level) : () => changeMap(buildMap(given));
+        const show = "level" in given ? await openLevel(given.level, given.edit) : () => changeMap(buildMap(given));
         if (net !== connection) return null;
         show();
         return scenery;
@@ -1069,7 +1070,7 @@ async function previewMap(): Promise<void> {
     if (isLevelId(id)) show = await openLevel(id);
     else {
       const file = await fetchMap(id);
-      show = () => changeMap(buildMap(file));
+      show = isLevelEdit(file) ? await openLevel(file.level, file) : () => changeMap(buildMap(file));
     }
     if (!net && mapField.value === id) show();
   } catch (error) {

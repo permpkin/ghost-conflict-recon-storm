@@ -4,7 +4,7 @@ import type { Box, BoxKind, Look, TreeKind } from "../shared/map";
 import { seededRandom } from "../shared/math";
 import type { GameEvent } from "../shared/protocol";
 import { solidsAround } from "../shared/solids";
-import { type Break, cellBox, cellIndex, FOOTING, gapTo, hasFooting, type Piece, type Scenery, withFooting } from "../shared/scenery";
+import { type Break, cellBox, cellIndex, FOOTING, gapTo, type Piece, type Scenery, withFooting } from "../shared/scenery";
 import { Life } from "../shared/soldier";
 import { Debris } from "./debris";
 import { type OriginalTree, originalTrees } from "./originals";
@@ -146,7 +146,7 @@ export class SceneryView {
     for (const piece of this.scenery.pieces) {
       const { whole } = piece;
       if (LOOSE.has(whole.kind) || whole.kind === "supply") continue;
-      const geometry = whole.kind === "rock" ? boulder(whole, random) : boxGeometry(hasFooting(piece) ? withFooting(whole) : whole, whole);
+      const geometry = whole.kind === "rock" ? boulder(whole, random) : boxGeometry(piece.footed ? withFooting(whole) : whole, whole);
       const material = this.materialOf(whole);
       const zone = this.zones.indexAt(whole.x, whole.z);
       const key = `${zone},${material.id}`;
@@ -262,7 +262,7 @@ export class SceneryView {
     } else if (kind === "barrel") {
       geometry = new THREE.CylinderGeometry(b.hx, b.hx, b.hy * 2, 10).translate(0, b.hy, 0);
     } else {
-      const parts = damaged ? cellsLeft(piece).map((i) => boxGeometry(drawnCell(piece, i), b)) : [boxGeometry(hasFooting(piece) ? withFooting(b) : b, b)];
+      const parts = damaged ? cellsLeft(piece).map((i) => boxGeometry(drawnCell(piece, i), b)) : [boxGeometry(piece.footed ? withFooting(b) : b, b)];
       geometry = mergeGeometries(parts).translate(-b.x, b.hy - b.y, -b.z);
     }
     t.mesh = new THREE.Mesh(geometry, material);
@@ -525,7 +525,7 @@ function standing(p: Piece): number {
 /** A cell as drawn: the bottom row of anything built on the ground carries on below it. */
 const drawnCell = (p: Piece, i: number): Box => {
   const cell = cellBox(p, i);
-  return hasFooting(p) && cellIndex(p, i)[1] === 0 ? withFooting(cell) : cell;
+  return p.footed && cellIndex(p, i)[1] === 0 ? withFooting(cell) : cell;
 };
 
 const cellsLeft = (p: Piece): number[] => [...p.broken.keys()].filter((i) => !p.broken[i]);
@@ -582,7 +582,7 @@ function raggedBricks(p: Piece, cell: number): THREE.BufferGeometry[] {
     c >= 0 && r >= 0 && c < columns && r < p.ny && p.broken[alongZ ? p.nx * (r + p.ny * c) : c + p.nx * r] === 1;
   const [courses, across] = [3, 3];
   const half = alongZ ? box.hz : box.hx;
-  if (iy === 0 && hasFooting(p)) {
+  if (iy === 0 && p.footed) {
     const footing = { ...box, y: box.y - box.hy - FOOTING / 2, hy: FOOTING / 2 };
     out.push(boxGeometry(footing, p.whole, TILE.brick));
   }

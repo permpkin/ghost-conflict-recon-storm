@@ -5,6 +5,7 @@ import { Scenery } from "../../shared/scenery";
 import { createVehicle } from "../../shared/vehicle";
 import { addCrates } from "../arsenal-view";
 import { dressFor } from "../originals";
+import type { LevelFiles } from "../level-view";
 import { buildScene, disposeScene, moveSun } from "../scene";
 import { SceneryView } from "../scenery-view";
 import { VehicleView } from "../vehicle-view";
@@ -37,11 +38,12 @@ export class Viewer {
     this.stage = null;
   }
 
-  show(map: GameMap): void {
+  /** Converted levels come with files to draw them. */
+  show(map: GameMap, files?: LevelFiles): void {
     this.clear();
     dressFor(map);
-    const { scene, sun, zones } = buildScene(map);
-    const view = new SceneryView(scene, zones, new Scenery(map));
+    const { scene, sun, zones } = buildScene(map, files);
+    const view = new SceneryView(scene, zones, new Scenery(map), files?.trees);
     // The game's fog would hide the ground from up here.
     const fog = scene.fog as THREE.Fog;
     fog.near *= 4;
@@ -58,7 +60,7 @@ export class Viewer {
     moveSun(sun, 0, terrainHeight(map, 0, 0), 0);
     map.vehicles.forEach((v) => {
       const car = new VehicleView(v.kind, map);
-      const { x, y, z, q } = createVehicle(map, v.kind, v.x, v.z, v.yaw);
+      const { x, y, z, q } = createVehicle(map, v.kind, v.x, v.z, v.yaw, v.y);
       car.group.position.set(x, y, z);
       car.group.quaternion.set(q.x, q.y, q.z, q.w);
       scene.add(car.group);

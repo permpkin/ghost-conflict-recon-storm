@@ -36,7 +36,9 @@ export interface Vault {
 export function findVault(
   map: GameMap, at: Vec3, dx: number, dz: number, vehicles: readonly CoverSolid[] = [], reach = VAULT_REACH, highest = VAULT_TOP,
 ): Vault | null {
-  if (map.level) return overWall(map, map.level, at, dx, dz, reach, highest);
+  const { level } = map;
+  const wall = level && overWall(map, level, at, dx, dz, reach, highest);
+  if (wall) return wall;
   const alongX = Math.abs(dx) > Math.abs(dz);
   const sign = Math.sign(alongX ? dx : dz);
   if (Math.max(Math.abs(dx), Math.abs(dz)) < SQUARE * Math.hypot(dx, dz) || sign === 0) return null;
@@ -56,7 +58,8 @@ export function findVault(
   const edge = map.size / 2 - 4;
   if (Math.abs(x) > edge || Math.abs(z) > edge || waterDepth(map, x, z) > MAX_WADE - 0.15) return null;
   const y = standingHeight(map, x, z, at.y);
-  if (at.y - y > DEEPEST_DROP || terrainHeight(map, x, z) - at.y > HIGHEST_RISE) return null;
+  if (at.y - y > DEEPEST_DROP || terrainHeight(map, x, z, at.y) - at.y > HIGHEST_RISE) return null;
+  if (level && !isWayOpen(level, at, way, nx, nz, { x, y, z })) return null;
   for (let d = gap; d <= length; d += 0.4) if (vehicles.some((v) => isInside(v, at.x + nx * d, at.z + nz * d))) return null;
   if (vehicles.some((v) => isInside(v, x, z))) return null;
   return { nx, nz, top, gap, length, land: { x, y, z } };
@@ -87,6 +90,11 @@ function wayAcross(lane: Block[], y: number, reach: number, highest: number): Pi
   if (top - y > highest || to - first.from > VAULT_DEPTH) return null;
   if (lane.some((s) => s.high > top && s.low < top + HEADROOM && s.from < length + RADIUS)) return null;
   return { gap: first.from, top, length };
+}
+
+/** Whether a level's own walls leave room to get over something that was put there, to where people are meant to be. */
+function isWayOpen(level: Level, at: Vec3, { length, top }: Pick<Vault, "length" | "top">, nx: number, nz: number, land: Vec3): boolean {
+  return level.placeAt(land.x, land.z, land.y, 0.5) !== null && level.lane(at, nx, nz, length + RADIUS, HALF_WIDTH, at.y + STEP_HEIGHT, top + HEADROOM).length === 0;
 }
 
 /** The same on levels, whose walls can face any way. */
@@ -121,7 +129,7 @@ function isInside(v: CoverSolid, x: number, z: number): boolean {
 /** Whether something no higher than `top` is under a soldier who is going over it, or just ahead. */
 export function isOver(map: GameMap, b: { x: number; y: number; z: number; vx: number; vz: number }, top: number, floor: number): boolean {
   const speed = Math.hypot(b.vx, b.vz) || 1;
-  if (map.level) return map.level.lane(b, b.vx / speed, b.vz / speed, 0.35, 0.1, floor + STEP_HEIGHT, top + 0.02).length > 0;
+  if (map.level && map.level.lane(b, b.vx / speed, b.vz / speed, 0.35, 0.1, floor + STEP_HEIGHT, top + 0.02).length > 0) return true;
   const [x, z] = [b.x + (b.vx / speed) * 0.3, b.z + (b.vz / speed) * 0.3];
   return solidsAround(map, b.x, b.z, 0.5).some((s) => {
     if (s.y + s.hy > top + 0.02 || s.y + s.hy < floor + STEP_HEIGHT) return false;

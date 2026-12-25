@@ -121,11 +121,11 @@ export class Fleet {
     for (let i = 0; i < spare; i++) this.retire(this.build(this.vehicles.length, "jeep", NOWHERE, 1));
   }
 
-  private build(id: number, kind: VehicleKind, { x, z, yaw }: Spawn, team: Team): Vehicle {
+  private build(id: number, kind: VehicleKind, { x, y, z, yaw }: Spawn, team: Team): Vehicle {
     return {
       id,
       kind,
-      state: createVehicle(this.map, kind, x, z, yaw),
+      state: createVehicle(this.map, kind, x, z, yaw, y),
       hp: VEHICLES[kind].hp,
       status: VehicleStatus.Fine,
       tyres: Array.from({ length: wheelCount(VEHICLES[kind]) }, () => TYRE_HP),
@@ -330,7 +330,7 @@ export class Fleet {
         Math.abs(p.z - b.z) < b.hz + BODY_RADIUS &&
         Math.abs(y - b.y) < b.hy + 1.5,
     );
-    if (blocked) return false;
+    if (blocked || (this.map.level && this.map.level.placeAt(p.x, p.z, y - VEHICLES[v.kind].ride, 0.5) === null)) return false;
     if (this.vehicles.some((o) => o !== v && outline(o.state, o.kind, p.x, p.z).gap < BODY_RADIUS)) return false;
     // Never step out through a wall.
     const d = Math.hypot(p.x - x, p.z - z);

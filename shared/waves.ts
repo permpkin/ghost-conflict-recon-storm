@@ -1,5 +1,5 @@
 import type { Awareness } from "./awareness";
-import { DRIVE_ROOM } from "./driver";
+import { DRIVE_ROOM, roadsOf } from "./driver";
 import { type Fleet, VehicleStatus } from "./fleet";
 import { type GameMap, hasLineOfSight, MAX_WADE, type Spawn, terrainHeight, waterDepth } from "./map";
 import { MAX_ENEMIES } from "./map-file";
@@ -104,11 +104,11 @@ export function findEntries(map: GameMap): Entries {
   const start = waveStart(map);
   const marked = (by: "foot" | "vehicle") => map.entries.filter((e) => e.by === by).map(({ x, y, z }): Point => ({ x, y, z }));
   const foot = marked("foot");
-  // Levels have no way in for vehicles, so there every wave walks.
-  if (map.level) return { foot: foot.length > 0 ? foot : [map.spawns[1]], vehicles: [] };
   const vehicles = marked("vehicle");
-  const drive = navFor(map, DRIVE_ROOM);
-  if (foot.length === 0) foot.push(...edgePlaces(map, navFor(map), start, 0));
+  // Nobody knows where a level's roads lead in from, so there every wave walks unless the map says otherwise.
+  if (map.level && vehicles.length === 0) return { foot: foot.length > 0 ? foot : [map.spawns[1]], vehicles: [] };
+  const drive = map.level ? roadsOf(map) : navFor(map, DRIVE_ROOM);
+  if (foot.length === 0 && !map.level) foot.push(...edgePlaces(map, navFor(map), start, 0));
   if (foot.length === 0) foot.push(map.spawns[1]);
   if (vehicles.length === 0) vehicles.push(...edgePlaces(map, drive, start, 4));
   return {

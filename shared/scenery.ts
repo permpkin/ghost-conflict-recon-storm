@@ -54,6 +54,8 @@ export interface Piece {
   readonly broken: Uint8Array;
   /** Built on the ground, before any explosion moved it. */
   readonly grounded: boolean;
+  /** Reaches into the ground, below any crater. Not on levels, where that could be the storey below. */
+  readonly footed: boolean;
   /** Solid boxes covering the cells that remain. */
   boxes: Box[];
 }
@@ -105,7 +107,9 @@ export class Scenery {
     this.pieces = map.boxes.map((box, id) => {
       const whole = { ...box, piece: id };
       const [nx, ny, nz] = gridOf(box);
-      return { id, whole, nx, ny, nz, broken: new Uint8Array(nx * ny * nz), grounded: onGround(map, box), boxes: [] };
+      const grounded = onGround(map, box);
+      const footed = grounded && !map.level && !RESTING.has(box.kind);
+      return { id, whole, nx, ny, nz, broken: new Uint8Array(nx * ny * nz), grounded, footed, boxes: [] };
     });
     this.health = this.pieces.map((p) => new Float32Array(p.broken.length));
     this.pushes = this.pieces.map(() => ({ x: 0, y: 0, z: 0 }));
@@ -481,8 +485,6 @@ export function cellBox(p: Piece, cell: number): Box {
 
 const onGround = (map: GameMap, b: Box) => b.y - b.hy <= terrainHeight(map, b.x, b.z, b.y - b.hy) + 0.3;
 
-export const hasFooting = (p: Piece) => p.grounded && !RESTING.has(p.whole.kind);
-
 /** Extend the bottom of a solid downward. */
 export const withFooting = (b: Box): Box => ({ ...b, y: b.y - FOOTING / 2, hy: b.hy + FOOTING / 2 });
 
@@ -491,7 +493,7 @@ export const withFooting = (b: Box): Box => ({ ...b, y: b.y - FOOTING / 2, hy: b
  * still reaches the ground is one solid that a soldier can take cover behind.
  */
 function remainingBoxes(p: Piece): Box[] {
-  if (!p.broken.includes(1)) return [hasFooting(p) ? withFooting(p.whole) : p.whole];
+  if (!p.broken.includes(1)) return [p.footed ? withFooting(p.whole) : p.whole];
   const { nx, ny, nz } = p;
   const used = p.broken.slice();
   const free = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
@@ -510,7 +512,7 @@ function remainingBoxes(p: Piece): Box[] {
     for (let c = z; c < z1; c++)
       for (let b = y; b < y1; b++) for (let a = x; a < x1; a++) used[a + nx * (b + ny * c)] = 1;
     const box = cellRange(p, x, x1, y, y1, z, z1);
-    out.push(y === 0 && hasFooting(p) ? withFooting(box) : box);
+    out.push(y === 0 && p.footed ? withFooting(box) : box);
   }
   return out;
 }

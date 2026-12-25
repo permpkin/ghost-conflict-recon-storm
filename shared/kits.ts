@@ -88,6 +88,8 @@ export interface Emplacement extends Vec3 {
 
 export interface Crate {
   x: number;
+  /** Which floor, where a level has several above each other. */
+  y?: number;
   z: number;
   kit: KitKind;
 }
@@ -164,7 +166,7 @@ export function crateInReach(map: GameMap, at: Vec3): number {
   let bestD = REACH;
   map.crates.forEach((c, i) => {
     const d = distance2d(c, at);
-    if (d >= bestD || Math.abs(terrainHeight(map, c.x, c.z) - at.y) > 1.5) return;
+    if (d >= bestD || Math.abs(terrainHeight(map, c.x, c.z, c.y) - at.y) > 1.5) return;
     best = i;
     bestD = d;
   });

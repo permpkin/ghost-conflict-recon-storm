@@ -842,10 +842,10 @@ export class World {
       s.radio = i % GUARDS_PER_RADIO === 0;
       s.route = route;
     });
-    this.map.vehicles.forEach(({ x, z, yaw, route, crew = 0 }, id) => {
+    this.map.vehicles.forEach(({ x, y, z, yaw, route, crew = 0 }, id) => {
       for (let i = 0; i < crew; i++) {
-        const s = this.addSoldier(1, this.enemyRole(), "Hostile", { x, z, yaw });
-        s.zone = { x, z, radius: GUARD_RADIUS };
+        const s = this.addSoldier(1, this.enemyRole(), "Hostile", { x, y, z, yaw });
+        s.zone = { x, y, z, radius: GUARD_RADIUS };
         s.radio = i === 0 && crew > 1;
         s.route = route;
         s.crew = id;

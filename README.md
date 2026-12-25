@@ -59,6 +59,12 @@ each expansion under "Desert Siege" and "Island Thunder". The training ground is
   be tunnels, bridges and several storeys. It comes with a list of every place to walk that can be reached from the start
   (`tools/ghost-recon/walk.ts`), which the AI uses to find its way (`shared/level-nav.ts`).
 - The server reads the same files as the browser, so levels are only offered with `npm start`.
+- **Editing:** open a level in the map editor to change what is in it: starts, enemies, routes, wave entries, vehicles, crates
+  and extra cover. The ground, buildings, trees and plants stay as they are. The plan shows the floor from above, and
+  "Show up to" (or `[` and `]`) takes storeys off so you can place things inside and in tunnels.
+- A saved copy (`LevelEdit` in `shared/map-file.ts`) holds only what was placed and the id of its level, so it plays only on
+  a server that has the level. `shared/level-edit.ts` lists what stops one from being saved.
+- Vehicles need ways about 3 m wide. Wave vehicles come only from the vehicle entries you place.
 
 ## How it works
 

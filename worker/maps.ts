@@ -1,10 +1,14 @@
-import { countEnemies, type MapFile, LIMITS, parseMapFile } from "../shared/map-file";
-import { mapProblems } from "../shared/map-build";
+import { isLevelId, levelMap } from "../shared/level";
+import { levelProblems } from "../shared/level-edit";
+import type { GameMap } from "../shared/map";
+import { buildMap, mapProblems } from "../shared/map-build";
+import { countEnemies, isLevelEdit, type LevelEdit, LIMITS, type MapFile, parseSaved, type SavedFile } from "../shared/map-file";
 import { BUILT_IN, isBuiltIn, isSavedId } from "../shared/maps";
-import type { MapInfo, SavedMap } from "../shared/protocol";
+import type { LevelRef, MapInfo, SavedMap } from "../shared/protocol";
 import { type Account, accountOf } from "./accounts";
 import { addressOf, fail, hash, json, newKey, sameText } from "./http";
 import type { Env } from "./index";
+import { loadLevel } from "./levels";
 import { saveReport } from "./records";
 
 const LIST_LIMIT = 100;
@@ -13,18 +17,37 @@ const REPORTS_TO_HIDE = 3;
 const keyFor = (id: string) => `maps/${id}.json`;
 
 /** A built-in or saved map, or null when there is none by that id. */
-export async function loadMap(env: Env, id: string): Promise<MapFile | null> {
+async function loadMap(env: Env, id: string): Promise<SavedFile | null> {
   if (isBuiltIn(id)) return BUILT_IN[id]();
   if (!isSavedId(id)) return null;
   const stored = await env.MAPS.get(keyFor(id));
   if (!stored) return null;
   // Checked again on the way out, because the rules may be stricter than when it was saved.
-  const result = parseMapFile(await stored.json());
+  const result = parseSaved(await stored.json());
   if ("error" in result) {
     console.error("Stored map is no longer valid", id, result.error);
     return null;
   }
   return result.file;
+}
+
+export interface OpenedMap {
+  map: GameMap;
+  /** What players are told to open. */
+  sent: MapFile | LevelRef;
+}
+
+/** Any map that can be played, or null when there is none by that id. */
+export async function openMap(env: Env, id: string): Promise<OpenedMap | null> {
+  if (isLevelId(id)) return openLevel(env, id);
+  const file = await loadMap(env, id);
+  if (file && isLevelEdit(file)) return openLevel(env, file.level, file);
+  return file && { map: buildMap(file), sent: file };
+}
+
+async function openLevel(env: Env, id: string, edit?: LevelEdit): Promise<OpenedMap | null> {
+  const level = await loadLevel(env, id);
+  return level && { map: levelMap(level, edit), sent: { name: edit?.name ?? level.info.name, level: id, edit } };
 }
 
 /**
@@ -77,7 +100,7 @@ export async function handleMaps(request: Request, env: Env, url: URL, id: strin
 /** The reader's own maps, any others they already know the id of, and the public ones. */
 async function listMaps(env: Env, account: Account | null, known: string[]): Promise<MapInfo[]> {
   const { results } = await env.DB.prepare(
-    `SELECT id, name, biome, hour, size, enemies, updated_at AS updated, owner IS NOT NULL AS owned,
+    `SELECT id, name, biome, hour, size, enemies, level, updated_at AS updated, owner IS NOT NULL AS owned,
             owner IS NOT NULL AND owner = ?1 AS mine
      FROM maps
      WHERE owner = ?1 OR id IN (SELECT value FROM json_each(?2)) OR (
@@ -110,28 +133,38 @@ async function saveMap(
   } catch {
     return fail(400, "Not a map");
   }
-  const result = parseMapFile(raw);
+  const result = parseSaved(raw);
   if ("error" in result) return fail(400, result.error);
   const { file } = result;
-  const problems = mapProblems(file);
-  if (problems.length > 0) return fail(422, ...problems);
+  const found = await inspect(env, file);
+  if (!found) return fail(422, "This level isn't on this server");
+  if (found.problems.length > 0) return fail(422, ...found.problems);
 
   const saved = existing ?? { id: crypto.randomUUID(), key: newKey() };
   // Changing a map that has an owner takes that owner's account, so an account here always ends up owning it.
   const listed = account !== null;
-  const enemies = countEnemies(file);
   // The file goes first, so the list never shows a map that can't be loaded.
   await env.MAPS.put(keyFor(saved.id), JSON.stringify(file), { httpMetadata: { contentType: "application/json" } });
   const now = Date.now();
   await env.DB.prepare(
-    `INSERT INTO maps (id, name, biome, hour, size, enemies, key_hash, created_at, updated_at, owner)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9)
-     ON CONFLICT (id) DO UPDATE SET name = ?2, biome = ?3, hour = ?4, size = ?5, enemies = ?6, updated_at = ?8,
+    `INSERT INTO maps (id, name, biome, hour, size, enemies, key_hash, created_at, updated_at, owner, level)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10)
+     ON CONFLICT (id) DO UPDATE SET name = ?2, biome = ?3, hour = ?4, size = ?5, enemies = ?6, level = ?10, updated_at = ?8,
        owner = COALESCE(owner, ?9)`,
   )
-    .bind(saved.id, file.name, file.biome, file.hour, file.size, enemies, await hash(saved.key), now, account?.id ?? null)
+    .bind(
+      saved.id, file.name, found.map.biome, found.map.hour, found.map.size, countEnemies(file), await hash(saved.key), now, account?.id ?? null,
+      isLevelEdit(file) ? file.level : null,
+    )
     .run();
   return json({ ...saved, listed } satisfies SavedMap, existing ? 200 : 201);
+}
+
+/** What the map list says about a file, and what keeps it from being played. Null when it needs a level that isn't here. */
+async function inspect(env: Env, file: SavedFile): Promise<{ map: Pick<GameMap, "biome" | "hour" | "size">; problems: string[] } | null> {
+  if (!isLevelEdit(file)) return { map: file, problems: mapProblems(file) };
+  const level = await loadLevel(env, file.level);
+  return level && { map: levelMap(level, file), problems: levelProblems(level, file) };
 }
 
 /** The body as text, or null as soon as it passes `limit` bytes. */

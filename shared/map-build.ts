@@ -1,5 +1,5 @@
-import { footprint, isBuilding, isFoliage, itemBoxes, type MapItem } from "./items";
-import { type Box, type Foliage, type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
+import { cratesOf, footprint, isBuilding, itemBoxes, type MapItem, plantsOf } from "./items";
+import { type Box, type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
 import { countEnemies, LIMITS, type MapFile, MAX_ENEMIES, MAX_ITEMS, samplesFor, unpackSamples, WHITE } from "./map-file";
 import { clamp, lerp, type Vec3 } from "./math";
 import { DRIVE_ROOM } from "./driver";
@@ -45,9 +45,7 @@ export function buildMap(file: MapFile): GameMap {
     ground,
     boxes: [],
     roads: file.items.filter((i) => i.kind === "road").map((i) => ({ x: i.x, z: i.z, ...footprint(i) })),
-    foliage: file.items.filter((i) => isFoliage(i.kind)).map((i) => ({
-      kind: i.kind as Foliage["kind"], x: i.x, z: i.z, rx: footprint(i).w / 2, rz: footprint(i).d / 2, h: i.h,
-    })),
+    foliage: plantsOf(file.items),
     zones: file.zones,
     guards: file.guards,
     spawns: file.spawns,
@@ -55,7 +53,7 @@ export function buildMap(file: MapFile): GameMap {
     routes: file.routes,
     stands: file.stands,
     entries: file.entries,
-    crates: file.items.flatMap(({ kind, x, z, kit }) => (kind === "supply" && kit ? [{ x, z, kit }] : [])),
+    crates: cratesOf(file.items),
   };
   levelBuildings(map, file.items.filter((i) => isBuilding(i.kind)));
   map.boxes = file.items.flatMap((item) => itemBoxes(item, (x, z) => terrainHeight(map, x, z)));
@@ -97,11 +95,12 @@ function levelBuildings(map: GameMap, buildings: readonly MapItem[]): void {
 }
 
 /** Setup steps a map may cost. The largest built-in map needs under half of this. */
-const MAX_COST = 14_000_000;
+export const MAX_COST = 14_000_000;
 /** Solids on a map of up to 240 m, not counting windows. Larger ones may have as many more as they may have objects. */
-const MAX_BOXES = 2500;
+export const MAX_BOXES = 2500;
+export const TOO_MUCH = "There are too many buildings or walls, or too many on the same spot";
 /** Soldiers and vehicles stay this far from the edge. */
-const MARGIN = 8;
+export const MARGIN = 8;
 
 const covers = (b: Box, x: number, z: number, room: number) =>
   Math.abs(x - b.x) < b.hx + room && Math.abs(z - b.z) < b.hz + room;
@@ -109,8 +108,7 @@ const covers = (b: Box, x: number, z: number, room: number) =>
 /** Reasons this map can't be played, in words for its author. Expects a file from `parseMapFile`. */
 export function mapProblems(file: MapFile): string[] {
   const map = buildMap(file);
-  const tooMuch = "There are too many buildings or walls, or too many on the same spot";
-  if (map.boxes.filter((b) => b.kind !== "glass").length > MAX_BOXES * (MAX_ITEMS[file.size] / MAX_ITEMS[240]) || sceneryCost(map.boxes, MAX_COST) > MAX_COST) return [tooMuch];
+  if (map.boxes.filter((b) => b.kind !== "glass").length > MAX_BOXES * (MAX_ITEMS[file.size] / MAX_ITEMS[240]) || sceneryCost(map.boxes, MAX_COST) > MAX_COST) return [TOO_MUCH];
 
   const out: string[] = [];
   const enemies = countEnemies(file);

@@ -1,4 +1,5 @@
 import type { CoverSolid } from "./cover";
+import { type Level, LEVEL_STEP } from "./level";
 import { type Box, type GameMap, terrainHeight, waterDepth } from "./map";
 import { clamp, type Vec3 } from "./math";
 import { headingOf, type Quat, rotate, spin, unrotate, yawQuat } from "./quat";
@@ -174,8 +175,9 @@ export type Ram = (box: Box, at: Vec3, velocity: Vec3, mass: number) => { broke:
 
 export const PARKED: Drive = { throttle: 0, steer: 0, handbrake: true };
 
-export function createVehicle(map: GameMap, kind: VehicleKind, x: number, z: number, yaw: number): VehicleState {
-  const y = terrainHeight(map, x, z) + VEHICLES[kind].ride;
+/** `floor` says which floor, where a level has several above each other. */
+export function createVehicle(map: GameMap, kind: VehicleKind, x: number, z: number, yaw: number, floor?: number): VehicleState {
+  const y = terrainHeight(map, x, z, floor) + VEHICLES[kind].ride;
   return { x, y, z, q: yawQuat(yaw), v: vec(0, 0, 0), w: vec(0, 0, 0), steer: 0, flats: 0 };
 }
 
@@ -234,7 +236,22 @@ export const velocityAt = (s: VehicleState, r: Vec3): Vec3 => plus(s.v, cross(s.
 const pushMass = (s: Pose, spec: VehicleSpec, r: Vec3, n: Vec3): number =>
   1 / (1 / spec.mass + dot(cross(invInertia(s, spec, cross(r, n)), r), n));
 
-function groundNormal(map: GameMap, x: number, z: number): Vec3 {
+/** Floors of a level that are further above a point than this are overhead, not underneath. */
+const OVERHEAD = 1;
+
+/** Height of the ground under or just above a point. */
+function groundAt(map: GameMap, x: number, y: number, z: number): number {
+  if (!map.level) return terrainHeight(map, x, z);
+  const floor = map.level.floorAt(x, z, y);
+  return floor && floor.y < y + OVERHEAD ? floor.y : map.level.bottom;
+}
+
+function groundNormal(map: GameMap, x: number, y: number, z: number): Vec3 {
+  if (map.level) {
+    const floor = map.level.floorAt(x, z, y);
+    const n = floor ? map.level.normal(floor.triangle) : vec(0, 1, 0);
+    return n.y < 0 ? vec(-n.x, -n.y, -n.z) : n;
+  }
   const e = 0.4;
   return unit(
     vec(
@@ -269,7 +286,7 @@ function bounce(s: VehicleState, spec: VehicleSpec, r: Vec3, n: Vec3, friction: 
 export function stepVehicle(map: GameMap, s: VehicleState, kind: VehicleKind, drive: Drive, ram?: Ram): number {
   const spec = VEHICLES[kind];
   let knock = 0;
-  const surface = surfaceAt(map, s.x, s.z);
+  const surface = surfaceAt(map, s.x, s.z, s.y);
   const soft = (surface && WHEEL_DRAG[surface]) ?? 0;
   for (let i = 0; i < SUBSTEPS; i++) {
     s.v.y -= GRAVITY * H;
@@ -278,7 +295,7 @@ export function stepVehicle(map: GameMap, s: VehicleState, kind: VehicleKind, dr
     s.v = vec(s.v.x * drag, s.v.y, s.v.z * drag);
     const calm = 1 - 0.5 * H;
     s.w = vec(s.w.x * calm, s.w.y * calm, s.w.z * calm);
-    knock = Math.max(knock, hitTerrain(map, s, spec), hitProps(map, s, spec, ram));
+    knock = Math.max(knock, hitTerrain(map, s, spec), hitProps(map, s, spec, ram), map.level ? hitWalls(map.level, s, spec) : 0);
     s.x += s.v.x * H;
     s.y += s.v.y * H;
     s.z += s.v.z * H;
@@ -298,7 +315,7 @@ export function wheelPress(map: GameMap, p: Pose, spec: VehicleSpec, x: number, 
   const up = rotate(p.q, vec(0, 1, 0));
   if (up.y < 0.25) return 0;
   const tip = toWorld(p, vec(x, -spec.ride - sag(spec) + (flat ? flatDrop(spec) : 0), z));
-  return Math.max(0, (terrainHeight(map, tip.x, tip.z) - tip.y) / up.y);
+  return Math.max(0, (groundAt(map, tip.x, tip.y, tip.z) - tip.y) / up.y);
 }
 
 /** Spring compression under the vehicle's own weight. */
@@ -363,7 +380,7 @@ function stepWheels(map: GameMap, s: VehicleState, spec: VehicleSpec, drive: Dri
       const press = wheelPress(map, s, spec, x, axle.z, flat);
       if (press === 0) continue;
       const r = rotate(s.q, vec(x, -spec.ride - sag(spec) + (flat ? flatDrop(spec) : 0) + press, axle.z));
-      const n = groundNormal(map, s.x + r.x, s.z + r.z);
+      const n = groundNormal(map, s.x + r.x, s.y + r.y, s.z + r.z);
       const v = velocityAt(s, r);
       const stop = Math.max(0, press - BUMP_STOP) * 5;
       const load = share * (omega * omega * (press + stop) - 2 * DAMPING * omega * dot(v, n));
@@ -406,12 +423,36 @@ function hitTerrain(map: GameMap, s: VehicleState, spec: VehicleSpec): number {
   let lift = 0;
   for (const p of points) {
     const r = rotate(s.q, p);
-    const deep = terrainHeight(map, s.x + r.x, s.z + r.z) - (s.y + r.y);
+    const [x, y, z] = [s.x + r.x, s.y + r.y, s.z + r.z];
+    const deep = groundAt(map, x, y, z) - y;
     if (deep <= 0) continue;
     lift = Math.max(lift, deep);
-    knock = Math.max(knock, bounce(s, spec, r, groundNormal(map, s.x + r.x, s.z + r.z), 0.6));
+    knock = Math.max(knock, bounce(s, spec, r, groundNormal(map, x, y, z), 0.6));
   }
   s.y += lift * 0.4;
+  return knock;
+}
+
+/** Upright cylinders along the hull that a level's walls push back. */
+const PROBES = [-1, 0, 1];
+
+function hitWalls(level: Level, s: VehicleState, spec: VehicleSpec): number {
+  const { at, half } = spec.hull;
+  let knock = 0;
+  for (const end of PROBES) {
+    const c = toWorld(s, vec(at.x, at.y, at.z + end * (half.z - half.x)));
+    const to = { x: c.x, z: c.z };
+    // Wheels climb whatever people can step on to.
+    const low = c.y - at.y - spec.ride + LEVEL_STEP;
+    level.pushOut(to, half.x, low, Math.max(low + 0.2, c.y + half.y));
+    const [dx, dz] = [to.x - c.x, to.z - c.z];
+    const depth = Math.hypot(dx, dz);
+    if (depth < 1e-4) continue;
+    const n = vec(dx / depth, 0, dz / depth);
+    knock = Math.max(knock, bounce(s, spec, vec(c.x - n.x * half.x - s.x, c.y - s.y, c.z - n.z * half.x - s.z), n, 0.35));
+    s.x += dx;
+    s.z += dz;
+  }
   return knock;
 }
 

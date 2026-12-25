@@ -1,7 +1,8 @@
 import type { MapItem } from "../../shared/items";
 import { footprint, isTree, type Turn } from "../../shared/items";
 import type { EnemyZone, Guard, Route, Spawn, VehicleSpawn, WaveEntry } from "../../shared/map";
-import { LIMITS, type MapFile, type MapSize, packSamples, samplesFor, unpackSamples, WHITE } from "../../shared/map-file";
+import { type Level, settled } from "../../shared/level";
+import { isLevelEdit, LEVEL_LIMITS, type LevelEdit, LIMITS, type MapFile, type MapSize, MAX_ENEMIES, MAX_ITEMS, packSamples, type SavedFile, samplesFor, unpackSamples, WHITE } from "../../shared/map-file";
 import { rimAt, sketch } from "../../shared/maps/sketch";
 import { clamp } from "../../shared/math";
 import { reframe, reframeLevels } from "./brush";
@@ -12,7 +13,8 @@ export type Ref = { list: Lists; index: number } | { list: "routes"; index: numb
 /** What can be sent along a route. */
 export type Traveller = EnemyZone | Guard | VehicleSpawn;
 
-type Body = Omit<MapFile, "heights" | "ground">;
+/** Converted levels have sizes of their own. */
+type Body = Omit<MapFile, "heights" | "ground" | "size"> & { size: number };
 interface State {
   body: Body;
   levels: Uint16Array;
@@ -25,6 +27,11 @@ const NEW_LAND = 40;
 /** Room for a squad between its start and the edge of the map. */
 const EDGE_ROOM = 12;
 const VEHICLE_SIZE = { jeep: [1, 2], truck: [1.4, 3.5] } as const;
+/** What the editor changes of a level. The fields of its ground are only there to be read. */
+function bodyOf({ level: _id, ...contents }: LevelEdit, { info: { hour, size } }: Level): Body {
+  return { ...contents, biome: "forest", hour, size, relief: 1, water: null, zones: [] };
+}
+
 export const round = (v: number, digits = 2) => Number(v.toFixed(digits));
 
 /** The map being edited, with undo. Call `begin` before a change and `changed` after it. */
@@ -35,29 +42,48 @@ export class MapDocument {
   ground!: Uint16Array;
   /** Id under which this browser saved the map, or null for a new one. */
   id: string | null = null;
+  /** The converted level that this is an edited version of, if any. It has no terrain to shape. */
+  level: Level | null = null;
   private past: State[] = [];
   private future: State[] = [];
 
+  /** `level` belongs to a file that is an edited level. */
   constructor(
-    file: MapFile,
+    file: SavedFile,
     id: string | null,
     private readonly onChange: () => void,
   ) {
     this.open(file, id);
   }
 
-  open(file: MapFile, id: string | null): void {
+  open(file: SavedFile, id: string | null, level: Level | null = null): void {
+    if (isLevelEdit(file)) {
+      if (level?.id !== file.level) throw new Error("This map belongs to another level");
+      const none = new Uint16Array();
+      Object.assign(this, { body: bodyOf(settled(level, structuredClone(file)), level), levels: none, ground: none, id, level, past: [], future: [] });
+      this.onChange();
+      return;
+    }
     const { heights, ground: painted, ...body } = structuredClone(file);
     const count = samplesFor(file.size) ** 2;
     const levels = unpackSamples(heights, count);
     const ground = painted === null ? new Uint16Array(count) : unpackSamples(painted, count);
     if (!levels || !ground) throw new Error("Map heights don't match its size");
-    Object.assign(this, { body, levels, ground, id, past: [], future: [] });
+    Object.assign(this, { body, levels, ground, id, level: null, past: [], future: [] });
     this.onChange();
   }
 
-  toFile(): MapFile {
-    return { ...structuredClone(this.body), heights: packSamples(this.levels), ground: this.ground.some((v) => v > 0) ? packSamples(this.ground) : null };
+  toFile(): SavedFile {
+    if (this.level) {
+      const { v, name, items, guards, spawns, vehicles, routes, stands, entries } = structuredClone(this.body);
+      return { v, name, level: this.level.id, items, guards, spawns, vehicles, routes, stands, entries };
+    }
+    return this.toMap();
+  }
+
+  /** The same for maps with terrain. */
+  toMap(): MapFile {
+    return { ...structuredClone(this.body), size: this.body.size as MapSize, heights: packSamples(this.levels), ground: this.ground.some((v) => v > 0) ? packSamples(this.ground) : null };
   }
 
   private state = (): State => ({ body: structuredClone(this.body), levels: this.levels.slice(), ground: this.ground.slice() });
@@ -87,6 +113,11 @@ export class MapDocument {
     to.push(this.state());
     Object.assign(this, next);
     this.onChange();
+  }
+
+  /** The most of everything that this map can have. */
+  get limits() {
+    return this.level ? LEVEL_LIMITS : { ...LIMITS, items: MAX_ITEMS[this.body.size as MapSize], enemies: MAX_ENEMIES };
   }
 
   // -- Terrain -----------------------------------------------------------------
@@ -183,6 +214,19 @@ export class MapDocument {
     const edge = this.body.size / 2;
     o.x = round(clamp(x, -edge, edge));
     o.z = round(clamp(z, -edge, edge));
+    // On a level it stays on its storey for as long as that goes on.
+    if (this.level && !("radius" in o)) this.setFloor(o, this.level.floorAt(o.x, o.z, o.y)?.y ?? o.y);
+  }
+
+  setFloor(o: { y?: number }, y: number | undefined): void {
+    if (y !== undefined) o.y = round(y);
+  }
+
+  /** Heights of the floors at a spot of a level, lowest first. */
+  floorsAt(x: number, z: number): number[] {
+    const found: number[] = [];
+    this.level?.floors.over(x, z, (y) => found.push(round(y, 1)));
+    return found.sort((a, b) => a - b).filter((y, i, all) => i === 0 || y - all[i - 1] > 0.5);
   }
 
   /** Turn an object to the right: buildings and walls by a quarter, the rest by an eighth. */
@@ -191,17 +235,17 @@ export class MapDocument {
     else if ("yaw" in o) o.yaw = round((o.yaw - Math.PI / 4) % (Math.PI * 2), 3);
   }
 
-  /** The object under a point. Small things win over what they stand on. */
-  pick(x: number, z: number, slack: number): Ref | null {
+  /** The object under a point, out of those in view. Small things win over what they stand on. */
+  pick(x: number, z: number, slack: number, inView: (o: { x: number; y?: number; z: number }) => boolean = () => true): Ref | null {
     let best: Ref | null = null;
     let bestSize = Infinity;
     this.body.routes.forEach((r, index) => r.points.forEach((p, point) => {
-      if (Math.hypot(x - p.x, z - p.z) >= 1.2 + slack) return;
+      if (Math.hypot(x - p.x, z - p.z) >= 1.2 + slack || !inView(p)) return;
       best = { list: "routes", index, point };
       bestSize = 0.4;
     }));
     const offer = (list: Lists, index: number, size: number, hit: boolean) => {
-      if (!hit || size >= bestSize) return;
+      if (!hit || size >= bestSize || !inView(this.body[list][index])) return;
       best = { list, index };
       bestSize = size;
     };

@@ -17,7 +17,7 @@ import { TICK_RATE } from "../shared/soldier";
 import { World } from "../shared/world";
 import { newKey } from "./http";
 import type { Env } from "./index";
-import { type OpenedMap, openMap } from "./levels";
+import { type OpenedMap, openMap } from "./maps";
 import { publishRoom, REFRESH_MS, saveMatch, saveReport, unpublishRoom } from "./records";
 
 const TICK_MS = 1000 / TICK_RATE;

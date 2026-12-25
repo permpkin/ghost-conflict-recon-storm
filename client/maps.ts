@@ -1,4 +1,4 @@
-import type { MapFile } from "../shared/map-file";
+import type { SavedFile } from "../shared/map-file";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
 import type { MapInfo, SavedMap } from "../shared/protocol";
 import { ApiError, call } from "./api";
@@ -15,11 +15,11 @@ export async function listMaps(): Promise<MapInfo[]> {
   return maps.map((m) => ({ ...m, mine: m.mine || (!m.owned && Object.hasOwn(held, m.id)) }));
 }
 
-export const fetchMap = async (id: string): Promise<MapFile> =>
-  isBuiltIn(id) ? BUILT_IN[id]() : call<MapFile>(`/maps/${id}`);
+export const fetchMap = async (id: string): Promise<SavedFile> =>
+  isBuiltIn(id) ? BUILT_IN[id]() : call<SavedFile>(`/maps/${id}`);
 
 /** Save a new map, or a new version of `id`. */
-export async function saveMap(file: MapFile, id: string | null): Promise<SavedMap> {
+export async function saveMap(file: SavedFile, id: string | null): Promise<SavedMap> {
   const send = (method: string, path: string, key: string) =>
     call<SavedMap>(`/maps${path}`, {
       method,

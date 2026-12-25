@@ -1,6 +1,6 @@
 import type { DiveKind } from "./dive";
 import type { Biome } from "./map";
-import type { MapFile } from "./map-file";
+import type { LevelEdit, MapFile } from "./map-file";
 import type { Vec3 } from "./math";
 import type { GroundRow } from "./ground";
 import type { Break, SceneryRow } from "./scenery";
@@ -297,6 +297,8 @@ export type SnapMessage = { t: "snap"; tick: number; s: Update<SoldierRow>[]; v:
 export interface LevelRef {
   name: string;
   level: string;
+  /** What an edited version puts in place of the level's own contents. */
+  edit?: LevelEdit;
 }
 
 export type ServerMessage =
@@ -341,6 +343,8 @@ export interface MapInfo {
   hour: number;
   size: number;
   enemies: number;
+  /** Id of the converted level it is an edited version of, if any. */
+  level: string | null;
   updated: number;
   /** Belongs to the account asking. */
   mine: boolean;
