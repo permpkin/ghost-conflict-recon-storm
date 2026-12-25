@@ -129,6 +129,11 @@ p.row { margin: 0; }
 }
 #board h2 { margin: 0 0 14px; font-size: 24px; font-weight: 600; }
 #board-actions { display: grid; gap: 16px; margin-top: 18px; }
+#board-squads { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 22px; }
+#board-squads p { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0; min-height: 30px; }
+#board-squads .wide { grid-column: 1 / -1; justify-content: flex-start; }
+#board-squads .you strong { color: var(--warn); }
+#board-squads small { display: block; font-size: 13px; color: var(--glow); overflow-wrap: anywhere; }
 #board-side { margin: 0; }
 #board-side button { margin-left: 6px; }
 #board-link { flex: 1; min-width: 0; padding: 8px 10px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); }

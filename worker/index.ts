@@ -48,6 +48,7 @@ async function joinMatch(request: Request, env: Env, url: URL, room: string): Pr
     visit,
     invite: asked.get("invite") ?? "",
     address: addressOf(request),
+    ...(asked.get("squad") === "own" && { squad: "own" }),
     ...((team === "0" || team === "1") && { team }),
     ...(account && { account: account.id }),
     ...(account?.banned && { banned: "1" }),

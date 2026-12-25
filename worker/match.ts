@@ -142,7 +142,7 @@ export class Match extends DurableObject<Env> {
     // Only when it is needed first, because the match ends when nobody is left.
     if (world.players.size >= world.size) leaveOthers();
     const team = params.has("team") ? (Number(params.get("team")) as Team) : null;
-    if (!world.addPlayer(id, params.get("name") ?? "Soldier", team)) return this.refuse(client, server, 4001, "This match is full");
+    if (!world.addPlayer(id, params.get("name") ?? "Soldier", team, params.get("squad") === "own")) return this.refuse(client, server, 4001, "This match is full");
     this.ctx.acceptWebSocket(server);
     const now = Date.now();
     this.connections.set(server, { id, account, person, windowStart: now, messages: 0, activeAt: now, lastIntent: "", told: new Map() });
@@ -211,6 +211,9 @@ export class Match extends DurableObject<Env> {
         if (!this.world.chooseTeam(c.id, m.team)) {
           this.send(ws, { t: "notice", text: "That side has no room for you right now" });
         }
+        break;
+      case "squad":
+        if (!this.world.chooseSquad(c.id, m.squad)) this.send(ws, { t: "notice", text: "No squad has room for that right now" });
         break;
       case "remove":
         if (this.world.voteRemove(c.id, m.id)) this.remove(m.id);

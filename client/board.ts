@@ -1,4 +1,4 @@
-import { type MatchSummary, type PlayerInfo, type Tally, type Team, TEAM_NAMES } from "../shared/protocol";
+import { type MatchSummary, mostSquads, type PlayerInfo, SQUAD_SIZE, type Tally, type Team, TEAM_NAMES } from "../shared/protocol";
 import { find, make, makeButton } from "./dom";
 import type { Connection } from "./net";
 
@@ -62,6 +62,7 @@ export class Board {
   private readonly root = find("board");
   private readonly title = find("board-title");
   private readonly table = find("board-table");
+  private readonly squads = find("board-squads");
   private readonly side = find("board-side");
   private readonly actions = find("board-actions");
   private readonly link = find<HTMLInputElement>("board-link");
@@ -105,7 +106,7 @@ export class Board {
     if (this.root.hidden) return;
     this.actions.hidden = !show.free;
     this.link.value = this.links.link();
-    const state = JSON.stringify([net.players, latest.score, latest.over, show.free, net.you, this.result?.id]);
+    const state = JSON.stringify([net.players, latest.score, latest.over, show.free, net.you, this.result?.id, squadNow(net), net.roster.length]);
     if (state === this.drawn) return;
     this.drawn = state;
     this.draw(net, net.players, show.free);
@@ -130,12 +131,39 @@ export class Board {
     }
     this.side.hidden = net.mode !== "versus" || !me;
     if (!me) return;
+    this.drawSquads(net, players, me);
     const target: Team = (me.next ?? me.team) === 0 ? 1 : 0;
     const waiting = me.next !== null ? ` You move to ${TEAM_NAMES[me.next]} next round.` : "";
     this.side.replaceChildren(
       `You're on ${TEAM_NAMES[me.team]}.${waiting} `,
       makeButton(me.next !== null ? `Stay on ${TEAM_NAMES[me.team]}` : `Switch to ${TEAM_NAMES[target]}`, () => net.chooseTeam(target)),
     );
+  }
+
+  /** The squads on our side that people are in, and a way to change to another or to lead one. */
+  private drawSquads(net: Connection, players: PlayerInfo[], me: PlayerInfo): void {
+    const side = players.filter((p) => p.team === me.team);
+    const now = squadNow(net) ?? me.squad;
+    const led = [...new Set([...side.map((p) => p.squad), now])].sort((a, b) => a - b);
+    const rows = led.map((squad) => {
+      const people = side.filter((p) => p.squad === squad);
+      const ai = SQUAD_SIZE - people.length;
+      const who = [...people.map((p) => p.name), ...(ai > 0 ? [`${ai} AI`] : [])].join(", ");
+      const row = make("p", squad === me.squad ? "you" : "", make("span", "", make("strong", "", `Squad ${squad + 1}`), make("small", "", who)));
+      if (squad !== me.squad && ai > 0) row.append(makeButton(squad === now ? "Stay" : "Join", () => net.chooseSquad(squad)));
+      return row;
+    });
+    const last = make("p", "wide");
+    if (now !== me.squad) {
+      const when = net.mode === "versus" ? "next round" : net.mode === "waves" ? "after this wave" : "next mission";
+      last.append(`You fight with squad ${now + 1} for now, and with squad ${me.squad + 1} ${when}.`);
+    }
+    const places = net.mode === "versus" ? net.size / 2 : net.size;
+    const shared = side.some((p) => p !== me && p.squad === me.squad);
+    if (shared && new Set(side.map((p) => p.squad)).size < mostSquads(places)) {
+      last.append(makeButton("Lead my own squad", () => net.chooseSquad(null)));
+    }
+    this.squads.replaceChildren(...rows, ...(last.hasChildNodes() ? [last] : []));
   }
 
   private playerActions(net: Connection, p: PlayerInfo): Node {
@@ -148,4 +176,10 @@ export class Board {
     if (net.open) box.append(makeButton("Report", () => net.report(p.id)));
     return box;
   }
+}
+
+/** Squad of the soldier we have right now. */
+function squadNow(net: Connection): number | undefined {
+  const mine = net.latest?.me?.id;
+  return mine === undefined ? undefined : net.roster[mine]?.squad;
 }

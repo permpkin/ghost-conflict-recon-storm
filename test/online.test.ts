@@ -186,6 +186,25 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     for (const [id] of here) expect(b.roster[id].wave).toEqual(a.roster[id].wave);
   }, 40_000);
 
+  it("puts people in the squads they choose, before and during a match", async () => {
+    const room = newRoom();
+    const a = connect(room, "coop");
+    await wait(500);
+    const b = connect(room, "coop", false, "desert", { squad: "own" });
+    const c = connect(room, "coop");
+    await wait(700);
+    const squads = (from: TestClient) => [a, b, c].map((p) => from.roster[from.latest!.s.find((r) => r[10] === p.you)![0]].squad);
+    for (const p of [a, b, c]) expect(squads(p)).toEqual([0, 1, 0]);
+    c.socket.send(JSON.stringify({ t: "squad", squad: null }));
+    await wait(700);
+    for (const p of [a, b, c]) {
+      expect(squads(p)).toEqual([0, 1, 2]);
+      expect(p.roster.filter((r) => r.team === 0)).toHaveLength(12);
+      expect(p.latest!.s).toHaveLength(p.roster.length);
+    }
+    expect(a.players.map((p) => p.squad)).toEqual([0, 1, 2]);
+  });
+
   it("disconnects malformed and flooding clients", async () => {
     const bad = connect(newRoom(), "coop");
     const flood = connect(newRoom(), "coop");

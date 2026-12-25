@@ -288,7 +288,7 @@ function onRecruits(soldiers: RosterEntry[]): void {
     const old = views[r.id];
     if (old) scene.remove(old.group);
     old?.dispose();
-    views[r.id] = new SoldierView(r, map, sceneryView.physics, false);
+    views[r.id] = new SoldierView(r, map, sceneryView.physics, net?.mode === "versus");
     scene.add(views[r.id].group);
   }
 }
@@ -1001,7 +1001,7 @@ const board = new Board({
 
 const menuPanel = new Menu({
   notice: (text) => (notice.textContent = text),
-  joinListed: ({ room, mode }) => join({ room, mode, size: null, map: "", visit: "listed" }),
+  joinListed: ({ room, mode }) => join({ room, mode, size: null, map: "", visit: "listed", ownSquad: chosen().ownSquad }),
   openPublic: () => join({ ...chosen(), room: randomRoom(), visit: "public" }),
 });
 
@@ -1015,6 +1015,7 @@ function chosen(): Omit<JoinOptions, "room" | "name" | "invite"> {
     size: matchSize(mode, sizeField.value),
     map: mapField.value,
     visit: data.get("visit") === "public" ? "public" : "private",
+    ownSquad: data.get("squad") === "own",
     team: mode === "versus" && team ? (Number(team) as Team) : null,
   };
 }

@@ -158,6 +158,8 @@ export interface WaveHooks {
   fleet: Fleet;
   awareness: Awareness;
   people(): number;
+  /** Enemies there may be on the map at the same time right now. */
+  mostAlive(): number;
   /** Put a fresh enemy in this slot, on foot near `at` or in vehicle `crew`. */
   enlist(id: number, role: Role, at: Point, traits: WaveTraits, crew?: number): void;
   /** Take an enemy or a body off the map. */
@@ -260,7 +262,7 @@ export class WaveDirector {
     const next = this.queue[0];
     if (!next || this.tick < this.nextAt) return;
     const free = this.slots.filter((id) => this.soldiers[id].gone && this.tick >= (this.freeAt.get(id) ?? 0));
-    if (free.length < next.count || this.living().length + next.count > this.slots.length) return;
+    if (free.length < next.count || this.living().length + next.count > this.on.mostAlive()) return;
     this.queue.shift();
     this.nextAt = this.tick + this.plan.gap * TICK_RATE;
     const crew = free.slice(0, next.count);

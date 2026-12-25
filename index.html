@@ -39,6 +39,7 @@
       <h2 id="board-title"></h2>
       <div id="board-table"></div>
       <div id="board-actions">
+        <div id="board-squads"></div>
         <p id="board-side"></p>
         <label>Invite link <span class="row"><input id="board-link" readonly /><button type="button" id="board-copy">Copy</button></span></label>
         <p class="row">
@@ -69,6 +70,11 @@
           <label><input type="radio" name="team" value="" checked /> Whichever needs players</label>
           <label><input type="radio" name="team" value="0" /> Alpha</label>
           <label><input type="radio" name="team" value="1" /> Bravo</label>
+        </fieldset>
+        <fieldset>
+          <legend>Squad</legend>
+          <label><input type="radio" name="squad" value="" checked /> Join the others, four to a squad</label>
+          <label><input type="radio" name="squad" value="own" /> Lead my own, with three AI</label>
         </fieldset>
         <fieldset>
           <legend>Who can join</legend>
@@ -112,7 +118,7 @@
         <dt>X</dt><dd>swap between main weapon and pistol</dd>
         <dt>R</dt><dd>reload, or hold to pack up a gun</dd>
         <dt>Hold V</dt><dd>scoreboard</dd>
-        <dt>Esc</dt><dd>invite link, change side, leave</dd>
+        <dt>Esc</dt><dd>choose your squad, invite link, change side, leave</dd>
       </dl>
       </details>
     </form>

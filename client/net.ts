@@ -51,6 +51,8 @@ export interface JoinOptions {
   map: string;
   visit: Visit;
   team: Team | null;
+  /** Lead a squad of our own instead of joining the others. */
+  ownSquad: boolean;
   invite: string;
 }
 
@@ -58,7 +60,7 @@ export interface NetHandlers {
   /** Build the world for this match. Null when the player left meanwhile. */
   map(given: MapFile | LevelRef): Promise<Scenery | null>;
   roster(soldiers: RosterEntry[]): void;
-  /** New people took the places of some who were gone. */
+  /** New people arrived. Some take the places of others who were gone. */
   recruits(soldiers: RosterEntry[]): void;
   events(events: GameEvent[]): void;
   own(state: OwnState | null): void;
@@ -103,6 +105,7 @@ export class Connection {
     url.searchParams.set("visit", options.visit);
     url.searchParams.set("invite", options.invite);
     if (options.size !== null) url.searchParams.set("size", String(options.size));
+    if (options.ownSquad) url.searchParams.set("squad", "own");
     if (options.team !== null) url.searchParams.set("team", String(options.team));
     this.socket = new WebSocket(url);
     this.socket.addEventListener("message", (e) => this.receive(JSON.parse(String(e.data)) as ServerMessage));
@@ -290,6 +293,10 @@ export class Connection {
 
   chooseTeam(team: Team): void {
     this.send({ t: "team", team });
+  }
+
+  chooseSquad(squad: number | null): void {
+    this.send({ t: "squad", squad });
   }
 
   voteRemove(id: number): void {

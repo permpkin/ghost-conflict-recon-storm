@@ -30,6 +30,9 @@ export const TEAM_NAMES = ["Alpha", "Bravo"] as const;
 /** Squads share orders, and their AI follows its own people. */
 export const SQUAD_SIZE = 4;
 
+/** Most squads on a side with places for this many people. In small matches everyone can lead their own. */
+export const mostSquads = (places: number): number => Math.max(4, places / SQUAD_SIZE);
+
 /** A versus match goes to the first side to win this many rounds, or the leader after `MAX_ROUNDS`. */
 export const ROUNDS_TO_WIN = 3;
 export const MAX_ROUNDS = 7;
@@ -108,6 +111,8 @@ export interface PlayerInfo extends Tally {
   id: number;
   /** Side this player moves to when the next round starts. */
   next: Team | null;
+  /** The squad they chose. They fight with another while there is no room in it, or until it joins next round. */
+  squad: number;
   /** How many others want this player removed. */
   votes: number;
 }
@@ -333,6 +338,8 @@ export type ClientMessage =
   /** Which way soldiers sent somewhere should watch from there: toward this point. */
   | { t: "face"; x: number; z: number; to: number | null }
   | { t: "team"; team: Team }
+  /** Join a squad, or lead one of your own with null. */
+  | { t: "squad"; squad: number | null }
   /** Vote to remove a player. */
   | { t: "remove"; id: number }
   | { t: "report"; id: number };
@@ -455,6 +462,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return isPosition(m.x) && isPosition(m.z) && isRecipient(m.to) ? { t: "face", x: m.x, z: m.z, to: m.to } : null;
     case "team":
       return m.team === 0 || m.team === 1 ? { t: "team", team: m.team } : null;
+    case "squad":
+      return isRecipient(m.squad) ? { t: "squad", squad: m.squad } : null;
     case "remove":
     case "report":
       return isId(m.id) ? { t: m.t, id: m.id } : null;

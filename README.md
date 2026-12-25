@@ -102,11 +102,23 @@ their side and sends an input for each AI soldier, in the same form a player wou
 those inputs, so a host can't fake hits or health. If a host leaves or hides their tab, another player on that
 side takes over and the round continues. While a side has no players, the other side's host runs its AI.
 
+## Squads
+
+- **Choosing:** the menu asks whether to join the others or to lead a squad of your own. During a match, Esc lists the
+  squads on your side, to join one or lead your own. Four people can play as one squad, as four, or in any mix.
+- **AI fills every squad to four.** In a match for four, three squads put twelve soldiers in the field. A side has room for
+  four squads, or for one per four players when that is more.
+- **During a match** a new squad arrives at the start, and brings the enemies of a larger match with it. They appear out of
+  sight. AI carries on with a squad its people left, and whoever asks for a squad next gets that one first. The next
+  mission starts with only the squads people chose.
+- **Versus:** both sides always have the same number of squads. With opponents around, a new one waits for the next round.
+- `World.chooseSquad()` in `shared/world.ts` holds the rules.
+
 ## Large matches
 
 - **Size:** whoever opens a room picks 4, 8, 16, 32 or 64 players (`MATCH_SIZES` in `shared/protocol.ts`). Versus starts
   at 8. A side is made of squads of four. Orders, markers, squad cards and switching soldiers stay within your squad.
-  Co-op and wave enemies grow by half for each extra squad, up to 64 alive at once.
+  See [Squads](#squads) for who is in which. Co-op and wave enemies grow by half for each extra squad, up to 64 alive at once.
 - **Updates by distance:** `shared/interest.ts` decides how often each player hears about each soldier and vehicle.
 
   | Distance | Updates per second |

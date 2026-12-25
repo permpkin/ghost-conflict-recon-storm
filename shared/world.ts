@@ -42,6 +42,7 @@ import {
   ROUND_SECONDS,
   ROUNDS_TO_WIN,
   type Tally,
+  mostSquads,
   SQUAD_SIZE,
   type Phase,
   type PlayerInfo,
@@ -126,6 +127,8 @@ const STEER_TICKS = TICK_RATE / 2;
 /** Enemies in co-op per squad after the first, as a share of those on the map, and the most there can be. */
 const GARRISON_SHARE = 0.5;
 const MOST_ENEMIES = 64;
+/** Those who come with a squad that joins later appear at least this far from players. */
+const REINFORCE_RANGE = 35;
 /** Squads after the first start this far apart, beside and behind it. */
 const SQUAD_AREA = { x: 9, z: 4 };
 /** How far from their place in the start area someone may be put when it is blocked. */
@@ -196,6 +199,8 @@ interface Player {
   next: Team | null;
   tally: Tally;
   soldier: number | null;
+  /** Squad they chose, which they return to. */
+  home: number;
   /** Squad of the soldier they have or last had. */
   squad: number;
   queue: { input: Input; view: number }[];
@@ -234,6 +239,12 @@ export class World {
   /** Worked out once, because the ways in don't depend on the round. */
   private readonly entries: Entries | null;
   private recruits: RosterEntry[] = [];
+  /** Squads on each side this round. Both sides of a versus match have the same number. */
+  private squads = 0;
+  /** Where each side started this round. */
+  private starts!: readonly [Spawn, Spawn];
+  /** Enemies the map places, before larger squads bring more. */
+  private garrison = 0;
   tick = 0;
   round = 0;
   phase: Phase = "playing";
@@ -301,8 +312,8 @@ export class World {
     return here < this.teamSize && (!this.balanced || here <= there);
   }
 
-  /** `wanted` is a preference. The other side is used when there is no room. */
-  addPlayer(id: number, name: string, wanted: Team | null = null): boolean {
+  /** `wanted` is a preference. The other side is used when there is no room. With `leads`, they get their own squad. */
+  addPlayer(id: number, name: string, wanted: Team | null = null, leads = false): boolean {
     if (this.players.size >= this.size) return false;
     let team: Team = 0;
     if (this.mode === "versus") {
@@ -317,6 +328,7 @@ export class World {
       next: null,
       tally,
       soldier: null,
+      home: this.roomySquad(team),
       squad: 0,
       queue: [],
       batch: 1,
@@ -326,7 +338,9 @@ export class World {
       joined: this.tick,
       heardAt: this.tick,
     });
-    this.assignFreeSoldier(this.players.get(id)!);
+    if (leads) this.chooseSquad(id, null);
+    const p = this.players.get(id)!;
+    if (p.soldier === null) this.assignFreeSoldier(p);
     this.assignHosts();
     this.playersChanged = true;
     return true;
@@ -367,6 +381,97 @@ export class World {
     this.release(p);
     p.team = p.tally.team = p.next;
     p.next = null;
+    p.home = this.roomySquad(p.team, p.id);
+    this.playersChanged = true;
+  }
+
+  // -- Squads ----------------------------------------------------------------
+
+  /** Squads a side has even with nobody asking for more. */
+  private get usualSquads(): number {
+    return this.teamSize / SQUAD_SIZE;
+  }
+
+  /** People who chose each squad of a side. */
+  private members(team: Team, except = NOBODY): Map<number, number> {
+    const out = new Map<number, number>();
+    for (const p of this.players.values()) {
+      if (p.team === team && p.id !== except) out.set(p.home, (out.get(p.home) ?? 0) + 1);
+    }
+    return out;
+  }
+
+  private freeIn(team: Team, squad: number): Soldier[] {
+    return this.soldiers.filter((s) => s.team === team && s.squad === squad && s.life === Life.Active && s.controller === NOBODY);
+  }
+
+  /** The first squad with a place for one more, and with someone up to take over if there is one. */
+  private roomySquad(team: Team, except = NOBODY): number {
+    const members = this.members(team, except);
+    const roomy = Array.from({ length: this.squads }, (_, i) => i).filter((i) => (members.get(i) ?? 0) < SQUAD_SIZE);
+    return roomy.find((i) => this.freeIn(team, i).length > 0) ?? roomy[0] ?? 0;
+  }
+
+  /** A squad nobody leads: one that is already there, or else the next new one. */
+  private leaderless(team: Team, except: number): number | null {
+    const members = this.members(team, except);
+    const open = Array.from({ length: mostSquads(this.teamSize) }, (_, i) => i).filter((i) => !members.has(i));
+    return open.find((i) => i < this.squads && this.freeIn(team, i).length > 0) ?? open.find((i) => i >= this.squads) ?? open[0] ?? null;
+  }
+
+  /**
+   * Join a squad, or lead one of your own with null. New squads arrive at once, except in versus with opponents
+   * around, where both sides get them next round. Returns false when that isn't possible.
+   */
+  chooseSquad(id: number, squad: number | null): boolean {
+    const p = this.players.get(id);
+    if (!p) return false;
+    const members = this.members(p.team, id);
+    if (squad !== null && ((squad >= this.squads && !members.has(squad)) || (members.get(squad) ?? 0) >= SQUAD_SIZE)) return false;
+    // Whoever is alone in a squad leads it already. Another would only leave AI behind.
+    const home = squad ?? (members.has(p.home) ? this.leaderless(p.team, id) : p.home);
+    if (home === null) return false;
+    p.home = home;
+    this.playersChanged = true;
+    const opposed = this.mode === "versus" && [...this.players.values()].some((o) => o.team !== p.team);
+    if (this.phase === "playing" && !opposed) while (this.squads <= home) this.fieldSquad();
+    this.goHome(p);
+    return true;
+  }
+
+  /** Move a player to the squad they chose, if someone there is free. */
+  private goHome(p: Player): void {
+    if (p.soldier !== null && this.soldiers[p.soldier].squad === p.home) return;
+    if (this.freeIn(p.team, p.home).length === 0) return;
+    this.release(p);
+    this.assignFreeSoldier(p);
+  }
+
+  /** One more squad for each side during a round, with the enemies that come with it. */
+  private fieldSquad(): void {
+    const before = this.soldiers.length;
+    const squad = this.squads++;
+    this.addSquad(0, squad);
+    if (this.mode === "versus") this.addSquad(1, squad);
+    if (this.mode === "coop") this.reinforce(this.soldiers.filter((s) => s.team === 1 && s.life === Life.Active), (at) => this.isRemote(at));
+    this.recruits.push(...this.soldiers.slice(before).map(rosterEntry));
+  }
+
+  /** Out of sight and well away from the players' side, so that nobody sees someone appear. */
+  private isRemote(at: Point): boolean {
+    const eye = { x: at.x, y: terrainHeight(this.map, at.x, at.z, at.y) + 1.6, z: at.z };
+    return this.soldiers.every(
+      (s) => s.team !== 0 || s.life !== Life.Active || (distance2d(s.body, at) > REINFORCE_RANGE && !hasLineOfSight(this.map, eyePosition(s.body), eye)),
+    );
+  }
+
+  /** As many squads as the people on the larger side ask for, numbered without gaps. */
+  private settleSquads(): void {
+    const chosen = ([0, 1] as const).map((team) => [...this.members(team).keys()].sort((a, b) => a - b));
+    this.squads = Math.max(this.usualSquads, ...chosen.map((c) => c.length));
+    for (const p of this.players.values()) {
+      if (chosen[p.team].at(-1)! >= this.squads) p.home = chosen[p.team].indexOf(p.home);
+    }
     this.playersChanged = true;
   }
 
@@ -381,10 +486,11 @@ export class World {
   }
 
   playerList(): PlayerInfo[] {
-    return [...this.players.values()].map(({ id, next, tally }) => ({
+    return [...this.players.values()].map(({ id, next, home, tally }) => ({
       ...tally,
       id,
       next,
+      squad: home,
       votes: this.votes.get(id)?.size ?? 0,
     }));
   }
@@ -643,7 +749,8 @@ export class World {
   }
 
   private assignFreeSoldier(p: Player): void {
-    const free = this.soldiers.filter((s) => s.team === p.team && s.life === Life.Active && s.controller === NOBODY);
+    const own = this.freeIn(p.team, p.home);
+    const free = own.length > 0 ? own : this.soldiers.filter((s) => s.team === p.team && s.life === Life.Active && s.controller === NOBODY);
     // Leave those with something to do to it.
     const next = free.find((s) => s.order.kind === "follow") ?? free[0];
     if (!next) return;
@@ -715,6 +822,7 @@ export class World {
     this.matchRound++;
     this.roundStartTick = this.tick;
     for (const p of this.players.values()) this.changeSide(p);
+    this.settleSquads();
     this.assignHosts();
     this.sightings.reset();
     this.phase = "playing";
@@ -750,8 +858,9 @@ export class World {
     this.waves = null;
     // Sides swap ends every round, because maps aren't symmetrical.
     const end = (team: Team) => this.map.spawns[(team + this.matchRound - 1) % 2];
-    this.addSquads(0, this.entries ? waveStart(this.map) : end(0));
-    if (this.mode === "versus") this.addSquads(1, end(1));
+    this.starts = [this.entries ? waveStart(this.map) : end(0), end(1)];
+    for (let i = 0; i < this.squads; i++) this.addSquad(0, i);
+    if (this.mode === "versus") for (let i = 0; i < this.squads; i++) this.addSquad(1, i);
     else if (this.entries) this.waves = this.prepareWaves(this.entries);
     else this.addEnemies();
     for (const p of this.players.values()) {
@@ -788,21 +897,19 @@ export class World {
     };
   }
 
-  /** Every squad of one side. The first stands right at the start, the others beside and behind it. */
-  private addSquads(team: Team, spawn: Spawn): void {
+  /** The first squad stands right at the start of its side, the others beside and behind it in rows of three. */
+  private addSquad(team: Team, squad: number): void {
+    const spawn = this.starts[team];
     const back = Math.cos(spawn.yaw) < 0 ? -1 : 1;
-    for (let squad = 0; squad < this.teamSize / SQUAD_SIZE; squad++) {
-      // Rows of three squads.
-      const column = [0, -1, 1][squad % 3] * SQUAD_AREA.x;
-      const row = Math.floor(squad / 3) * SQUAD_AREA.z * back;
-      SQUAD_ROLES.forEach((role, i) => {
-        const place = { x: spawn.x + column + (i - 1.5) * SQUAD_SPACING, z: spawn.z + row };
-        // Every playable map has room for the first squad.
-        const at = squad === 0 && !this.map.level ? place : this.startNear(place, spawn, 3 + squad);
-        const name = SQUAD_NAMES[team][i] + (squad === 0 ? "" : ` ${squad + 1}`);
-        this.addSoldier(team, role, name, { ...at, yaw: spawn.yaw }).squad = squad;
-      });
-    }
+    const column = [0, -1, 1][squad % 3] * SQUAD_AREA.x;
+    const row = Math.floor(squad / 3) * SQUAD_AREA.z * back;
+    SQUAD_ROLES.forEach((role, i) => {
+      const place = { x: spawn.x + column + (i - 1.5) * SQUAD_SPACING, z: spawn.z + row };
+      // Every playable map has room for the first squad.
+      const at = squad === 0 && !this.map.level ? place : this.startNear(place, spawn, 3 + squad);
+      const name = SQUAD_NAMES[team][i] + (squad === 0 ? "" : ` ${squad + 1}`);
+      this.addSoldier(team, role, name, { ...at, yaw: spawn.yaw }).squad = squad;
+    });
   }
 
   /** The closest free spot that isn't walled off from the start. Levels have floors, so there it is any within `radius`. */
@@ -852,19 +959,20 @@ export class World {
         this.fleet.man(s);
       }
     });
-    this.reinforce();
+    const placed = this.soldiers.filter((s) => s.team === 1);
+    this.garrison = placed.length;
+    this.reinforce(placed);
   }
 
-  /** Larger squads meet more enemies, in the same places. */
-  private reinforce(): void {
-    const placed = this.soldiers.filter((s) => s.team === 1);
-    const squads = this.size / SQUAD_SIZE;
-    const wanted = Math.min(MOST_ENEMIES, Math.round(placed.length * (1 + GARRISON_SHARE * (squads - 1))));
-    const posts = placed.filter((s) => s.crew === undefined);
-    for (let i = placed.length; i < wanted && posts.length > 0; i++) {
+  /** More squads meet more enemies, in the same places as those in `placed`. */
+  private reinforce(placed: Soldier[], suits: (at: Point) => boolean = () => true): void {
+    const wanted = Math.min(MOST_ENEMIES, Math.round(this.garrison * (1 + GARRISON_SHARE * (this.squads - 1))));
+    const posts = placed.filter((s) => s.crew === undefined && suits(s.zone!));
+    for (let i = this.soldiers.filter((s) => s.team === 1).length; i < wanted && posts.length > 0; i++) {
       const { zone, route } = posts[i % posts.length];
-      const at = this.openSpot(zone!, zone!.radius);
-      const s = this.addSoldier(1, this.enemyRole(), "Hostile", { ...at, yaw: this.random() * Math.PI * 2 });
+      const spot = this.openSpot(zone!, zone!.radius);
+      const at = suits(spot) ? spot : zone!;
+      const s = this.addSoldier(1, this.enemyRole(), "Hostile", { x: at.x, y: at.y, z: at.z, yaw: this.random() * Math.PI * 2 });
       s.zone = zone;
       s.route = route;
     }
@@ -873,7 +981,8 @@ export class World {
   // -- Waves -----------------------------------------------------------------
 
   private prepareWaves(entries: Entries): WaveDirector {
-    const slots = Array.from({ length: mostAlive(this.size) }, () => {
+    // Enough for squads that join later.
+    const slots = Array.from({ length: mostAlive(mostSquads(this.size) * SQUAD_SIZE) }, () => {
       const s = this.addSoldier(1, "assault", "Hostile", { x: 0, z: 0, yaw: 0 });
       s.life = Life.Dead;
       s.gone = true;
@@ -883,7 +992,8 @@ export class World {
       fleet: this.fleet,
       awareness: this.awareness,
       // AI in the squads after the first counts too, because nobody asked for easier waves.
-      people: () => Math.max(this.players.size, this.size - SQUAD_SIZE + 1),
+      people: () => Math.max(this.players.size, (this.squads - 1) * SQUAD_SIZE + 1),
+      mostAlive: () => mostAlive(this.squads * SQUAD_SIZE),
       enlist: (id, role, at, traits, crew) => this.enlist(id, role, at, traits, crew),
       dismiss: (id) => {
         const s = this.soldiers[id];
@@ -933,6 +1043,7 @@ export class World {
       s.body.stowedReserve = gunIn(s.role, s.body.slot === 0 ? 1 : 0).reserve;
       s.body.grenades = GRENADES;
     }
+    for (const p of this.players.values()) this.goHome(p);
   }
 
   /** Who joined since the last call. Players need to know before the next snapshot. */
