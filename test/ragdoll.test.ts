@@ -56,7 +56,11 @@ async function stage(x = 0, z = 64) {
   const height = (n: Parameters<typeof bone>[0]) => bone(n).y - terrainHeight(map, bone(n).x, bone(n).z);
   /** How far the barrel points above level, in radians. */
   const barrel = () => Math.asin(new THREE.Vector3(0, 0, -1).applyQuaternion(view.gunTurn()).y);
-  return { physics, body, view, step, hit, bone, height, barrel };
+  const revive = () => {
+    life = Life.Active;
+    step();
+  };
+  return { physics, body, view, step, hit, revive, bone, height, barrel };
 }
 
 const sniper = (dir: Blow["dir"]): Blow => ({ zone: "body", at: [0.05, 1.3], dir, force: 2.8 });
@@ -153,6 +157,38 @@ describe("falling bodies", () => {
     s.view.blast(before.clone().add(new THREE.Vector3(0.8, 0, 0)), 5);
     for (let i = 0; i < 60; i++) s.step();
     expect(s.bone("hips").distanceTo(before)).toBeGreaterThan(0.5);
+  });
+
+  it("come apart where they are torn, and are whole again when they come back", async () => {
+    const s = await stage();
+    s.hit({ ...sniper([0, 0, 1]), life: Life.Dead });
+    s.view.maim({ off: ["foreL", "shinR"], gone: ["head"] });
+    const mesh = s.view.group.children[0] as THREE.SkinnedMesh;
+    const whole = mesh.geometry;
+    for (let i = 0; i < 5; i++) s.step();
+    expect(s.view.takeTorn()).toMatchObject({ off: ["foreL", "shinR"], gone: ["head"] });
+    expect(s.view.takeTorn()).toBeNull();
+    expect(mesh.geometry).not.toBe(whole);
+    // A blast throws the pieces their own ways, also after they were lying still.
+    for (let i = 0; i < 780; i++) s.step();
+    expect(s.view.restingPlace).not.toBeNull();
+    s.view.blast(s.bone("chest").add(new THREE.Vector3(0.6, -0.1, 0)), 7);
+    for (let i = 0; i < 90; i++) s.step();
+    expect(s.bone("handL").distanceTo(s.bone("chest"))).toBeGreaterThan(0.85);
+    expect(s.bone("handR").distanceTo(s.bone("chest"))).toBeLessThan(0.85);
+    s.revive();
+    expect(mesh.geometry).toBe(whole);
+    expect(s.bone("handL").distanceTo(s.bone("chest"))).toBeLessThan(0.85);
+    s.physics.dispose();
+  });
+
+  it("keep their limbs when only wounded", async () => {
+    const s = await stage();
+    s.hit({ ...sniper([0, 0, 1]), life: Life.Downed });
+    s.view.maim({ off: ["armL"], gone: [] });
+    for (let i = 0; i < 120; i++) s.step();
+    expect(s.view.takeTorn()).toBeNull();
+    s.physics.dispose();
   });
 
   it("knock down someone who drops too far, but not off a step", async () => {

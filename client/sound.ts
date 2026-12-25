@@ -125,6 +125,12 @@ export class Sound {
     this.burst(heavy ? { tone: 520, length: 0.5, gain: 0.4 } : { tone: 1700, length: 0.2, gain: 0.3 }, distance, pan);
   }
 
+  /** Something wet coming apart. */
+  splat(distance: number, pan: number): void {
+    this.burst({ tone: 620, length: 0.2, gain: 0.5 }, distance, pan);
+    this.burst({ tone: 2600, length: 0.09, gain: 0.2 }, distance, pan);
+  }
+
   /** A window coming down: a crack, then a tinkle. */
   glass(distance: number, pan: number): void {
     this.burst({ tone: 5200, length: 0.12, gain: 0.35 }, distance, pan);

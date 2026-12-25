@@ -7,6 +7,7 @@ import { solidsAround } from "../shared/solids";
 import { type Break, cellBox, cellIndex, FOOTING, gapTo, type Piece, type Scenery, withFooting } from "../shared/scenery";
 import { Life } from "../shared/soldier";
 import { Debris } from "./debris";
+import { FLESH } from "./tear";
 import { type OriginalTree, originalTrees } from "./originals";
 import { Physics } from "./physics";
 import { glassMaterial } from "./glass";
@@ -120,7 +121,7 @@ export class SceneryView {
     };
     const { brick, fence, metal, sandbag, barrel, trunk, rock } = this.materials;
     this.physics = new Physics(scenery.map);
-    this.debris = new Debris(scene, this.physics, { brick, fence, metal, sandbag, barrel, trunk, rock });
+    this.debris = new Debris(scene, this.physics, { brick, fence, metal, sandbag, barrel, trunk, rock, flesh: new THREE.MeshLambertMaterial({ color: FLESH }) });
 
     this.buildStatic();
     for (const p of scenery.pieces) if (LOOSE.has(p.whole.kind)) this.addLoose(p);

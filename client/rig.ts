@@ -6,6 +6,8 @@ import { BODY_MODELS, ENEMY_GUN_MODELS, GUN_MODELS } from "./model-list";
 import { type OriginalSoldier, originalSoldier, originalWeapon } from "./originals";
 import type { CamoName } from "./textures";
 import { camoTexture } from "./textures";
+import { makeStump, tearGeometry } from "./tear";
+import type { Tear } from "./wounds";
 
 /** Parents always come before their children. Bones point down -Y and face -Z at rest. */
 const BONES = {
@@ -42,6 +44,8 @@ export const createPose = (): Pose =>
   Object.fromEntries(
     BONE_NAMES.map((n) => [n, { p: new THREE.Vector3(), q: new THREE.Quaternion() }]),
   ) as Pose;
+
+export const parentBone = (name: BoneName): BoneName | null => BONES[name].parent;
 
 export const boneOffset = (name: BoneName) => new THREE.Vector3(...BONES[name].at);
 
@@ -311,6 +315,10 @@ function originalSkeleton({ bones: list }: OriginalSoldier, bones: Record<BoneNa
 export interface Rig {
   mesh: THREE.SkinnedMesh;
   apply(pose: Pose): void;
+  /** Take the model apart at these joints, and leave out what is gone. */
+  tear(off: readonly Tear[], gone: readonly Tear[]): void;
+  /** Whole again. */
+  mend(): void;
 }
 
 function placeholder(kit: Kit): THREE.SkinnedMesh {
@@ -372,8 +380,8 @@ export function createRig(kit: Kit): Rig {
     pack.bind(plain(), new THREE.Matrix4());
     mesh.add(pack);
   }
-  if (kit.band !== null) {
-    const bands = armbands(kit.band);
+  const bands = kit.band === null ? null : armbands(kit.band);
+  if (bands) {
     bands.bind(plain(), new THREE.Matrix4());
     mesh.add(bands);
   }
@@ -382,9 +390,43 @@ export function createRig(kit: Kit): Rig {
     o.frustumCulled = false;
   });
 
+  /** What comes apart with the body, and its geometry when it is whole. */
+  const cloth = [mesh, ...(bands ? [bands] : [])].map((m) => ({ mesh: m, whole: m.geometry }));
+  const stumps: THREE.Mesh[] = [];
+  const mend = () => {
+    for (const { mesh, whole } of cloth) {
+      if (mesh.geometry !== whole) mesh.geometry.dispose();
+      mesh.geometry = whole;
+    }
+    for (const s of stumps.splice(0)) s.removeFromParent();
+  };
   const inverse = new THREE.Quaternion();
   return {
     mesh,
+    mend,
+    tear(off, gone) {
+      mend();
+      const joints: readonly BoneName[] = [...off, ...gone];
+      /** The joint that a bone hangs from after the tearing, or null for the hips. */
+      const top = (n: BoneName): BoneName | null => (joints.includes(n) ? n : BONES[n].parent && top(BONES[n].parent));
+      const lost = (n: BoneName | null) => (gone as readonly (BoneName | null)[]).includes(n);
+      const pieceOf = (b: THREE.Bone) => {
+        const joint = top(b.name as BoneName);
+        return lost(joint) ? null : joint ? BONE_NAMES.indexOf(joint) : 0;
+      };
+      for (const { mesh, whole } of cloth) mesh.geometry = tearGeometry(whole, mesh.skeleton.bones.map(pieceOf));
+      const add = (joint: Tear, bone: BoneName, limb: boolean) => {
+        if (lost(top(bone))) return;
+        const stump = makeStump(joint, limb);
+        if (!limb) stump.position.copy(boneOffset(joint));
+        bones[bone].add(stump);
+        stumps.push(stump);
+      };
+      for (const joint of [...off, ...gone]) {
+        add(joint, BONES[joint].parent, false);
+        add(joint, joint, true);
+      }
+    },
     apply(pose) {
       for (const n of BONE_NAMES) {
         const parent = BONES[n].parent;
