@@ -105,7 +105,7 @@ export class SceneryView {
     const lambert = (map: THREE.Texture, flatShading = false) => new THREE.MeshLambertMaterial({ map, flatShading });
     this.materials = {
       wall: lambert(wallTexture()),
-      roof: lambert(metalTexture()),
+      roof: lambert(metalTexture("roof")),
       metal: lambert(metalTexture()),
       crate: lambert(crateTexture()),
       sandbag: lambert(sandbagTexture()),

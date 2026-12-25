@@ -63,7 +63,7 @@ import { AT_HOME } from "./local-files";
 import { type LevelFiles, loadLevel } from "./level-view";
 import { fetchMap, fillMapMenu, reportMap } from "./maps";
 import { loadMotions } from "./motion";
-import { loadOriginals } from "./originals";
+import { dressFor, loadOriginals } from "./originals";
 import { buildScene, disposeScene, moveSun } from "./scene";
 import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
@@ -162,6 +162,7 @@ interface Stage {
 }
 
 function openStage(map: GameMap, files?: LevelFiles): Stage {
+  dressFor(map);
   const { scene, sun, zones, reshape } = buildScene(map, files);
   const scenery = new Scenery(map);
   scenery.listen((area, change) => {

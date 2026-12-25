@@ -14,8 +14,11 @@ const MAX_SIDE = 4096;
 export function parseTexture(bytes: Uint8Array): Picture {
   const file = new Reader(bytes);
   const version = file.int();
-  const [width, height, red, green, blue, alpha] = Array.from({ length: 6 }, () => file.int());
-  if (version < 1 || version > 8 || !width || !height || width > MAX_SIDE || height > MAX_SIDE) throw new Error("Not a texture");
+  const [width, height] = [file.int(), file.int()];
+  if (version >= 8) file.skip(7);
+  const [red, green, blue, alpha] = Array.from({ length: 4 }, () => file.int());
+  if (version >= 9) file.skip(8);
+  if (version < 1 || version > 9 || !width || !height || width > MAX_SIDE || height > MAX_SIDE) throw new Error("Not a texture");
   const bits = `${red}${green}${blue}${alpha}`;
   const size = { "5650": 2, "4444": 2, "5551": 2, "8880": 3, "8888": 4 }[bits];
   if (!size) throw new Error(`Pixels of ${bits} bits are not supported`);
@@ -24,7 +27,8 @@ export function parseTexture(bytes: Uint8Array): Picture {
   for (let i = 0; i < width * height; i++) {
     const at = from + i * size;
     if (size > 2) {
-      pixels.set([bytes[at + 2], bytes[at + 1], bytes[at], size === 4 ? bytes[at + 3] : 255], i * 4);
+      // Opacity comes first, if there is any.
+      pixels.set(size === 4 ? [...bytes.subarray(at + 1, at + 4), bytes[at]] : [...bytes.subarray(at, at + 3), 255], i * 4);
       continue;
     }
     const v = bytes[at] | (bytes[at + 1] << 8);
@@ -42,6 +46,9 @@ export function parseTexture(bytes: Uint8Array): Picture {
 /** Whether any part of the picture can be seen through. */
 export const hasHoles = ({ pixels }: Picture) => pixels.some((v, i) => i % 4 === 3 && v < 128);
 
+/** The picture without anything to see through. */
+export const solid = ({ width, height, pixels }: Picture): Picture => ({ width, height, pixels: pixels.map((v, i) => (i % 4 === 3 ? 255 : v)) });
+
 /** Turn the picture into light greys, for the game to give it the colour of the place it grows in. */
 export function bleach({ width, height, pixels }: Picture): Picture {
   const out = pixels.slice();
@@ -52,6 +59,13 @@ export function bleach({ width, height, pixels }: Picture): Picture {
   const lift = Math.log(0.68) / Math.log(average);
   for (let i = 0; i < pixels.length; i += 4) out.fill(Math.round(255 * Math.max(light(i), average * 0.4) ** lift), i, i + 3);
   return { width, height, pixels: out };
+}
+
+/** Part of a picture, given as shares of its width and height. */
+export function crop({ width, height, pixels }: Picture, [left, top, wide, high]: readonly [number, number, number, number]): Picture {
+  const [x0, y0, w, h] = [left * width, top * height, wide * width, high * height].map(Math.round);
+  const rows = Array.from({ length: h }, (_, y) => pixels.subarray(((y + y0) * width + x0) * 4, ((y + y0) * width + x0 + w) * 4));
+  return { width: w, height: h, pixels: Uint8Array.from(Buffer.concat(rows)) };
 }
 
 /** Cut off the rows and columns around the picture that are empty. */

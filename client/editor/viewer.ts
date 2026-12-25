@@ -4,6 +4,7 @@ import { type GameMap, terrainHeight } from "../../shared/map";
 import { Scenery } from "../../shared/scenery";
 import { createVehicle } from "../../shared/vehicle";
 import { addCrates } from "../arsenal-view";
+import { dressFor } from "../originals";
 import { buildScene, disposeScene, moveSun } from "../scene";
 import { SceneryView } from "../scenery-view";
 import { VehicleView } from "../vehicle-view";
@@ -38,6 +39,7 @@ export class Viewer {
 
   show(map: GameMap): void {
     this.clear();
+    dressFor(map);
     const { scene, sun, zones } = buildScene(map);
     const view = new SceneryView(scene, zones, new Scenery(map));
     // The game's fog would hide the ground from up here.

@@ -2,6 +2,8 @@ import * as THREE from "three";
 import type { Biome, TreeKind } from "../shared/map";
 import { lerp, seededRandom } from "../shared/math";
 import { type Surface, SURFACES } from "../shared/surface";
+import type { Cover } from "./model-list";
+import { originalCover } from "./originals";
 
 type Paint = (g: CanvasRenderingContext2D, size: number, random: () => number) => void;
 
@@ -14,8 +16,34 @@ function painted(size: number, seed: number, paint: Paint): CanvasRenderingConte
   return g;
 }
 
-function texture(size: number, seed: number, paint: Paint, repeat = 1): THREE.CanvasTexture {
-  const t = new THREE.CanvasTexture(painted(size, seed, paint).canvas);
+const average = ({ data }: ImageData) => {
+  let sum = 0;
+  for (let i = 0; i < data.length; i += 4) sum += data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11;
+  return sum / (data.length / 4);
+};
+
+/** The original picture for this where there is one, as light as ours so that it suits our lamps. Otherwise ours. */
+function covered(name: Cover, size: number, seed: number, paint: Paint, most = 512): CanvasRenderingContext2D {
+  const own = painted(size, seed, paint);
+  const picture = originalCover(name);
+  if (!picture) return own;
+  return painted(Math.min(most, Math.max(picture.width, picture.height)), 0, (g, s) => {
+    // Bitmaps are upside down, the way models want them.
+    g.setTransform(1, 0, 0, -1, 0, s);
+    g.drawImage(picture, 0, 0, s, s);
+    const image = g.getImageData(0, 0, s, s);
+    const { data } = image;
+    const brighter = average(own.getImageData(0, 0, size, size)) / average(image);
+    for (let i = 0; i < data.length; i++) data[i] = i % 4 === 3 ? 255 : data[i] * brighter;
+    g.putImageData(image, 0, 0);
+  });
+}
+
+const texture = (size: number, seed: number, paint: Paint, repeat = 1) => tiled(painted(size, seed, paint), repeat);
+const cover = (name: Cover, size: number, seed: number, paint: Paint) => tiled(covered(name, size, seed, paint));
+
+function tiled(g: CanvasRenderingContext2D, repeat = 1): THREE.CanvasTexture {
+  const t = new THREE.CanvasTexture(g.canvas);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.setScalar(repeat);
@@ -57,7 +85,7 @@ const SOIL: Record<Biome, Soil> = {
 };
 
 export const groundTexture = (biome: Biome) =>
-  texture(256, 3, (g, s, r) => {
+  cover("ground", 256, 3, (g, s, r) => {
     const { base, dark, light, cracks } = SOIL[biome];
     g.fillStyle = base;
     g.fillRect(0, 0, s, s);
@@ -165,7 +193,7 @@ export function coatTextures(): THREE.DataArrayTexture {
   const size = 256;
   const data = new Uint8Array(size * size * 4 * SURFACES.length);
   SURFACES.forEach((s, i) => {
-    const { data: layer } = painted(size, 90 + i, COATS[s]).getImageData(0, 0, size, size);
+    const { data: layer } = covered(s, size, 90 + i, COATS[s], size).getImageData(0, 0, size, size);
     // Alpha says how far a spot stands out, so stones poke through at the edge of another surface.
     for (let p = 0; p < layer.length; p += 4) layer[p + 3] = lerp(40, 255, (layer[p] + layer[p + 1] + layer[p + 2]) / 765);
     data.set(layer, i * layer.length);
@@ -213,7 +241,7 @@ export const rippleTexture = (repeat: number) =>
 
 /** Stained panels with joints. */
 export const concreteTexture = () =>
-  texture(128, 67, (g, s, r) => {
+  cover("concrete", 128, 67, (g, s, r) => {
     g.fillStyle = "#85827a";
     g.fillRect(0, 0, s, s);
     for (let i = 0; i < 26; i++) {
@@ -228,7 +256,7 @@ export const concreteTexture = () =>
 
 /** Dark stacked logs. */
 export const timberTexture = () =>
-  texture(128, 71, (g, s, r) => {
+  cover("timber", 128, 71, (g, s, r) => {
     for (let y = 0; y < s; y += 16) {
       const shade = r() * 18;
       g.fillStyle = `rgb(${84 + shade} ${66 + shade} ${46 + shade * 0.8})`;
@@ -244,7 +272,7 @@ export const timberTexture = () =>
   });
 
 export const wallTexture = () =>
-  texture(128, 11, (g, s, r) => {
+  cover("wall", 128, 11, (g, s, r) => {
     g.fillStyle = "#b79c74";
     g.fillRect(0, 0, s, s);
     for (let i = 0; i < 24; i++) {
@@ -256,8 +284,8 @@ export const wallTexture = () =>
     speckle(g, s, r, 26);
   });
 
-export const metalTexture = () =>
-  texture(128, 13, (g, s, r) => {
+export const metalTexture = (part: "metal" | "roof" = "metal") =>
+  cover(part, 128, 13, (g, s, r) => {
     for (let x = 0; x < s; x += 8) {
       g.fillStyle = "#6b716c";
       g.fillRect(x, 0, 5, s);
@@ -288,7 +316,7 @@ export const vehiclePaint = () =>
   });
 
 export const crateTexture = () =>
-  texture(64, 17, (g, s, r) => {
+  cover("crate", 64, 17, (g, s, r) => {
     g.fillStyle = "#6f6240";
     g.fillRect(0, 0, s, s);
     g.fillStyle = "#544a2f";
@@ -326,7 +354,7 @@ export const stencilTexture = (text: string) =>
   });
 
 export const sandbagTexture = () =>
-  texture(64, 19, (g, s, r) => {
+  cover("sandbag", 64, 19, (g, s, r) => {
     g.fillStyle = "#7d6a49";
     g.fillRect(0, 0, s, s);
     for (let row = 0; row < 4; row++) {
@@ -341,7 +369,7 @@ export const sandbagTexture = () =>
   });
 
 export const rockTexture = (biome: Biome) =>
-  texture(128, 23, (g, s, r) => {
+  cover("rock", 128, 23, (g, s, r) => {
     g.fillStyle = { desert: "#8d7150", forest: "#73746a", swamp: "#5f6454", city: "#7c7a75" }[biome];
     g.fillRect(0, 0, s, s);
     for (let i = 0; i < 60; i++) {
@@ -375,7 +403,7 @@ export const brickTexture = () =>
   });
 
 export const plankTexture = () =>
-  texture(128, 47, (g, s, r) => {
+  cover("fence", 128, 47, (g, s, r) => {
     for (let x = 0; x < s; x += 16) {
       const shade = r() * 24;
       g.fillStyle = `rgb(${116 + shade} ${92 + shade} ${60 + shade * 0.8})`;

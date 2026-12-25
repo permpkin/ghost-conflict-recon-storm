@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { TreeKind } from "../shared/map";
+import type { Theme } from "../shared/level";
+import type { GameMap, TreeKind } from "../shared/map";
 import { loadLocalModel, loadLocalPicture } from "./local-files";
-import { CARDS, type SoldierModel, type TreeModel, type WeaponModel } from "./model-list";
+import { CARDS, type Cover, LOOKS, type SoldierModel, type TreeModel, type WeaponModel } from "./model-list";
 
 /** Models of the original Ghost Recon, for people who converted their own copy with `npm run convert`. */
 
@@ -28,16 +29,30 @@ export interface OriginalTree {
   material: THREE.Material | THREE.Material[];
 }
 
-const soldiers = new Map<string, OriginalSoldier>();
-const weapons = new Map<string, OriginalWeapon>();
-const trees = new Map<string, OriginalTree[]>();
-const cards = new Map<string, THREE.Texture>();
+class Collection {
+  readonly soldiers = new Map<string, OriginalSoldier>();
+  readonly weapons = new Map<string, OriginalWeapon>();
+  readonly trees = new Map<string, OriginalTree[]>();
+  readonly cards = new Map<string, THREE.Texture>();
+  readonly covers = new Map<string, ImageBitmap>();
+}
+const usual = new Collection();
+const themed: Record<Theme, Collection> = { desert: new Collection(), island: new Collection() };
+let theme: Theme | null = null;
 
-export const originalSoldier = (name: SoldierModel) => soldiers.get(name);
-export const originalWeapon = (name: WeaponModel) => weapons.get(name);
+/** Choose the look for everything made from now on. */
+export function dressFor({ level, biome }: GameMap): void {
+  theme = level?.info.theme ?? (biome === "desert" ? "desert" : null);
+}
+
+const pick = <T>(from: (c: Collection) => T | undefined): T | undefined => (theme && from(themed[theme])) ?? from(usual);
+
+export const originalSoldier = (name: SoldierModel) => pick((c) => c.soldiers.get(name));
+export const originalWeapon = (name: WeaponModel) => pick((c) => c.weapons.get(name));
 /** The kinds of tree to pick from, or none. */
-export const originalTrees = (kind: TreeModel | TreeKind): readonly OriginalTree[] => trees.get(kind) ?? [];
-export const originalCard = (name: Card) => cards.get(name);
+export const originalTrees = (kind: TreeModel | TreeKind): readonly OriginalTree[] => pick((c) => c.trees.get(kind)) ?? [];
+export const originalCard = (name: Card) => pick((c) => c.cards.get(name));
+export const originalCover = (name: Cover) => pick((c) => c.covers.get(name));
 
 /** The original drew its pictures brighter than they are stored. */
 const BRIGHT = 2.2;
@@ -56,7 +71,12 @@ function plain(m: THREE.Material): THREE.MeshLambertMaterial {
 export function joinModel(o: THREE.Object3D): { geometry: THREE.BufferGeometry; materials: THREE.Material[]; meshes: THREE.Mesh[] } {
   const meshes: THREE.Mesh[] = [];
   o.traverse((c) => c instanceof THREE.Mesh && meshes.push(c));
-  return { geometry: mergeGeometries(meshes.map((m) => m.geometry as THREE.BufferGeometry), true), materials: meshes.map((m) => plain(m.material as THREE.Material)), meshes };
+  const geometries = meshes.map((m) => m.geometry as THREE.BufferGeometry);
+  // Parts lit in different ways don't have the same attributes, but have to be joined all the same.
+  for (const [name, { itemSize }] of geometries.flatMap((g) => Object.entries(g.attributes))) {
+    for (const g of geometries) if (!g.hasAttribute(name)) g.setAttribute(name, new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * itemSize), itemSize));
+  }
+  return { geometry: mergeGeometries(geometries, true), materials: meshes.map((m) => plain(m.material as THREE.Material)), meshes };
 }
 
 /** Seen from both sides and lit from above, like the other plants. */
@@ -68,8 +88,8 @@ function leafy(g: THREE.BufferGeometry): THREE.BufferGeometry {
   return g;
 }
 
-async function loadSoldiers(): Promise<void> {
-  const file = await loadLocalModel("soldiers");
+async function loadSoldiers({ soldiers }: Collection, folder: string): Promise<void> {
+  const file = await loadLocalModel(`${folder}soldiers`);
   for (const root of file?.scene.children ?? []) {
     const { geometry, materials, meshes } = joinModel(root);
     const { bones, boneInverses } = (meshes[0] as THREE.SkinnedMesh).skeleton;
@@ -78,8 +98,8 @@ async function loadSoldiers(): Promise<void> {
   }
 }
 
-async function loadWeapons(): Promise<void> {
-  const file = await loadLocalModel("weapons");
+async function loadWeapons({ weapons }: Collection, folder: string): Promise<void> {
+  const file = await loadLocalModel(`${folder}weapons`);
   for (const root of file?.scene.children ?? []) {
     const name = root.userData.name as string;
     const joint = (n: string) => {
@@ -95,8 +115,8 @@ async function loadWeapons(): Promise<void> {
   }
 }
 
-async function loadTrees(): Promise<void> {
-  const file = await loadLocalModel("trees");
+async function loadTrees({ trees }: Collection, folder: string): Promise<void> {
+  const file = await loadLocalModel(`${folder}trees`);
   for (const root of file?.scene.children ?? []) {
     const [kind] = (root.userData.name as string).split(":");
     const { geometry, materials } = joinModel(root);
@@ -111,9 +131,9 @@ async function loadTrees(): Promise<void> {
   }
 }
 
-async function loadCards(): Promise<void> {
-  await Promise.all(Object.keys(CARDS).map(async (name) => {
-    const picture = await loadLocalPicture(name);
+async function loadCards({ cards }: Collection, folder: string, names: string[]): Promise<void> {
+  await Promise.all(names.map(async (name) => {
+    const picture = await loadLocalPicture(`${folder}${name}`);
     if (!picture) return;
     const texture = new THREE.CanvasTexture(picture);
     // Bitmaps are already turned the right way up.
@@ -124,8 +144,24 @@ async function loadCards(): Promise<void> {
   }));
 }
 
+async function loadCovers({ covers }: Collection, folder: string, names: string[]): Promise<void> {
+  await Promise.all(names.map(async (name) => {
+    const picture = await loadLocalPicture(`${folder}covers/${name}`);
+    if (picture) covers.set(name, picture);
+  }));
+}
+
 /** Load whatever was converted. Anything missing or broken keeps its usual look. */
 export async function loadOriginals(): Promise<void> {
-  const results = await Promise.allSettled([loadSoldiers(), loadWeapons(), loadTrees(), loadCards()]);
+  const looks = Object.entries(LOOKS).map(([name, look]) => ({ into: themed[name as Theme], folder: `${name}/`, look }));
+  const results = await Promise.allSettled([
+    ...[{ into: usual, folder: "", look: { cards: CARDS, covers: {} } }, ...looks].flatMap(({ into, folder, look }) => [
+      loadSoldiers(into, folder),
+      loadWeapons(into, folder),
+      loadCards(into, folder, Object.keys(look.cards)),
+      loadCovers(into, folder, Object.keys(look.covers)),
+      loadTrees(into, folder),
+    ]),
+  ]);
   for (const r of results) if (r.status === "rejected") console.error("Converted files didn't load", r.reason);
 }

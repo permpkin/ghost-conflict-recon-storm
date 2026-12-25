@@ -1,3 +1,6 @@
+import type { Theme } from "../shared/level";
+import type { Surface } from "../shared/surface";
+
 /** Original Ghost Recon models and textures the game uses. `npm run convert` packs exactly these, under these names. */
 
 /** Each soldier's body, and a face, as the original draws one at random. */
@@ -31,7 +34,7 @@ export const WEAPONS = {
 } as const;
 export type WeaponModel = keyof typeof WEAPONS;
 
-/** Trees by kind, each as a level and the name of the tree in it. There are no palms in the original. */
+/** Trees by kind, each as a level and the name of the tree in it. Palms are only in the expansions. */
 export const TREES = {
   pine: [["m07_river", "TreePineA"], ["m07_river", "pinedrooping"]],
   oak: [["m02_farm", "TreeDecNARROW"], ["mp_castle", "Tree_canopy"], ["m05_embassy", "embassytree"]],
@@ -50,3 +53,99 @@ export const CARDS = {
   tallGrass: "m09_tallgrass",
   tuft: "grass_clump",
 } as const;
+
+/** Part of a picture: left, top, width and height as shares of the whole. */
+type Crop = readonly [number, number, number, number];
+type Picked = string | readonly [string, Crop];
+/** What a wall, the ground or a thing is covered with. */
+export type Cover = "ground" | "wall" | "roof" | "metal" | "crate" | "sandbag" | "rock" | "fence" | "timber" | "concrete" | Surface;
+
+interface Look {
+  /** The game's name, and a level that only it has. */
+  from: readonly [string, string];
+  soldiers: Record<SoldierModel, { body: string; face: string }>;
+  weapons: Partial<Record<WeaponModel, string>>;
+  trees: Partial<Record<TreeModel | "palm", readonly (readonly [string, string])[]>>;
+  cards: Partial<Record<keyof typeof CARDS, Picked>>;
+  covers: Partial<Record<Cover, Picked>>;
+}
+
+/** What the expansions replace, on their own levels and on desert maps. The rest stays as above. */
+export const LOOKS: Record<Theme, Look> = {
+  desert: {
+    from: ["Desert Siege", "d01_beach.map"],
+    soldiers: {
+      "squad:assault": { body: "ica_us_rifleman_desert", face: "icg_wht_cmo_01" },
+      "squad:gunner": { body: "ica_us_support_desert", face: "icg_blk_cmo_03" },
+      "squad:sniper": { body: "ica_us_sniper_desert", face: "icg_wht_snp_01" },
+      "squad:medic": { body: "ica_us_demolition_desert", face: "icg_hsp_cmo_02" },
+      "hostile:assault": { body: "reg2", face: "aface1" },
+      "hostile:gunner": { body: "regmg", face: "aface10" },
+      "hostile:sniper": { body: "reg4", face: "bface24" },
+      "hostile:medic": { body: "reg5", face: "aface4" },
+      "red:assault": { body: "irr2", face: "aface5" },
+      "red:gunner": { body: "irrmg", face: "bface15" },
+      "red:sniper": { body: "irr3", face: "aface8" },
+      "red:medic": { body: "irr4", face: "aface12" },
+    },
+    weapons: {
+      "squad:gunner": "m60",
+      "squad:sniper": "w_barrettm98",
+      "hostile:assault": "w_ak47",
+      "hostile:gunner": "pkm",
+      "hostile:medic": "w_bizon9mm",
+    },
+    trees: {
+      palm: [["d01_beach", "palmtall"]],
+      oak: [["d01_beach", "leuceniatree"], ["d01_beach", "canopytree"]],
+      dead: [["d01_beach", "deadleuceniatree"]],
+    },
+    // The bark for its branches is beside the bush.
+    cards: { bush: ["p02_pow_shrub", [0, 0, 0.72, 1]], tuft: "p02_groundcover_refinery" },
+    covers: {
+      ground: "m07_sandy",
+      grass: "m01_badlands_ground",
+      dirt: ["m01_beach_road", [0.2, 0, 0.6, 1]],
+      mud: "m07_dirtygrit",
+      rubble: "d06_rubble",
+      sand: "mp_beach_sand",
+      rock: "m02_blasted_cliff",
+      wall: "m01_nasty_brown",
+      roof: "d06_shanty_rustyroof",
+      metal: "d06_shanty_corr_tin",
+      crate: ["m03_objects01", [0, 0.28, 0.5, 0.21]],
+      sandbag: ["d06_sandbags", [0, 0.5, 1, 0.5]],
+      fence: "m02_woodfence",
+      timber: "d06_weathered_plank",
+      concrete: "m01_gray_cement",
+    },
+  },
+  island: {
+    from: ["Island Thunder", "c01_plantation.map"],
+    soldiers: {
+      "squad:assault": { body: "ica_us_rifleman_cuba", face: "icg_wht_cmo_01" },
+      "squad:gunner": { body: "ica_us_support_cuba", face: "icg_blk_cmo_03" },
+      "squad:sniper": { body: "ica_us_sniper_cuba", face: "icg_wht_snp_01" },
+      "squad:medic": { body: "ica_us_demolition_cuba", face: "icg_hsp_cmo_02" },
+      "hostile:assault": { body: "cbn_reg_camo", face: "cuban_face_02" },
+      "hostile:gunner": { body: "cbn_reg_green", face: "cuban_face_08" },
+      "hostile:sniper": { body: "cbn_reg_sniper", face: "cuban_sniper_face_01" },
+      "hostile:medic": { body: "cbn_reg_brown", face: "cuban_face_11" },
+      "red:assault": { body: "farc_1", face: "farc_face_04" },
+      "red:gunner": { body: "farc_2", face: "farc_face_10" },
+      "red:sniper": { body: "farc_3", face: "farc_face_06" },
+      "red:medic": { body: "farc_off", face: "farc_face_01" },
+    },
+    weapons: {
+      "squad:gunner": "w_m240g",
+      "squad:sniper": "w_sr25",
+      "hostile:assault": "w_samopalvz58",
+      "hostile:gunner": "w_rp46",
+      "hostile:medic": "w_starz84",
+      "hostile:pistol": "w_makarov",
+    },
+    trees: {},
+    cards: {},
+    covers: {},
+  },
+};

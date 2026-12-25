@@ -59,7 +59,8 @@ export async function fillMapMenu(select: HTMLSelectElement, chosen: string | nu
   if (select.selectedIndex < 0) select.selectedIndex = 0;
   const [saved, levels] = await Promise.all([listMaps(), listLevels()]);
   const current = select.value;
-  const groups = [group("Ghost Recon", levels), group("My maps", saved.filter((m) => m.mine)), group("Player maps", saved.filter((m) => !m.mine))];
+  const games = [...Map.groupBy(levels, (l) => l.game ?? "Ghost Recon")].map(([game, list]) => group(game, list));
+  const groups = [...games, group("My maps", saved.filter((m) => m.mine)), group("Player maps", saved.filter((m) => !m.mine))];
   select.replaceChildren(builtIn, ...groups.filter((g) => g.children.length > 0));
   select.value = chosen ?? current;
   // A linked map may be unlisted, or older than the ones listed.

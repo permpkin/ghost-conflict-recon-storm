@@ -1,4 +1,4 @@
-import { type LevelInfo, Level, Part, Hard } from "../../shared/level.ts";
+import { type LevelInfo, Level, Part, Hard, type Theme } from "../../shared/level.ts";
 import type { Box, Foliage, Guard, Route, Spawn, WaveEntry } from "../../shared/map.ts";
 import { surfaceId } from "../../shared/surface.ts";
 import { findCovers } from "./covers.ts";
@@ -29,12 +29,18 @@ const PAST = 40;
 const MARGIN = 10;
 /** Enemies on levels that came without any. */
 const [GUARDS, KEEP_AWAY, APART] = [20, 45, 18];
+/** People further above a floor than this stay out. */
+const DROP = 15;
+/** Water deeper than this is no place to stand and wait. */
+const WADE = 1.2;
 const MAX_ROUTE = 16;
+
+export const isWatery = (texture: string) => /water/i.test(texture) && !/tower|rocks/i.test(texture);
 
 /** Water stops bullets, but people wade through it. Some indoor floors aren't marked as such, which would close the way through. */
 function named(solid: Solid, texture: string, points: number[][]): Solid[] {
   if (solid.flags & (Flag.Floor | Flag.Passable)) return [solid];
-  if (/water/i.test(texture)) return [{ ...solid, flags: solid.flags | Flag.Passable }];
+  if (isWatery(texture)) return [{ ...solid, flags: solid.flags | Flag.Passable }];
   if (!/floor/i.test(texture)) return [solid];
   const [level, steep]: [number[], number[]] = [[], []];
   for (let i = 0; i < solid.corners.length; i += 3) {
@@ -55,6 +61,11 @@ class Soup {
   add(shape: MapShape, matrix?: readonly number[]): void {
     this.lay(shape.points, shape.seen.flatMap((s, i) => named(s, shape.parts[i].texture ?? "", shape.points)), matrix);
     this.lay(shape.solidPoints, shape.solids, matrix);
+  }
+
+  /** Only the water of a shape, as a floor. */
+  addWater(shape: MapShape, matrix?: readonly number[]): void {
+    this.lay(shape.points, shape.seen.filter((_, i) => isWatery(shape.parts[i].texture ?? "")).map((s) => ({ ...s, flags: Flag.Floor })), matrix);
   }
 
   private lay(points: number[][], solids: Solid[], matrix?: readonly number[]): void {
@@ -152,18 +163,22 @@ export interface Converted {
   bushes: Placed[];
 }
 
-export function convertLevel(source: GameLevel, mission: Mission, around: Surroundings): Converted {
-  const soup = new Soup();
-  for (const room of source.rooms) soup.add(room);
+export function convertLevel(source: GameLevel, mission: Mission, around: Surroundings, theme?: Theme): Converted {
+  const [soup, water] = [new Soup(), new Soup()];
+  const lay = (shape: MapShape, matrix?: readonly number[]) => {
+    soup.add(shape, matrix);
+    water.addWater(shape, matrix);
+  };
+  for (const room of source.rooms) lay(room);
   for (const { shape, matrix } of source.things) {
     const prop = source.props.get(shape);
-    if (prop) soup.add(prop, matrix);
+    if (prop) lay(prop, matrix);
   }
   const plants = source.plants.map((p) => ({ source: p, plant: readPlant(p, source.props) })).filter((p) => p.plant !== null) as { source: Placed; plant: Plant }[];
 
   const nowhere = { n: 0, cell: CELL, counts: new Uint8Array(), heights: new Int16Array() };
   const info: LevelInfo = {
-    name: mission.name, hour: hourOf(mission, around), sight: 1, size: 0, fog: around.fog, spawns: [{ x: 0, z: 0, yaw: 0 }, { x: 0, z: 0, yaw: 0 }],
+    name: mission.name, theme, hour: hourOf(mission, around), sight: 1, size: 0, fog: around.fog, spawns: [{ x: 0, z: 0, yaw: 0 }, { x: 0, z: 0, yaw: 0 }],
     guards: [], routes: [], entries: [], foliage: [], boxes: [], covers: [], points: 0, triangles: 0, walk: { n: 0, cell: CELL, places: 0 },
   };
   const trees: string[] = [];
@@ -193,6 +208,12 @@ export function convertLevel(source: GameLevel, mission: Mission, around: Surrou
   const near = soup.within(shift, size / 2 + PAST);
   const draft = near.level({ ...info, size }, walk);
   const onFloor = (p: Spot): Spot => ({ ...p, y: draft.placeAt(p.x, p.z, p.y, 1) ?? p.y });
+  /** Some missions leave people hanging in the air, and the original lets them drop. */
+  const dropped = (p: Spot): Spot | null => {
+    if (draft.placeAt(p.x, p.z, p.y, 1) !== null) return onFloor(p);
+    const under = draft.floors.ray({ ...p, y: p.y + 1 }, { x: 0, y: -1, z: 0 }, DROP);
+    return under && onFloor({ ...p, y: p.y + 1 - under.t });
+  };
 
   const middles = starts.filter((s) => s.spots.length > 0).flatMap(({ zone, spots }): Spawn[] => {
     const inside = spots.map(moved).filter((p) => draft.placeAt(p.x, p.z, p.y) !== null);
@@ -201,7 +222,14 @@ export function convertLevel(source: GameLevel, mission: Mission, around: Surrou
     return best ? [{ ...tidy(best), yaw: turn(zone.facing) }] : [];
   });
   const spawn = middles[0];
-  const spots = places.map(moved);
+  // Nobody waits under water.
+  const surface = water.level(info, nowhere).floors;
+  const isDeep = ({ x, y, z }: Spot) => {
+    let deep = false;
+    surface.over(x, z, (top) => (deep ||= top > y + WADE));
+    return deep;
+  };
+  const spots = places.filter((p) => !isDeep(p)).map(moved);
   // The other team starts as far away as it can.
   const farthest = (list: readonly Spot[]) => list.reduce((a, b) => (flat(b, spawn) > flat(a, spawn) ? b : a));
   const others = middles.slice(1) as (Spawn & Spot)[];
@@ -209,12 +237,14 @@ export function convertLevel(source: GameLevel, mission: Mission, around: Surrou
 
   const routes: Route[] = [];
   const guards = mission.enemies.length > 0
-    ? mission.enemies.map(({ at, facing, plan }): Guard & Spot => {
+    ? mission.enemies.flatMap(({ at, facing, plan }): (Guard & Spot)[] => {
+        const spot = dropped(moved(upright(at)));
+        if (!spot || !isNear(spot)) return [];
         const path = plan === null ? undefined : mission.paths.get(plan);
-        const points = path?.map((p) => moved(upright(p))).map(onFloor).filter((p) => draft.placeAt(p.x, p.z, p.y) !== null).slice(0, MAX_ROUTE).map(tidy);
+        const points = path?.map((p) => dropped(moved(upright(p)))).filter((p) => p !== null).filter((p) => draft.placeAt(p.x, p.z, p.y) !== null).slice(0, MAX_ROUTE).map(tidy);
         const route = points && points.length > 1 ? routes.push({ end: "return", points }) - 1 : undefined;
-        return { ...tidy(onFloor(moved(upright(at)))), yaw: turn(facing), ...(route === undefined ? {} : { route }) };
-      }).filter((g) => isNear(g) && draft.floors.ray({ x: g.x, y: g.y + 1, z: g.z }, { x: 0, y: -1, z: 0 }, 3))
+        return [{ ...tidy(spot), yaw: turn(facing), ...(route === undefined ? {} : { route }) }];
+      })
     : scatter(spots, spawn as Spot);
 
   const bushes = plants.filter((p) => !p.plant.trunk);

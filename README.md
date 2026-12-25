@@ -30,21 +30,26 @@ terminals and open http://localhost:5173.
 
 If you own Ghost Recon (2001), the game can show its soldiers, weapons, animations, trees and grass, and you can play its levels.
 
-1. Copy the game's `Data` folder to `TEMP_DATA` and its `Mods` folder to `TEMP_MODS`, both next to this file.
+1. Copy the game's `Data` and `Mods` folders into `TEMP_DATA_AND_MODS`, next to this file. If the expansions Desert Siege
+   and Island Thunder are installed, they are in `Mods` as `Mp1` and `Mp2`, and are converted too.
 2. Run `npm run convert`. It writes to `.local/assets` and needs repeating only when the lists below change.
 3. Run `npm start` and reload the page. `npm run dev` shows them too.
 
-- **They stay on your computer.** The files belong to Ubisoft. Git ignores both folders and `.local/`, and only `npm start`
+- **They stay on your computer.** The files belong to Ubisoft. Git ignores that folder and `.local/`, and only `npm start`
   and `npm run dev` ever ask for them. `npm run build` and `npm run deploy` write `dist/`, which never contains them,
   so the public game keeps its own look.
 - **Which ones are used** is listed in `client/model-list.ts` and `client/motion-list.ts`.
-- **Without them**, or for anything missing, everything keeps its own look. Palms and vehicles always do.
+- **Without them**, or for anything missing, everything keeps its own look. Vehicles always do, and palms do
+  without Desert Siege.
+- **Looks:** desert maps and Desert Siege levels use the soldiers, weapons, plants and surfaces of Desert Siege. Island Thunder
+  levels use its soldiers and weapons. `LOOKS` in `client/model-list.ts` lists what they replace.
 - `tools/ghost-recon/` reads the original formats: `.chr`, `.qob`, `.pob` and `.map` models, `.bmf` motions, `.rsb` textures,
   and `.mis` and `.env` missions.
 
 ### Levels
 
-The 15 missions and 6 multiplayer maps are in the map menu under "Ghost Recon". The training ground is left out.
+The 15 missions and 6 multiplayer maps are in the map menu under "Ghost Recon", and the 8 missions and 5 multiplayer maps of
+each expansion under "Desert Siege" and "Island Thunder". The training ground is left out.
 
 - **What comes across:** the level's own shapes, textures, baked light, sky, fog and time of day, where the squad starts,
   the enemies and their patrols, plants to hide in, and trees that can be felled.

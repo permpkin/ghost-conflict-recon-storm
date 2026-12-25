@@ -1,9 +1,10 @@
 import { ZONE } from "../../shared/level.ts";
 import { Glb } from "./glb.ts";
-import { type Converted, placed, upright } from "./levels.ts";
+import { type Converted, isWatery, placed, upright } from "./levels.ts";
 import type { GameLevel } from "./map.ts";
 import type { Part, Shape } from "./model.ts";
 import { type FindPicture, primitives, PROP } from "./pack-models.ts";
+import { type Picture, solid } from "./texture.ts";
 
 /** Corners that share a look and a square of the level or a kind of tree. */
 interface Chunk {
@@ -25,6 +26,16 @@ interface Chunk {
  */
 export type Lit = "light" | "corners" | "self" | "detail";
 
+/** How much of the ground a sheet of water hides, going by its picture, or null for anything else. */
+function waterOpacity(texture: string, { pixels }: Picture): number | null {
+  if (!isWatery(texture)) return null;
+  const seen = pixels.filter((_, i) => i % 4 === 3);
+  // Splashes and drops have solid spots.
+  if (seen.some((v) => v > 245)) return null;
+  // Some are so clear that nobody would notice them.
+  return Math.max(0.2, seen.reduce((sum, v) => sum + v, 0) / seen.length / 255);
+}
+
 /** Everything to draw of a level, cut into the squares that the game shows and hides. */
 export function packLevelModel({ level, shift, trees, bushes }: Converted, source: GameLevel, sky: readonly Shape[], picture: FindPicture): Uint8Array {
   const glb = new Glb();
@@ -39,9 +50,11 @@ export function packLevelModel({ level, shift, trees, bushes }: Converted, sourc
     if (!texture) return;
     const lit: Lit = part.glows ? "self" : (over?.is ?? "corners");
     const top = lit === "light" || lit === "detail" ? over! : null;
+    const water = waterOpacity(texture, picture(texture));
+    const opacity = water === null ? part.opacity : Math.min(part.opacity, water);
     const material = glb.material(
-      [texture, top?.texture ?? "", lit, part.opacity].join("|"), () => picture(texture),
-      top ? { name: top.texture, picture: picture(top.texture) } : undefined, { lit, opacity: part.opacity },
+      [texture, top?.texture ?? "", lit, opacity].join("|"), () => (water === null ? picture(texture) : solid(picture(texture))),
+      top ? { name: top.texture, picture: picture(top.texture) } : undefined, { lit, opacity },
     );
     const spots = shape.points.map((p) => upright(matrix ? placed(matrix, p) : p, owner ? undefined : shift));
     const origin = matrix ? placed(matrix, [0, 0, 0]) : [0, 0, 0];

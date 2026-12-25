@@ -82,14 +82,16 @@ export function parseSurroundings(text: string): Surroundings {
   if (!map) throw new Error("The surroundings don't name a map");
   const fog = attributes(/<Fog\b([^>]*)>/i.exec(text)?.[1] ?? "");
   const channel = (name: string) => Math.round(Math.min(255, Math.max(0, number(fog.get(name), 160))));
-  const far = number(tag(text, "FarPlane"), 180);
+  const plane = number(tag(text, "FarPlane"), 180);
+  const far = Math.min(plane, number(fog.get("far"), plane));
   return {
     map,
     sky: tag(text, "SkyboxFileName") ?? null,
     fog: {
       color: (channel("red") << 16) | (channel("green") << 8) | channel("blue"),
-      near: number(fog.get("near"), far * 0.1),
-      far: Math.min(far, number(fog.get("far"), far)),
+      // Some start their fog past where the view ends, to have none.
+      near: Math.min(number(fog.get("near"), far * 0.1), far * 0.9),
+      far,
     },
   };
 }

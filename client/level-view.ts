@@ -144,7 +144,9 @@ function baked(from: THREE.MeshStandardMaterial): THREE.ShaderMaterial {
         #if defined(LIT_SELF)
           color *= mix(SHADE, 1.0, open);
         #elif defined(LIT_DETAIL)
-          color *= texture2D(over, overAt).rgb * 2.0 * mix(SHADE, 1.0, open);
+          // Bright sand would lose its grain, and ground at night would be black.
+          float gain = mix(2.0, 1.3, own.g) + 1.0 - smoothstep(0.0, 0.15, own.g);
+          color *= texture2D(over, overAt).rgb * gain * mix(SHADE, 1.0, open);
         #else
           #ifdef LIT_LIGHT
             vec3 light = texture2D(over, overAt).rgb;

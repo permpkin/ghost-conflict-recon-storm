@@ -54,11 +54,25 @@ describe("converting original levels", () => {
     expect(parseLevel("gr-test", packLevel(level).buffer as ArrayBuffer).info).toEqual(JSON.parse(JSON.stringify(level.info)));
   });
 
+  it("lets people drop who hang in the air, but not from far up", () => {
+    const down = (to: number): Piece[] => [ground(-30, 0), ["hill.rsb", Flag.Floor, [0, -10, 0], [14, -10, to], [14, 10, to], [0, 10, 0]], ground(14, 30, to)];
+    expect(converted(...down(-4)).info.guards[0].y).toBe(-4);
+    expect(converted(...down(-16)).info.guards).toEqual([]);
+  });
+
   it("closes the way at walls and steps too high to take, not at low ones", () => {
     expect(isOpen(ground(-30, 30))).toBe(true);
     expect(isOpen(ground(-30, 30), wall(0))).toBe(false);
     expect(isOpen(ground(-30, 0), ground(0, 30, 0.45), wall(0, 0.45))).toBe(true);
     expect(isOpen(ground(-30, 0), ground(0, 30, 0.7), wall(0, 0.7))).toBe(false);
+  });
+
+  it("spreads enemies out where there are none, but not under water", () => {
+    const pool = [ground(-30, 0), ground(0, 30, -0.4), flat("lake_water.rsb", 0, 0, 30, 1.5)];
+    const { info } = convertLevel(yard(...pool), { ...mission, enemies: [] }, around, "island").level;
+    expect(info.theme).toBe("island");
+    const x = info.spawns[0].x + 18;
+    for (const spot of [info.spawns[1], ...info.guards, ...info.entries]) expect(spot.x).toBeLessThan(x + 2.5);
   });
 
   it("lets people wade through water and over indoor floors that aren't marked", () => {

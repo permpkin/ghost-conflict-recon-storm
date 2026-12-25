@@ -61,14 +61,16 @@ export class Glb {
    * A material that shows one picture, with another laid over it by the second set of places on the texture. Asking
    * again by the same name returns the same one.
    */
-  material(name: string, picture: () => Picture, over?: { name: string; picture: Picture }, extras?: object): number {
+  material(name: string, picture: () => Picture, over?: { name: string; picture: Picture }, extras?: { lit: string; opacity: number }): number {
     const known = this.known.get(name);
     if (known !== undefined) return known;
     const p = picture();
     const texture = this.image(name.split("|")[0], p);
-    const holes = hasHoles(p) ? { alphaMode: "MASK", alphaCutoff: 0.4, doubleSided: true } : {};
+    const holes = hasHoles(p) ? { alphaMode: "MASK", alphaCutoff: 0.4 } : {};
     const material = {
       name, pbrMetallicRoughness: { baseColorTexture: { index: texture }, metallicFactor: 0 }, ...holes,
+      // Water is seen from below as well, and leaves from everywhere.
+      doubleSided: hasHoles(p) || (extras?.opacity ?? 1) < 1,
       // The format has no slot for this, so it takes the one for light.
       ...(over ? { emissiveTexture: { index: this.image(over.name, over.picture), texCoord: 1 } } : {}),
       ...(extras ? { extras } : {}),

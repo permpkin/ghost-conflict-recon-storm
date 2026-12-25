@@ -26,9 +26,13 @@ export const Hard = { Metal: 100, Wood: 101 } as const;
 /** Something to take cover behind: a thin upright wall, turned by `yaw`. */
 export type CoverRow = [x: number, z: number, yaw: number, half: number, low: number, high: number];
 
+/** Where people, weapons and plants of a look of their own come from. */
+export type Theme = "desert" | "island";
+
 /** The part of a level file that isn't long lists of numbers. */
 export interface LevelInfo {
   name: string;
+  theme?: Theme;
   hour: number;
   /** How far AI sees here compared with a clear day. */
   sight: number;

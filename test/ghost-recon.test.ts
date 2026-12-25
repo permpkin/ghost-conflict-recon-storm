@@ -1,10 +1,11 @@
 import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { parseCharacter, parseModel } from "../tools/ghost-recon/model";
+import { Library } from "../tools/ghost-recon/library";
 import { parseMotion } from "../tools/ghost-recon/motion";
 import { packCharacters, packShapes } from "../tools/ghost-recon/pack-models";
 import { packMotions } from "../tools/ghost-recon/pack-motions";
-import { bleach, hasHoles, parseTexture, toPng, trim } from "../tools/ghost-recon/texture";
+import { bleach, crop, hasHoles, parseTexture, solid, toPng, trim } from "../tools/ghost-recon/texture";
 
 // Files made up here in the original formats. None of the original ones may be in this repository.
 const int = (...v: number[]) => Buffer.from(Uint32Array.from(v).buffer);
@@ -83,6 +84,14 @@ describe("converting original files", () => {
     const picture = parseTexture(texture(0x0f00));
     expect([...picture.pixels]).toEqual([255, 0, 0, 0, 0, 0, 255, 255]);
     expect(hasHoles(picture)).toBe(true);
+    // As Island Thunder stores them.
+    const newer = (version: number, more: number) => Buffer.concat([int(version, 2, 1), Buffer.alloc(7), int(4, 4, 4, 4), Buffer.alloc(more, 255), short(0x0f00, 0xf00f)]);
+    for (const file of [newer(8, 0), newer(9, 8)]) expect(parseTexture(file)).toEqual(picture);
+    const deep = parseTexture(Buffer.concat([int(6, 1, 1, 8, 8, 8, 8), Buffer.from([40, 1, 2, 3])]));
+    expect([...deep.pixels]).toEqual([1, 2, 3, 40]);
+    expect([...parseTexture(Buffer.concat([int(6, 1, 1, 8, 8, 8, 0), Buffer.from([1, 2, 3])])).pixels]).toEqual([1, 2, 3, 255]);
+    expect([...solid(deep).pixels]).toEqual([1, 2, 3, 255]);
+    expect([...crop(picture, [0.5, 0, 0.5, 1]).pixels]).toEqual([0, 0, 255, 255]);
     const cut = trim(picture);
     expect([cut.width, ...cut.pixels]).toEqual([1, 0, 0, 255, 255]);
     const [r, g, b] = bleach(cut).pixels;
@@ -90,6 +99,16 @@ describe("converting original files", () => {
     const png = Buffer.from(toPng(picture));
     const at = png.indexOf("IDAT");
     expect([...inflateSync(png.subarray(at + 4, at + 4 + png.readUInt32BE(at - 4)))]).toEqual([0, ...picture.pixels]);
+  });
+
+  it("tells files of the same name apart by where they are", () => {
+    const files = ["/a/Mods/Mp2/Map/Beach/Palm.rsb", "/a/Mods/Mp1/Map/Town/palm.rsb", "/a/Data/palm.rsb"];
+    const library = new Library(files);
+    expect(library.names).toEqual(["palm.rsb"]);
+    expect(library.find("PALM.rsb")).toBe(files[2]);
+    expect(library.find("palm.rsb", "/a/Mods/Mp1/Map/Town/town.map")).toBe(files[1]);
+    expect(library.find("palm.rsb", "/a/Mods/Mp2/Mission/beach.mis")).toBe(files[0]);
+    expect(library.find("oak.rsb")).toBeUndefined();
   });
 
   it("refuses broken files instead of reading past their end", () => {

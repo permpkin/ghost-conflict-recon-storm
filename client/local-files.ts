@@ -25,11 +25,18 @@ export async function loadLocalModel(name: string): Promise<GLTF | null> {
   return new GLTFLoader().parseAsync(bytes, "");
 }
 
+export interface LevelEntry {
+  id: string;
+  name: string;
+  /** Which game or expansion it is from. */
+  game?: string;
+}
+
 /** Levels converted from the original, if any. They only play on a server that has their files too. */
-export async function listLevels(): Promise<{ id: string; name: string }[]> {
+export async function listLevels(): Promise<LevelEntry[]> {
   if (import.meta.env.MODE !== "home") return [];
   const bytes = await fetchLocal("levels/index.json", "[");
-  return bytes ? (JSON.parse(new TextDecoder().decode(bytes)) as { id: string; name: string }[]) : [];
+  return bytes ? (JSON.parse(new TextDecoder().decode(bytes)) as LevelEntry[]) : [];
 }
 
 export async function loadLocalPicture(name: string): Promise<ImageBitmap | null> {
