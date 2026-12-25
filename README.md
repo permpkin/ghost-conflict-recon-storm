@@ -251,6 +251,11 @@ draws it. Work in progress is kept in the browser until you save.
   down over the length of an average fall, and living bodies are steered to end up on them. The dead go anywhere.
 - **Cost:** at most 14 bodies move at once and only within 90 m (`MOST_AWAKE`, `FAR`). Others use a plain
   animation. The dead stop being simulated once still, until a blast, a vehicle or a breaking wall disturbs them.
+- **Gore:** `client/gore.ts` follows the server's hits, deaths and blasts, and decides nothing itself. `client/wounds.ts`
+  picks what a deadly hit tears off, from numbers in the hit, so everyone sees the same limb go. `client/tear.ts` cuts the
+  model there, also where it bends smoothly, and the ragdoll lets go of that joint. Only the dead lose limbs, because
+  the wounded can be revived. `client/blood.ts` flies the drops and keeps at most 360 stains, which vanish with the wall
+  or ground they are on. "Blood and gore" in the menu turns it off for that browser.
 - **Grenades:** `shared/grenade.ts` holds the fuse, blast, throw strength and bounces. The server flies each
   grenade, and the client draws its aiming arc with the same function.
 - **Orders:** `client/orders.ts` handles them. Tapping F sends teammates to a "Go here!" marker, and holding it

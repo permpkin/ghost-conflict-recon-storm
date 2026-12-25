@@ -9,10 +9,12 @@ import type { RosterEntry } from "../shared/protocol";
 import { Button, gunIn, has, Life, type LifeId, type Slot, sideOf, slotOf, Stance, type StanceId } from "../shared/soldier";
 import { pointBone, solveLimb } from "./limb";
 import type { Physics } from "./physics";
+import type { PartName } from "./skeleton";
 import { type Mood, Ragdoll, type Wound } from "./ragdoll";
 import { Frame, motions } from "./motion";
 import type { GaitName } from "./motion-list";
-import { ARM, boneOffset, type BoneName, createPose, createRig, createWeapon, type GunModel, HAND_IN_HAND, HAND_ON_GUN, type Joint, LEG, type Pose, type Rig } from "./rig";
+import { ARM, boneOffset, type BoneName, createPose, createRig, createWeapon, type GunModel, HAND_IN_HAND, HAND_ON_GUN, type Joint, LEG, parentBone, type Pose, type Rig } from "./rig";
+import type { Tear, Toll } from "./wounds";
 import { STEERING_WHEEL } from "./vehicle-view";
 
 export interface SoldierState {
@@ -128,6 +130,10 @@ export class SoldierView {
   /** The dive being drawn, and how much of the pose it decides. */
   private dive: DivePose & { kind: DiveKind; share: number; progress: number } = { ...divePose(Dive.Roll, 0), kind: Dive.None, share: 0, progress: 0 };
   private readonly ragdoll: Ragdoll;
+  /** What was torn off so far, what is about to be, and what has just been. */
+  private lost: Toll = { off: [], gone: [] };
+  private toll: (Toll & { left: number }) | null = null;
+  private torn: Toll | null = null;
   private breath = Math.random() * 10;
   /** How much recorded motion decides, and how much each way of moving counts within it. */
   private acted = 0;
@@ -178,6 +184,7 @@ export class SoldierView {
   /** Free what isn't shared with other soldiers. */
   dispose(): void {
     this.ragdoll.reset();
+    this.rig.mend();
     this.rig.mesh.traverse((o) => o instanceof THREE.SkinnedMesh && o.skeleton.dispose());
     for (const { model } of this.guns) model.traverse((o) => o instanceof THREE.Mesh && (o.geometry as THREE.BufferGeometry).dispose());
   }
@@ -208,6 +215,66 @@ export class SoldierView {
     this.ragdoll.blast(at, radius);
   }
 
+  partAt(zone: Wound["zone"], at: THREE.Vector3): PartName {
+    return this.ragdoll.partAt(zone, at);
+  }
+
+  /** Tear the body apart, as soon as the soldier is seen to die. */
+  maim({ off, gone }: Toll): void {
+    const all = [...this.lost.off, ...this.lost.gone];
+    const fresh = (list: Tear[]) => list.filter((n) => !all.includes(n));
+    const toll = { off: fresh(off), gone: fresh(gone) };
+    // News of a death comes before the picture of it, which is drawn a little in the past.
+    if (toll.off.length + toll.gone.length > 0) this.toll = { ...toll, left: 1.5 };
+  }
+
+  /** What came off since the last time this was asked. */
+  takeTorn(): Toll | null {
+    const { torn } = this;
+    this.torn = null;
+    return torn;
+  }
+
+  /** Middle of the body of someone dead and in view, or null. */
+  get corpse(): THREE.Vector3 | null {
+    return this.dead && this.group.visible ? this.group.localToWorld(this.pose.belly.p.clone()) : null;
+  }
+
+  /** Where the dead have come to rest, or null. */
+  get restingPlace(): THREE.Vector3 | null {
+    return this.group.visible ? this.ragdoll.rest : null;
+  }
+
+  /** A torn joint on the body's side, and the way it points. In the world. */
+  stump(joint: Tear): { at: THREE.Vector3; out: THREE.Vector3 } {
+    const from = this.pose[parentBone(joint)!];
+    const at = boneOffset(joint).applyQuaternion(from.q).add(from.p);
+    const out = at.clone().sub(joint === "belly" || /arm|leg/.test(joint) ? this.pose.hips.p.clone().lerp(from.p, 0.8) : from.p);
+    return { at: this.group.localToWorld(at), out: out.normalize().transformDirection(this.group.matrixWorld) };
+  }
+
+  private stepTearing(dt: number): void {
+    const { toll } = this;
+    if (!toll) return;
+    toll.left -= dt;
+    if (toll.left < 0) this.toll = null;
+    // Too far off or too many bodies about for the physics: nothing would fall, so nothing comes off.
+    if (!this.dead || !this.ragdoll.isPhysical) return;
+    this.toll = null;
+    this.torn = toll;
+    this.lost = { off: [...this.lost.off, ...toll.off], gone: [...this.lost.gone, ...toll.gone] };
+    this.ragdoll.sever([...toll.off, ...toll.gone]);
+    this.rig.tear(this.lost.off, this.lost.gone);
+  }
+
+  private mend(): void {
+    this.toll = this.torn = null;
+    if (this.lost.off.length + this.lost.gone.length === 0) return;
+    this.lost = { off: [], gone: [] };
+    this.ragdoll.mend();
+    this.rig.mend();
+  }
+
   /** Where a bone is drawn, in the soldier's own space. */
   bone(name: BoneName): THREE.Vector3 {
     return this.pose[name].p.clone();
@@ -228,6 +295,7 @@ export class SoldierView {
       this.velocity.set(0, 0, 0);
       this.ragdoll.reset();
     }
+    if (back) this.mend();
     if (state.hidden) return;
     this.ride = state.ride;
     this.hands = state.hands;
@@ -276,6 +344,7 @@ export class SoldierView {
       hand: this.side > 0 ? "R" : "L",
     } as const;
     this.ragdoll.update(dt, condition, this.pose, this.weapon, this.gun.muzzle, this.group);
+    this.stepTearing(dt);
   }
 
   /** Heading of the weapon in the world. */
