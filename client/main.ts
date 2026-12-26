@@ -527,6 +527,7 @@ function onRoster(soldiers: RosterEntry[]): void {
   spotter.reset();
   predictor.reconcile(null);
   orders.reset();
+  signs.reset();
   targets.reset();
 }
 
@@ -1160,7 +1161,9 @@ function replayFrame(played: Replay, dt: number, now: number): void {
     }
     paths.begin(dt, [], []);
     paths.end();
-    signs.update(dt, camera, null, states);
+    const { latest } = played;
+    // Older recordings only have what enemies do, not what they know.
+    signs.update(step, camera, panel.showsThoughts && latest ? (latest.a ?? []) : null, states, latest?.j ?? []);
     panel.update();
     hideFarAway();
     lens.draw(dt, scene, camera, () => null);
@@ -1537,6 +1540,7 @@ const replayList = new ReplayList({ watch, notice: (text) => (notice.textContent
 document.getElementById("replay-offer")!.addEventListener("click", () => void watchLast());
 
 function showMenu(message: string): void {
+  signs.reset();
   sound.hush();
   planner.close(false);
   commander.close();

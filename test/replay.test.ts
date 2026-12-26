@@ -37,8 +37,8 @@ class Live extends MatchFeed {
 
 const stateOf = (feed: MatchFeed) => {
   const [, , scenery] = feed.catchUp();
-  const { s, v, g, k } = feed.latest!;
-  return { s, v, g, k, scenery, names: feed.roster.map((r) => r.name) };
+  const { s, v, g, k, a, j } = feed.latest!;
+  return { s, v, g, k, a, j, scenery, names: feed.roster.map((r) => r.name) };
 };
 
 /** A mission with AI on both sides, explosions, and the player killed after `dies` seconds at the latest. */
@@ -115,7 +115,7 @@ describe.each([["coop", "city"], ["waves", "desert"]] as const)("a recorded %s m
       await replay.jump((tick - 3.5 - replay.from) / 30);
       const { s, v, ...rest } = stateOf(replay);
       const then = states.get(tick)!;
-      expect(rest).toEqual({ g: then.g, k: then.k, scenery: then.scenery, names: then.names });
+      expect(rest).toEqual({ g: then.g, k: then.k, a: then.a, j: then.j, scenery: then.scenery, names: then.names });
       expect(s).toEqual(then.s);
       expect(v).toEqual(then.v);
     }
@@ -168,6 +168,7 @@ describe("replay files from strangers", () => {
 
   it("are refused when anything in a part has the wrong shape", () => {
     expect(isPart(good(), span)).toBe(true);
+    expect(isPart(good((p) => Object.assign(p.messages[0], { a: [[0, 1, 1, 0, 3, 7.5, null, 0.4]], j: [[0, 1, 0, 1, 1, null, 3]], c: [[0, 1, 1, 1, null]] })), span)).toBe(true);
     const bad: ((p: Record<string, any>) => void)[] = [
       (p) => (p.messages[0].s[0][0] = 1e9),
       (p) => (p.messages[0].s[0][0] = "__proto__"),
@@ -177,6 +178,11 @@ describe("replay files from strangers", () => {
       (p) => (p.messages[0].e = [{ k: "constructor" }]),
       (p) => (p.messages[0].e = [{ k: "blast", at: { x: 0, y: 0, z: 0 }, radius: 1e9, by: 0 }]),
       (p) => delete p.messages[0].k,
+      (p) => (p.messages[0].a = [[0, 1, 1, 0, 9, null, null, 1]]),
+      (p) => (p.messages[0].a = [[0, 1, 1, 0, 1, "8", null, 1]]),
+      (p) => (p.messages[0].j = [[0, 999, 0, 1, 1, null, null]]),
+      (p) => (p.messages[0].j = 5),
+      (p) => (p.messages[0].c = [[0, 1, 1, 1, -1]]),
       (p) => (p.messages[1].tick = 0),
       (p) => (p.messages[1].tick = 5),
       (p) => (p.messages[1].t = "welcome"),

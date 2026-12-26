@@ -9,6 +9,7 @@ const SPEEDS = [0.25, 0.5, 1, 2, 4];
 const SKIP = 5;
 /** Seconds shown before a death. */
 const RUN_UP = 6;
+const THOUGHTS = "replay-thoughts";
 const KINDS = Object.keys(CAMERAS) as CameraKind[];
 
 export interface PanelLinks {
@@ -30,7 +31,10 @@ export class ReplayPanel {
   private readonly who = find<HTMLSelectElement>("replay-who");
   private readonly death = find<HTMLButtonElement>("replay-death");
   private readonly cameras = find("replay-cameras");
+  private readonly thoughts = find<HTMLButtonElement>("replay-thoughts");
   private dragging = false;
+  /** Whether to show what enemies think and say over their heads. */
+  showsThoughts = localStorage.getItem(THOUGHTS) !== "off";
 
   constructor(private readonly links: PanelLinks) {
     this.speed.append(...SPEEDS.map((n) => new Option(`${n}×`, String(n))));
@@ -51,6 +55,8 @@ export class ReplayPanel {
     });
     this.who.addEventListener("change", () => links.camera.jump());
     this.death.addEventListener("click", () => this.nextDeath());
+    this.thoughts.setAttribute("aria-pressed", String(this.showsThoughts));
+    this.thoughts.addEventListener("click", () => this.toggleThoughts());
     find("replay-save").addEventListener("click", () => {
       const replay = links.replay();
       if (replay) saveFile(replay.file.header, replay.file.blob);
@@ -136,6 +142,12 @@ export class ReplayPanel {
     replay.playing = !replay.playing;
   }
 
+  private toggleThoughts(): void {
+    this.showsThoughts = !this.showsThoughts;
+    localStorage.setItem(THOUGHTS, this.showsThoughts ? "on" : "off");
+    this.thoughts.setAttribute("aria-pressed", String(this.showsThoughts));
+  }
+
   private jump(seconds: number): void {
     this.links.camera.jump();
     void this.links.replay()?.jump(seconds);
@@ -174,6 +186,7 @@ export class ReplayPanel {
     else if (e.code === "ArrowLeft") this.jump(replay.time - SKIP);
     else if (e.code === "ArrowRight") this.jump(replay.time + SKIP);
     else if (e.code === "KeyN" || e.code === "KeyB") this.stepWho(e.code === "KeyN" ? 1 : -1);
+    else if (e.code === "KeyT" && !e.repeat) this.toggleThoughts();
     else if (e.code === "KeyH" && !e.repeat) this.root.hidden = !this.root.hidden;
     else return;
     e.preventDefault();

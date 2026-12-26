@@ -2,8 +2,9 @@ import { parseOutfit } from "../../shared/loadout";
 import { WEATHERS } from "../../shared/conditions";
 import { isWind, parseSaved } from "../../shared/map-file";
 import { isLevelId } from "../../shared/level";
+import { JOBS } from "../../shared/jobs";
 import { KIT_KINDS } from "../../shared/kits";
-import { MODES, SQUAD_SIZE } from "../../shared/protocol";
+import { MODES, MOODS, SQUAD_SIZE } from "../../shared/protocol";
 import { SQUAD_ROLES } from "../../shared/loadout";
 import { ALL_BUTTONS } from "../../shared/soldier";
 import { VEHICLE_KINDS } from "../../shared/vehicle";
@@ -64,6 +65,10 @@ const arms = object({
   loads: list(tuple(soldier, kit, any), MOST_SOLDIERS),
   guns: list(tuple(count, kit, any, any, any, any, any, any, any, any, orNull(soldier)), 256),
 });
+/** What enemies know, what they are busy with, and the boxes they carry. */
+const alerts = list(tuple(soldier, any, any, any, int(0, MOODS.length - 1), orNull(num(0, 1000)), orNull(any), num(0, 1)), MOST_SOLDIERS);
+const jobs = list(tuple(soldier, int(0, JOBS.length - 1), bit, any, any, orNull(any), orNull(count)), 2 * MOST_SOLDIERS);
+const cargo = list(tuple(count, any, any, any, orNull(soldier)), 256);
 const cells = list(int(0, 65535), 65536);
 const ground = list(tuple(int(0, 1e6), num(0, 1000)), 100_000);
 const zone = one("head", "body", "legs");
@@ -101,7 +106,7 @@ const recruit = object({
 const recruits = list(recruit, MOST_SOLDIERS);
 const snap = {
   tick: count, s: list((v) => soldierRows.some((check) => check(v)), MOST_SOLDIERS), v: list(vehicleRow, MOST_VEHICLES),
-  g: maybe(list(tuple(count, any, any, any), 512)), k: maybe(arms), e: maybe(list(tagged("k", EVENTS), 20_000)),
+  g: maybe(list(tuple(count, any, any, any), 512)), k: maybe(arms), a: maybe(alerts), j: maybe(jobs), c: maybe(cargo), e: maybe(list(tagged("k", EVENTS), 20_000)),
 };
 const message = tagged("t", {
   // Soldiers are looked up by their place in the list.

@@ -34,7 +34,6 @@
       <div id="prompt"></div>
       <button type="button" id="replay-offer" hidden><kbd>P</kbd> Leave and watch the replay</button>
       <div id="tags"></div>
-      <div id="signs"></div>
       <div id="targets"></div>
       <div id="go-code" role="status"></div>
       <div id="orders"></div>
@@ -54,6 +53,7 @@
         <div id="grenades"></div>
       </div>
     </div>
+    <div id="signs"></div>
     <section id="plan" aria-label="Planning map" hidden>
       <canvas id="plan-map"></canvas>
       <div id="plan-side">
@@ -119,7 +119,8 @@
       <p class="row">
         <span id="replay-cameras" class="picks" role="group" aria-label="Camera"></span>
         <label>Watch <select id="replay-who"></select></label>
-        <small>Space pause, ← → 5 s, 1–4 camera, N / B next or previous soldier, H hide this. Drag to turn, wheel for distance. Free camera: WASD, Q / E, Shift</small>
+        <span class="picks"><button type="button" id="replay-thoughts" title="What enemies think and say, over their heads. Key T">Enemy thoughts</button></span>
+        <small>Space pause, ← → 5 s, 1–4 camera, N / B next or previous soldier, T enemy thoughts, H hide this. Drag to turn, wheel for distance. Free camera: WASD, Q / E, Shift</small>
       </p>
     </section>
     <form id="menu">

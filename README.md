@@ -267,6 +267,8 @@ Missions are recorded as they are played. When your soldier goes down, or the sq
   which plays a recording back. `recorder.ts` writes it in parts of 20 seconds that each begin with the whole state, which is what makes
   jumping quick.
 - **Cameras** are in `client/replay/camera.ts`: follow, orbit, overhead and free.
+- **Enemy thoughts:** T, or the button in the bar, shows or hides the signs over enemies ("Hunting", "Move up!", radio countdowns). The
+  browser remembers the choice. Recordings from before this only have what enemies say about their jobs.
 - **Files** (`.gcreplay`) hold the map, or only the id of a Ghost Recon level or one from the 3D level editor. Those replays
   need the level to be on the computer that plays them. No models, textures or levels are ever in the file.
 - **Files are untrusted.** `check.ts` checks every value before it is used. A new event or field that playback needs has to be
