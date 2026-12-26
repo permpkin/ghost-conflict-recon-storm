@@ -147,7 +147,13 @@ export class SquadOrders {
     return (this.pick === null ? this.mates() : [this.pick]).filter((id) => net.latest?.s[id]?.[10] === 0);
   }
 
+  /** Someone on their own has nobody to send. */
+  private get alone(): boolean {
+    return this.links.squad().length <= 1;
+  }
+
   private send(): void {
+    if (this.alone) return;
     const { station } = this;
     const at = station ? placeOf(station, this.around) : this.spot;
     if (!at) return;
@@ -240,7 +246,7 @@ export class SquadOrders {
     this.sight = sight;
     this.offer = sight && this.offerOn(sight);
     this.spot = sight && !this.offer ? this.spotOn(sight) : null;
-    const text = `Orders to: ${this.pickName()}${this.tapHint()}`;
+    const text = this.alone ? "" : `Orders to: ${this.pickName()}${this.tapHint()}`;
     if (this.status.textContent !== text) this.status.textContent = text;
 
     const tags: Tag[] = [];

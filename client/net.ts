@@ -1,5 +1,5 @@
 import { AI_INTERVAL, AiDirector } from "../shared/ai";
-import { type Outfits, packOutfits } from "../shared/loadout";
+import { type Outfits, packOutfits, type Role, SQUAD_ROLES } from "../shared/loadout";
 import type { MapFile } from "../shared/map-file";
 import type { Vec3 } from "../shared/math";
 import { keepsWheel } from "../shared/orders";
@@ -35,6 +35,8 @@ export interface JoinOptions {
   room: string;
   mode: Mode;
   size: MatchSize | null;
+  /** Who is in each squad, for whoever opens the match. */
+  roles: readonly Role[];
   difficulty: Difficulty;
   name: string;
   map: string;
@@ -65,6 +67,7 @@ export interface NetHandlers extends FeedHandlers {
 export class Connection extends MatchFeed {
   room = "";
   size: MatchSize = 4;
+  roles: readonly Role[] = SQUAD_ROLES;
   difficulty: Difficulty = "normal";
   /** Players may command a squad from above. */
   commanders = true;
@@ -97,6 +100,7 @@ export class Connection extends MatchFeed {
     url.searchParams.set("visit", options.visit);
     url.searchParams.set("invite", options.invite);
     if (options.size !== null) url.searchParams.set("size", String(options.size));
+    url.searchParams.set("roles", options.roles.join());
     url.searchParams.set("outfits", packOutfits(options.outfits));
     if (options.ownSquad) url.searchParams.set("squad", "own");
     if (!options.commanders) url.searchParams.set("commanders", "off");
@@ -180,6 +184,7 @@ export class Connection extends MatchFeed {
         this.room = m.room;
         this.mode = m.mode;
         this.size = m.size;
+        this.roles = m.roles;
         this.difficulty = m.difficulty;
         this.commanders = m.commanders;
         this.open = m.open;

@@ -1,6 +1,6 @@
 import type { Difficulty } from "./difficulty";
 import type { DiveKind } from "./dive";
-import { type Outfit, type Outfits, parseOutfits, type Role } from "./loadout";
+import { type Outfit, type Outfits, parseOutfits, type Role, SQUAD_ROLES } from "./loadout";
 import type { Biome } from "./map";
 import type { LevelEdit, MapFile } from "./map-file";
 import type { Vec3 } from "./math";
@@ -29,7 +29,7 @@ export type Station = { kind: "man"; on: number } | { kind: "grab"; on: number }
 export type Phase = "playing" | "won0" | "won1" | "draw";
 export const TEAM_NAMES = ["Alpha", "Bravo"] as const;
 /** Squads share orders, and their AI follows its own people. */
-export const SQUAD_SIZE = 4;
+export const SQUAD_SIZE = SQUAD_ROLES.length;
 
 /** Most squads on a side with places for this many people. In small matches everyone can lead their own. */
 export const mostSquads = (places: number): number => Math.max(4, places / SQUAD_SIZE);
@@ -49,14 +49,24 @@ export const MAX_MESSAGE_BYTES = 16_384;
 export const MAX_AI = 128;
 
 /** Places for players in a match. AI takes those nobody has. Versus splits them over both sides. */
-export const MATCH_SIZES = [4, 8, 16, 32, 64] as const;
+export const MATCH_SIZES = [1, 4, 8, 16, 32, 64] as const;
 export type MatchSize = (typeof MATCH_SIZES)[number];
-/** Smallest size of each mode, and what a match gets when nobody chose one. */
+/** Smallest size of each mode with other people, and what a match gets when nobody chose one. */
 export const DEFAULT_SIZE: Record<Mode, MatchSize> = { coop: 4, waves: 4, versus: 8 };
+
+/** The size of a single-player match, which nobody can join. There is no versus alone. */
+export const ALONE = 1;
 
 /** The size asked for, or the mode's usual one when that isn't possible. */
 export const matchSize = (mode: Mode, asked: unknown): MatchSize =>
-  MATCH_SIZES.find((n) => n === Number(asked) && n >= DEFAULT_SIZE[mode]) ?? DEFAULT_SIZE[mode];
+  MATCH_SIZES.find((n) => n === Number(asked) && (n >= DEFAULT_SIZE[mode] || (n === ALONE && mode !== "versus"))) ?? DEFAULT_SIZE[mode];
+
+/** Who is in each squad: those asked for, as in "assault,medic", in single player. Everyone else gets all four. */
+export function squadRoles(size: MatchSize, asked: string | null): readonly Role[] {
+  const wanted = asked?.split(",") ?? [];
+  const roles = SQUAD_ROLES.filter((r) => wanted.includes(r));
+  return roles.length > 0 && size === ALONE ? roles : SQUAD_ROLES;
+}
 
 /** Inputs a player sends at once. Large matches send fewer, larger messages, because servers limit how many they take. */
 export const inputsPerMessage = (size: MatchSize): number => (size > 32 ? 3 : size > 16 ? 2 : 1);
@@ -327,7 +337,7 @@ export interface LevelRef {
 }
 
 export type ServerMessage =
-  | { t: "welcome"; you: number; room: string; mode: Mode; size: MatchSize; difficulty: Difficulty; commanders: boolean; open: boolean; invite: string; tick: number; map: MapFile | LevelRef }
+  | { t: "welcome"; you: number; room: string; mode: Mode; size: MatchSize; roles: readonly Role[]; difficulty: Difficulty; commanders: boolean; open: boolean; invite: string; tick: number; map: MapFile | LevelRef }
   /** Starts a round. The snapshot after it is complete. */
   | { t: "roster"; round: number; soldiers: RosterEntry[] }
   /** New people, who may take the places of some who are gone, or soldiers whose outfit changed. */

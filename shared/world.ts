@@ -314,6 +314,8 @@ export class World {
     readonly difficulty: Difficulty = "normal",
     /** Whether players may command a squad from above. */
     readonly commanders = true,
+    /** Who is in each squad. */
+    readonly roles: readonly Role[] = SQUAD_ROLES,
   ) {
     // Damage belongs to this match, so never share the list of solids.
     this.map = { ...map };
@@ -472,7 +474,7 @@ export class World {
 
   /** Squads a side has even with nobody asking for more. */
   private get usualSquads(): number {
-    return this.teamSize / SQUAD_SIZE;
+    return Math.ceil(this.teamSize / SQUAD_SIZE);
   }
 
   /** People who chose each squad of a side. */
@@ -1146,11 +1148,11 @@ export class World {
     const back = Math.cos(spawn.yaw) < 0 ? -1 : 1;
     const column = [0, -1, 1][squad % 3] * SQUAD_AREA.x;
     const row = Math.floor(squad / 3) * SQUAD_AREA.z * back;
-    SQUAD_ROLES.forEach((role, i) => {
-      const place = { x: spawn.x + column + (i - 1.5) * SQUAD_SPACING, z: spawn.z + row };
+    this.roles.forEach((role, i) => {
+      const place = { x: spawn.x + column + (i - (this.roles.length - 1) / 2) * SQUAD_SPACING, z: spawn.z + row };
       // Every playable map has room for the first squad.
       const at = squad === 0 && !this.map.level ? place : this.startNear(place, spawn, 3 + squad);
-      const name = SQUAD_NAMES[team][i] + (squad === 0 ? "" : ` ${squad + 1}`);
+      const name = SQUAD_NAMES[team][SQUAD_ROLES.indexOf(role)] + (squad === 0 ? "" : ` ${squad + 1}`);
       this.addSoldier(team, role, name, { ...at, yaw: spawn.yaw }).squad = squad;
     });
   }
@@ -1238,6 +1240,7 @@ export class World {
       awareness: this.awareness,
       // AI in the squads after the first counts too, because nobody asked for easier waves.
       people: () => Math.max(this.players.size, (this.squads - 1) * SQUAD_SIZE + 1),
+      missing: () => SQUAD_SIZE - this.roles.length,
       mostAlive: () => mostAlive(this.squads * SQUAD_SIZE),
       enlist: (id, role, at, traits, crew) => this.enlist(id, role, at, traits, crew),
       dismiss: (id) => {

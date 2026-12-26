@@ -124,7 +124,7 @@
       </header>
       <p id="notice" role="alert"></p>
       <nav class="screen list" id="screen-main">
-        <button type="button" data-open="start">Start game</button>
+        <button type="button" data-open="solo">Single player</button>
         <button type="button" data-open="multiplayer">Multiplayer</button>
         <button type="button" id="open-gear">Squad gear</button>
         <button type="button" data-open="record">Service record</button>
@@ -132,7 +132,7 @@
         <button type="button" data-open="editors">Map editors</button>
         <button type="button" data-open="settings">Settings</button>
       </nav>
-      <section class="screen boxes" id="screen-start" data-from="main" data-title="Start game" hidden>
+      <section class="screen boxes" id="screen-setup" hidden>
         <div class="box">
           <h3><label for="map">Map</label></h3>
           <select id="map" size="12"></select>
@@ -142,29 +142,44 @@
           <h3>Mission</h3>
           <fieldset>
             <legend>Mode</legend>
-            <label class="pick"><input type="radio" name="mode" value="coop" checked /><span>Co-op<small>Clear the map of enemies</small></span></label>
+            <label class="pick"><input type="radio" name="mode" value="coop" checked /><span><b class="multi">Co-op</b><b class="solo">Mission</b><small>Clear the map of enemies</small></span></label>
             <label class="pick"><input type="radio" name="mode" value="waves" /><span>Waves<small>Hold out as long as you can</small></span></label>
-            <label class="pick"><input type="radio" name="mode" value="versus" /><span>Versus<small>First to 3 rounds</small></span></label>
+            <label class="pick multi"><input type="radio" name="mode" value="versus" /><span>Versus<small>First to 3 rounds</small></span></label>
           </fieldset>
           <label>Difficulty of enemies <select id="difficulty"></select></label>
-          <fieldset id="sides" hidden>
+          <fieldset id="sides" class="multi" hidden>
             <legend>Side</legend>
             <label class="pick"><input type="radio" name="team" value="" checked /><span>Whichever needs players</span></label>
             <label class="pick"><input type="radio" name="team" value="0" /><span>Alpha</span></label>
             <label class="pick"><input type="radio" name="team" value="1" /><span>Bravo</span></label>
           </fieldset>
-          <label>Players, with AI in every free place <select id="size"></select></label>
-          <label class="pick"><input type="checkbox" id="commanders" checked /><span>Commanders, one per squad</span></label>
+          <label class="multi">Players, with AI in every free place <select id="size"></select></label>
+          <label class="pick multi"><input type="checkbox" id="commanders" checked /><span>Commanders, one per squad</span></label>
         </div>
         <div class="box">
           <h3>Squad</h3>
-          <fieldset>
+          <fieldset id="squad-size" class="pairs solo">
+            <legend>Soldiers</legend>
+            <label class="pick"><input type="radio" name="soldiers" value="1" /><span>Solo</span></label>
+            <label class="pick"><input type="radio" name="soldiers" value="2" /><span>You + 1 AI</span></label>
+            <label class="pick"><input type="radio" name="soldiers" value="3" /><span>You + 2 AI</span></label>
+            <label class="pick"><input type="radio" name="soldiers" value="4" /><span>You + 3 AI</span></label>
+          </fieldset>
+          <fieldset id="squad-roles" class="pairs solo">
+            <legend>Specialists</legend>
+          </fieldset>
+          <fieldset class="solo">
+            <legend>Your place</legend>
+            <label class="pick"><input type="radio" name="place" value="" checked /><span>In the fight</span></label>
+            <label class="pick"><input type="radio" name="place" value="command" /><span>Commander<small>From above, with AI in every soldier</small></span></label>
+          </fieldset>
+          <fieldset class="multi">
             <legend>Your place</legend>
             <label class="pick"><input type="radio" name="squad" value="" checked /><span>Join the others<small>Four to a squad</small></span></label>
             <label class="pick"><input type="radio" name="squad" value="own" /><span>Lead my own<small>With three AI</small></span></label>
             <label class="pick"><input type="radio" name="squad" value="command" /><span>Command my own<small>From above, with four AI</small></span></label>
           </fieldset>
-          <fieldset>
+          <fieldset class="multi">
             <legend>Who can join</legend>
             <label class="pick"><input type="radio" name="visit" value="private" checked /><span>Friends<small>With the link or room code</small></span></label>
             <label class="pick"><input type="radio" name="visit" value="public" disabled /><span>Anyone signed in</span></label>
@@ -177,10 +192,11 @@
           <h3>You</h3>
           <label>Name <input id="name" maxlength="16" autocomplete="nickname" /></label>
           <p id="account"></p>
-          <h3>Join friends</h3>
+          <h3>Play with friends</h3>
+          <button type="button" data-open="host">Host a match</button>
           <label>Room code <input id="room" maxlength="12" autocomplete="off" spellcheck="false" /></label>
           <button type="submit">Join room</button>
-          <p class="hint">A code nobody uses yet opens a new room, with your choices under Start game.</p>
+          <p class="hint">A code nobody uses yet opens a new room, with your choices under Host a match.</p>
         </div>
         <div class="box wide">
           <h3>Public matches</h3>

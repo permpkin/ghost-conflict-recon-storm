@@ -159,6 +159,10 @@ body:has(#menu:not([hidden])) #view { filter: saturate(0.4) brightness(var(--bri
 #menu .pick :disabled + span { opacity: 0.45; }
 #menu .pick [type="checkbox"] + span::after { content: "Off"; float: right; }
 #menu .pick [type="checkbox"]:checked + span::after { content: "On"; }
+#menu.alone .multi, #menu:not(.alone) .solo { display: none; }
+#menu .pick b { font-weight: inherit; }
+#menu .pairs { grid-template-columns: 1fr 1fr; }
+#menu .pairs .pick [type="checkbox"] + span::after { content: none; }
 #menu .pick :focus-visible + span { outline: 2px solid #fff; outline-offset: 1px; }
 #menu :is(select, input:not([type="radio"], [type="checkbox"])) {
   display: block; width: 100%; margin-top: calc(2 * var(--u)); padding: calc(3 * var(--u)) calc(5 * var(--u)); font: inherit; color: #eceeea; background: #1b1e1a; border: 1px solid var(--edge);

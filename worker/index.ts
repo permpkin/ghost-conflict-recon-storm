@@ -2,7 +2,7 @@ import { difficultyOf } from "../shared/difficulty";
 import { isLevelId } from "../shared/level";
 import { BUILT_IN_IDS, isBuiltIn, isSavedId } from "../shared/maps";
 import { packOutfits, parseOutfits } from "../shared/loadout";
-import { cleanName, isRoomCode, matchSize, MODES, type Mode, VISITS, type Visit } from "../shared/protocol";
+import { cleanName, isRoomCode, matchSize, MODES, type Mode, squadRoles, VISITS, type Visit } from "../shared/protocol";
 import { accountOf, handleAuth, handleMe, handleSignOut } from "./accounts";
 import { addressOf, fail, fromElsewhere, json } from "./http";
 import { handleLevels } from "./made-levels";
@@ -52,6 +52,7 @@ async function joinMatch(request: Request, env: Env, url: URL, room: string): Pr
     visit,
     invite: asked.get("invite") ?? "",
     address: addressOf(request),
+    ...(asked.has("roles") && { roles: squadRoles(matchSize(mode, asked.get("size")), asked.get("roles")).join() }),
     ...(asked.get("squad") === "own" && { squad: "own" }),
     ...(asked.get("commanders") === "off" && { commanders: "off" }),
     ...(asked.get("command") === "1" && { command: "1" }),

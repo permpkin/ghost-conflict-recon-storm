@@ -9,11 +9,12 @@ import { isLevelEdit, type LevelEdit, type MapFile } from "../shared/map-file";
 import { type GameMap, raycastWorld, terrainHeight } from "../shared/map";
 import { buildMap, daylight, isTooMuch, TOO_MUCH } from "../shared/map-build";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
-import { gunIn, type GunId, type Outfit, STANDARD } from "../shared/loadout";
+import { gunIn, type GunId, type Outfit, SQUAD_ROLES, STANDARD } from "../shared/loadout";
 import { aimDirection, angleDelta, clamp, damp, pointAlong } from "../shared/math";
 import {
   type GameEvent,
   type GrenadeRow,
+  ALONE,
   DEFAULT_SIZE,
   isRoomCode,
   MATCH_SIZES,
@@ -24,6 +25,7 @@ import {
   MOODS,
   type OwnState,
   type RosterEntry,
+  squadRoles,
   type Team,
   TEAM_NAMES,
 } from "../shared/protocol";
@@ -87,6 +89,7 @@ import { buildScene, disposeScene, moveSun } from "./scene";
 import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
 import { Spotter } from "./spotter";
+import { SquadPicker } from "./squad-picker";
 import { StepEase } from "./step-ease";
 import { Sound } from "./sound";
 import { loadSounds } from "./sound-bank";
@@ -1038,7 +1041,7 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   const foes = states.filter((s, i) => roster(i)?.team !== team && !s.hidden);
   const heard = own ? net.heard.map(([turn, d]) => heardSpot(own, turn, d)) : [];
   hud.drawThreat(own && { ...own, yaw: controls.yaw }, [...foes, ...heard]);
-  hud.setStatus(waveLine() ?? `Enemies left: ${enemies}`, scoreLine(), `Room ${net.room}, ${net.players.length} online`);
+  hud.setStatus(waveLine() ?? `Enemies left: ${enemies}`, scoreLine(), net.size === ALONE ? "" : `Room ${net.room}, ${net.players.length} online`);
   hud.setBanner(phase !== "playing" ? roundBanner(team) : own || commander.open ? waveBanner() : "");
   hud.setDeath(phase === "playing" && isDown() ? deathNotes() : null);
   hud.offerReplay(replayOffered());
@@ -1126,8 +1129,9 @@ function scoreLine(): string {
 function roundBanner(team: Team): string {
   if (!net?.latest) return "";
   const { phase, over, score } = net.latest;
-  if (net.mode === "waves") return `Squad lost on wave ${score[0]}`;
-  if (net.mode === "coop") return phase === "won0" ? "Area secured" : "Squad lost";
+  const lost = net.roster.filter((r) => r.team === team).length > 1 ? "Squad lost" : "Soldier lost";
+  if (net.mode === "waves") return `${lost} on wave ${score[0]}`;
+  if (net.mode === "coop") return phase === "won0" ? "Area secured" : lost;
   if (over && score[0] === score[1]) return "Match drawn";
   if (over) return score[team] > score[team === 0 ? 1 : 0] ? "Match won" : "Match lost";
   return phase === "draw" ? "Round drawn" : phase === `won${team}` ? "Round won" : "Round lost";
@@ -1339,8 +1343,11 @@ function showMenu(message: string): void {
 
 /** Address that brings a friend straight into this match, without an account. */
 function inviteLink(connection: Connection, map: string): string {
-  const query = new URLSearchParams({ room: connection.room, mode: connection.mode, size: String(connection.size) });
+  const query = new URLSearchParams({ mode: connection.mode, size: String(connection.size) });
+  // In single player it only keeps the choices for when the page is loaded again.
+  if (connection.size !== ALONE) query.set("room", connection.room);
   if (connection.mode !== "versus") query.set("difficulty", connection.difficulty);
+  if (connection.roles.length < SQUAD_ROLES.length) query.set("roles", connection.roles.join());
   if (!connection.commanders) query.set("commanders", "off");
   if (map) query.set("map", map);
   if (connection.open) query.set("invite", connection.invite);
@@ -1360,7 +1367,7 @@ function join(choice: Omit<JoinOptions, "name" | "team" | "invite" | "outfits"> 
       welcome() {
         squad = 0;
         shareLink = inviteLink(connection, choice.map);
-        roomField.value = connection.room;
+        if (connection.size !== ALONE) roomField.value = connection.room;
         history.replaceState(null, "", shareLink);
       },
       result(match) {
@@ -1455,21 +1462,29 @@ for (const id of ["open-gear", "board-gear"]) document.getElementById(id)!.addEv
 
 const menuPanel = new Menu({
   notice: (text) => (notice.textContent = text),
-  joinListed: ({ room, mode, difficulty }) => join({ room, mode, difficulty, size: null, map: "", visit: "listed", ownSquad: chosen().ownSquad, command: chosen().command, commanders: true }),
+  joinListed: ({ room, mode, difficulty }) => join({ room, mode, difficulty, size: null, roles: SQUAD_ROLES, map: "", visit: "listed", ownSquad: chosen().ownSquad, command: chosen().command, commanders: true }),
   openReplays: () => replayList.refresh(),
+  openSetup() {
+    const versus = menu.querySelector<HTMLInputElement>('[name="mode"][value="versus"]')!;
+    if (menuPanel.screen === "solo" && versus.checked) menu.querySelector<HTMLInputElement>('[name="mode"][value="coop"]')!.checked = true;
+    showChoices(sizeField.value);
+  },
   openPublic: () => join({ ...chosen(), room: randomRoom(), visit: "public" }),
 });
 
-/** What Start game says. */
+/** What Single player or Host a match says. */
 function chosen(): Omit<JoinOptions, "room" | "name" | "invite" | "outfits"> {
   const data = new FormData(menu);
   const team = data.get("team");
   const mode = MODES.find((m) => m === data.get("mode")) ?? "coop";
+  const both = { mode, difficulty: difficultyOf(difficultyField.value), map: mapField.value };
+  if (menuPanel.screen === "solo") {
+    return { ...both, size: ALONE, roles: squadPicker.roles, visit: "private", ownSquad: true, command: data.get("place") === "command", commanders: true, team: null };
+  }
   return {
-    mode,
+    ...both,
     size: matchSize(mode, sizeField.value),
-    difficulty: difficultyOf(difficultyField.value),
-    map: mapField.value,
+    roles: SQUAD_ROLES,
     visit: data.get("visit") === "public" ? "public" : "private",
     ownSquad: data.get("squad") !== "",
     command: data.get("squad") === "command",
@@ -1489,6 +1504,8 @@ if (linkedMode) menu.querySelector<HTMLInputElement>(`[name="mode"][value="${lin
 
 const commandersField = document.querySelector<HTMLInputElement>("#commanders")!;
 commandersField.checked = query.get("commanders") !== "off";
+
+const squadPicker = new SquadPicker(squadRoles(ALONE, query.get("roles")));
 
 const goreField = document.querySelector<HTMLInputElement>("#gore")!;
 goreField.checked = goreIsOn();
@@ -1592,7 +1609,7 @@ mapField.addEventListener("change", () => {
 menu.addEventListener("submit", (e) => {
   e.preventDefault();
   // Enter in a field elsewhere means nothing.
-  if (menuPanel.screen === "start") return join({ ...chosen(), room: randomRoom() });
+  if (menuPanel.screen === "solo" || menuPanel.screen === "host") return join({ ...chosen(), room: randomRoom() });
   if (menuPanel.screen !== "multiplayer") return;
   const room = roomField.value.trim().toUpperCase();
   if (!isRoomCode(room)) {

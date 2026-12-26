@@ -129,9 +129,21 @@ title, boxes and Back and Deploy at the bottom. Sizes are in `--u`, one step of 
 - **Render resolution:** under Settings, Video. The 3D picture is drawn with 768 lines unless changed (1024 x 768 on a
   screen of that shape) and stretched over the window. Text and markers keep the screen's own sharpness.
 
+## Single player
+
+"Single player" and "Host a match" (under Multiplayer) share one screen, `screen-setup`. Classes `solo` and `multi` in
+`index.html` mark choices that belong to only one of them. Versus, match size, joining and sides are for several people.
+
+- **Squad size:** alone, or with one, two or three AI, and which specialists come (`client/squad-picker.ts`).
+- **Nobody can join.** The match has one place (`ALONE` in `shared/protocol.ts`). `squadRoles()` lets only such a match have
+  a squad of fewer than four.
+- **Enemies:** missions keep every enemy the map places. Waves are smaller for squads of fewer than four
+  (`WAVES.perMissing`).
+- **Alone,** nobody can revive you, so going down ends the mission. Without a medic nobody heals during a mission.
+
 ## Squads
 
-- **Choosing:** the menu asks whether to join the others or to lead a squad of your own. During a match, Esc lists the
+- **Choosing:** Host a match asks whether to join the others or to lead a squad of your own. During a match, Esc lists the
   squads on your side, to join one or lead your own. Four people can play as one squad, as four, or in any mix.
 - **AI fills every squad to four.** In a match for four, three squads put twelve soldiers in the field. A side has room for
   four squads, or for one per four players when that is more.
@@ -179,7 +191,7 @@ of the four soldiers. The browser remembers them.
 
 ## Large matches
 
-- **Size:** whoever opens a room picks 4, 8, 16, 32 or 64 players (`MATCH_SIZES` in `shared/protocol.ts`). Versus starts
+- **Size:** whoever hosts a match picks 4, 8, 16, 32 or 64 players (`MATCH_SIZES` in `shared/protocol.ts`). Versus starts
   at 8. A side is made of squads of four. Orders, markers, squad cards and switching soldiers stay within your squad.
   See [Squads](#squads) for who is in which. Co-op and wave enemies grow by half for each extra squad, up to 64 alive at once.
 - **Updates by distance:** `shared/interest.ts` decides how often each player hears about each soldier and vehicle.

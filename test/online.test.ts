@@ -368,6 +368,16 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     expect(refused.notices).toEqual(["Commanders are turned off in this match"]);
   });
 
+  it("closes a single-player match to others, with only the soldiers asked for", async () => {
+    const room = newRoom();
+    const alone = connect(room, "coop", false, "desert", { size: "1", roles: "sniper,medic" });
+    await wait(1000);
+    const other = connect(room, "coop");
+    await wait(500);
+    expect(alone.roster.filter((r) => r.team === 0).map((r) => r.role)).toEqual(["sniper", "medic"]);
+    expect(other.closed?.code).toBe(4001);
+  });
+
   it("gives each side only the enemies it can see", async () => {
     const room = newRoom();
     const [a, b] = [connect(room, "versus"), connect(room, "versus")];

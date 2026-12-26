@@ -20,12 +20,20 @@ export const MODE_NAMES: Record<Mode, string> = { coop: "Co-op", waves: "Waves",
 const modeOf = (mode: Mode, difficulty?: Difficulty) =>
   mode === "versus" || !difficulty ? MODE_NAMES[mode] : `${MODE_NAMES[mode]} on ${DIFFICULTY_NAMES[difficulty].toLowerCase()}`;
 
+/** Both use the same screen. Classes in `index.html` say which choices belong to only one of them. */
+const SETUPS: Record<string, { title: string; from: string }> = {
+  solo: { title: "Single player", from: "main" },
+  host: { title: "Host a match", from: "multiplayer" },
+};
+
 export interface MenuLinks {
+  /** The choices for a new match are on show, for one player or for several. */
+  openSetup(): void;
   notice(text: string): void;
   joinListed(room: RoomInfo): void;
   /** The screen with replays is on show. */
   openReplays(): void;
-  /** Open a public match with the choices under Start game. */
+  /** Open a public match with the choices under Host a match. */
   openPublic(): void;
 }
 
@@ -36,7 +44,7 @@ export class Menu {
   private readonly account = find("account");
   private readonly rooms = find("rooms");
   private readonly history = find("history");
-  /** Which one shows, by what follows "screen-" in its id. */
+  /** Which one shows, by what follows "screen-" in its id, or one of `SETUPS`. */
   screen = "main";
   private listed: RoomInfo[] = [];
 
@@ -64,12 +72,22 @@ export class Menu {
 
   // -- Screens -----------------------------------------------------------------
 
+  private get shown(): HTMLElement {
+    return find(`screen-${this.screen in SETUPS ? "setup" : this.screen}`);
+  }
+
+  private get about(): { title?: string; from?: string } {
+    return SETUPS[this.screen] ?? this.shown.dataset;
+  }
+
   show(screen: string): void {
     this.screen = screen;
-    for (const s of this.root.querySelectorAll<HTMLElement>(".screen")) s.hidden = s.id !== `screen-${screen}`;
-    const { title = "", from } = find(`screen-${screen}`).dataset;
+    for (const s of this.root.querySelectorAll<HTMLElement>(".screen")) s.hidden = s !== this.shown;
+    this.root.classList.toggle("alone", screen === "solo");
+    const { title = "", from } = this.about;
     find("menu-title").textContent = title;
     find("menu-back").hidden = from === undefined;
+    if (screen in SETUPS) this.links.openSetup();
     if (screen === "multiplayer") void this.loadRooms();
     if (screen === "record") void this.loadHistory();
     if (screen === "replays") this.links.openReplays();
@@ -77,7 +95,7 @@ export class Menu {
 
   private back(): void {
     const left = this.screen;
-    const { from } = find(`screen-${left}`).dataset;
+    const { from } = this.about;
     if (from === undefined) return;
     this.show(from);
     this.root.querySelector<HTMLElement>(`[data-open="${left}"]`)?.focus();
@@ -88,7 +106,7 @@ export class Menu {
     if (this.root.hidden || e.defaultPrevented) return;
     if (e.key === "Escape") return this.back();
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-    const list = find(`screen-${this.screen}`);
+    const list = this.shown;
     if (!step || !list.classList.contains("list")) return;
     e.preventDefault();
     const entries = [...list.querySelectorAll<HTMLElement>("button, a")].filter((x) => !x.hidden);
@@ -209,7 +227,7 @@ function matchEntry(m: MatchSummary): HTMLElement {
   const score = m.mode === "versus" ? ` ${m.score[mine ?? 0]} to ${m.score[mine === 1 ? 0 : 1]}` : "";
   const when = new Date(m.ended).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   const minutes = Math.max(1, Math.round(m.seconds / 60));
-  const kind = `${modeOf(m.mode, m.difficulty)}, ${m.open ? "public" : "friends"}`;
+  const kind = `${modeOf(m.mode, m.difficulty)}, ${m.open ? "public" : m.players.length > 1 ? "friends" : "alone"}`;
   return make(
     "details",
     "match",

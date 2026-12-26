@@ -1,5 +1,5 @@
 import { DIFFICULTY_NAMES } from "../shared/difficulty";
-import { type MatchSummary, mostSquads, type PlayerInfo, SQUAD_SIZE, type Tally, type Team, TEAM_NAMES } from "../shared/protocol";
+import { ALONE, type MatchSummary, mostSquads, type PlayerInfo, SQUAD_SIZE, type Tally, type Team, TEAM_NAMES } from "../shared/protocol";
 import { find, make, makeButton } from "./dom";
 import type { Connection } from "./net";
 
@@ -111,6 +111,8 @@ export class Board {
     if (this.root.hidden) return;
     this.actions.hidden = !show.free;
     this.link.value = this.links.link();
+    // Nobody can join a match in single player.
+    this.squads.hidden = this.link.closest("label")!.hidden = net.size === ALONE;
     const state = JSON.stringify([net.players, latest.score, latest.over, show.free, net.you, this.result?.id, squadNow(net), net.roster.length]);
     if (state === this.drawn) return;
     this.drawn = state;
@@ -125,7 +127,7 @@ export class Board {
     } else if (net.mode === "waves") {
       this.title.textContent = over ? `You reached wave ${score[0]}` : score[0] === 0 ? "Get ready for the first wave" : `Wave ${score[0]}`;
     } else {
-      this.title.textContent = over ? (phase === "won0" ? "Mission complete" : "Mission failed") : "Co-op mission";
+      this.title.textContent = over ? (phase === "won0" ? "Mission complete" : "Mission failed") : net.size === ALONE ? "Mission" : "Co-op mission";
     }
     if (net.mode !== "versus") this.title.append(` (${DIFFICULTY_NAMES[net.difficulty].toLowerCase()})`);
     // After a match, include the people who already left.

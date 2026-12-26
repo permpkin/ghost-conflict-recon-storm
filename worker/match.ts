@@ -8,6 +8,7 @@ import {
   type MatchSummary,
   MAX_MESSAGE_BYTES,
   matchSize,
+  squadRoles,
   type Mode,
   parseClientMessage,
   type ServerMessage,
@@ -120,7 +121,9 @@ export class Match extends DurableObject<Env> {
   private begin({ map, sent }: OpenedMap, params: URLSearchParams): void {
     this.open = params.get("visit") === "public";
     const mode = (params.get("mode") ?? "coop") as Mode;
-    this.world = new World(mode, Math.random, map, this.open, matchSize(mode, params.get("size")), difficultyOf(params.get("difficulty")), params.get("commanders") !== "off");
+    const size = matchSize(mode, params.get("size"));
+    const roles = squadRoles(size, params.get("roles"));
+    this.world = new World(mode, Math.random, map, this.open, size, difficultyOf(params.get("difficulty")), params.get("commanders") !== "off", roles);
     this.invite = newKey(12);
     this.accounts.clear();
     this.removed.clear();
@@ -159,6 +162,7 @@ export class Match extends DurableObject<Env> {
       room: this.room,
       mode: world.mode,
       size: world.size,
+      roles: world.roles,
       difficulty: world.difficulty,
       commanders: world.commanders,
       open: this.open,

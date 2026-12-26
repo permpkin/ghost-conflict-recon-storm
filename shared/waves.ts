@@ -20,6 +20,8 @@ export const WAVES = {
   base: 3,
   growth: 1.5,
   perPerson: 0.15,
+  /** What every soldier fewer than four takes off that share. */
+  perMissing: 0.15,
   most: 60,
   /** Enemies on the map at the same time. The rest of the wave follows as they fall. */
   alive: MAX_ENEMIES,
@@ -73,9 +75,9 @@ export const mostAlive = (size: number) => Math.min(WAVES.crowd.limitAlive, WAVE
 
 const stepsReached = (steps: readonly number[], n: number) => steps.filter((from) => n >= from).length;
 
-/** What wave `n` looks like for this many people. Nothing gets easier as `n` grows. */
-export function planWave(n: number, people: number): WavePlan {
-  const share = 1 + WAVES.perPerson * (Math.max(1, people) - 1);
+/** What wave `n` looks like for this many people, with `missing` soldiers fewer than a full squad. Nothing gets easier as `n` grows. */
+export function planWave(n: number, people: number, missing = 0): WavePlan {
+  const share = 1 + WAVES.perPerson * (Math.max(1, people) - 1) - WAVES.perMissing * missing;
   const skill = clamp((n - 1) / (WAVES.bestShots - 1), 0, 1);
   const most = Math.min(WAVES.crowd.limitMost, WAVES.most + WAVES.crowd.most * beyondSquad(people));
   const count = Math.min(most, Math.round((WAVES.base + WAVES.growth * n) * share));
@@ -162,6 +164,8 @@ export interface WaveHooks {
   fleet: Fleet;
   awareness: Awareness;
   people(): number;
+  /** How many soldiers the squad is short of four. */
+  missing(): number;
   /** Enemies there may be on the map at the same time right now. */
   mostAlive(): number;
   /** Put a fresh enemy in this slot, on foot near `at` or in vehicle `crew`. */
@@ -235,7 +239,7 @@ export class WaveDirector {
 
   private begin(): void {
     this.number++;
-    this.plan = planWave(this.number, this.on.people());
+    this.plan = planWave(this.number, this.on.people(), this.on.missing());
     const { count, fronts, vehicles } = this.plan;
     this.fronts = this.shuffled(this.entries.foot.map((_, i) => i)).slice(0, fronts);
     this.nextAt = this.tick;
