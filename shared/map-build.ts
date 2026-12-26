@@ -1,7 +1,7 @@
 import { climateOf, nightSight } from "./conditions";
 import { BURIED, cratesOf, footprint, isBuilding, itemBoxes, type MapItem, plantsOf } from "./items";
 import { lampsOf } from "./lamps";
-import { type Box, type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
+import { type Box, type GameMap, MAX_WADE, type Site, terrainHeight, waterDepth } from "./map";
 import { countEnemies, LIMITS, type MapFile, MAX_ENEMIES, MAX_ITEMS, samplesFor, unpackSamples, WHITE } from "./map-file";
 import { clamp, lerp } from "./math";
 import { NavGrid } from "./nav";
@@ -44,6 +44,7 @@ export function buildMap(file: MapFile): GameMap {
     routes: file.routes,
     stands: file.stands,
     entries: file.entries,
+    sites: file.sites,
     crates: cratesOf(file.items),
     lamps: [],
   };
@@ -98,6 +99,9 @@ export const MARGIN = 8;
 const covers = (b: Box, x: number, z: number, room: number) =>
   Math.abs(x - b.x) < b.hx + room && Math.abs(z - b.z) < b.hz + room;
 
+/** What to call the places for enemies on a map in messages about them. */
+export const namesOf = (sites: readonly Site[]): string[] => sites.map((s, i) => (s.use === "toilet" ? `The toilet (place ${i + 1})` : `The place for bodies (place ${i + 1})`));
+
 /** Setting this map up would take too long. Expects a file from `parseMapFile`. */
 export const isTooMuch = (file: MapFile, map = buildMap(file)): boolean =>
   map.boxes.filter((b) => b.kind !== "glass").length > MAX_BOXES * (MAX_ITEMS[file.size] / MAX_ITEMS[240]) || sceneryCost(map.boxes, MAX_COST) > MAX_COST;
@@ -131,6 +135,8 @@ export function mapProblems(file: MapFile): string[] {
   const standsFit = file.stands.every((s) => squadSpot("The wave mode start", s));
   const entryNames = file.entries.map((e, i) => `Wave entry point ${i + 1} (${e.by === "foot" ? "on foot" : "vehicles"})`);
   const entriesFit = file.entries.map((e, i) => spot(entryNames[i], e.x, e.z, e.by === "foot" ? 0.5 : 2.5));
+  const siteNames = namesOf(file.sites);
+  file.sites.forEach((s, i) => spot(siteNames[i], s.x, s.z, 0.5));
   file.guards.forEach((g, i) => spot(`Enemy spawn point ${i + 1}`, g.x, g.z, 0.5));
   file.vehicles.forEach((v, i) => {
     const { half: size } = VEHICLES[v.kind].hull;
@@ -158,6 +164,9 @@ export function mapProblems(file: MapFile): string[] {
     });
     file.guards.forEach((g, i) => {
       if (!reachable(g)) out.push(`Enemy spawn point ${i + 1} ${cutOff}`);
+    });
+    file.sites.forEach((s, i) => {
+      if (!reachable(s)) out.push(`${siteNames[i]} ${cutOff}`);
     });
     map.crates.forEach((c, i) => {
       if (!reachable(c, 2)) out.push(`Supply crate ${i + 1} ${cutOff}`);

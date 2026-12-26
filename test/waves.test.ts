@@ -37,7 +37,7 @@ function play(file: MapFile, { immortal = true, seed = 5 } = {}) {
       if (until()) return true;
       if (immortal) for (const s of squad) if (s.life === Life.Active) s.hp = 1000;
       if (tick++ % 3 === 0) {
-        w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], undefined, w.awareness.rows(), w.arms().guns));
+        w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], undefined, w.awareness.rows(), w.arms().guns, [], [], w.jobRows()));
       }
       w.step();
       w.takeRecruits();

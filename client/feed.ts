@@ -157,8 +157,8 @@ function blendCar(a: VehicleRow, b: VehicleRow, t: number): CarState {
 function blend(a: SoldierRow, b: SoldierRow, t: number): SoldierState {
   // Someone coming into view has no earlier position to blend from, and someone leaving has no later one.
   if (a[21] !== b[21]) [a, b] = a[21] ? [a, a] : [b, b];
-  // The dead only come back between waves, somewhere else.
-  if (a[7] === Life.Dead) a = b;
+  // The dead only come back between waves, somewhere else. Until then they may be dragged away.
+  if (a[7] === Life.Dead && b[7] !== Life.Dead) a = b;
   return {
     hidden: a[21] === 0,
     x: lerp(a[1], b[1], t),

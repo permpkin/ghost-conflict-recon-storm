@@ -3,7 +3,8 @@ import { Dive } from "../shared/dive";
 import type { GunId } from "../shared/loadout";
 import { type GameMap, terrainHeight, waterDepth } from "../shared/map";
 import { clamp } from "../shared/math";
-import { type AlertRow, type GrenadeRow, MOODS } from "../shared/protocol";
+import { JOBS } from "../shared/jobs";
+import { type AlertRow, type GrenadeRow, type JobRow, MOODS } from "../shared/protocol";
 import { Life, Stance } from "../shared/soldier";
 import { STEALTH } from "../shared/stealth";
 import { FOOTFALL, type Surface, surfaceAt } from "../shared/surface";
@@ -80,6 +81,8 @@ export class Foley {
   private readonly tracks = new Map<number, Track>();
   private readonly shells = new Map<number, { y: number; falling: boolean }>();
   private readonly minds = new Map<number, Mind>();
+  /** What each of them was last seen doing. */
+  private doing = new Map<number, string>();
   private states: readonly SoldierState[] = [];
   private quietUntil = 0;
   private callIn = 0;
@@ -95,13 +98,15 @@ export class Foley {
     this.tracks.clear();
     this.shells.clear();
     this.minds.clear();
+    this.doing.clear();
   }
 
-  update(dt: number, states: readonly SoldierState[], grenades: readonly GrenadeRow[], alerts: readonly AlertRow[]): void {
+  update(dt: number, states: readonly SoldierState[], grenades: readonly GrenadeRow[], alerts: readonly AlertRow[], jobs: readonly JobRow[] = []): void {
     if (dt <= 0) return;
     this.states = states;
     this.callIn -= dt;
     this.think(dt, alerts);
+    this.speakUp(jobs);
     states.forEach((s, id) => this.follow(dt, id, s));
     this.bounces(dt, grenades);
   }
@@ -201,6 +206,20 @@ export class Foley {
         this.talk(id, other, `talk:${1 + Math.floor(Math.random() * TALKS)}`, 0);
       }
     });
+  }
+
+  /** Orders, errands, reports and curses, in whichever of the original's lines comes closest. */
+  private speakUp(jobs: readonly JobRow[]): void {
+    const doing = new Map(jobs.map(([id, kind, stage, , , , other]) => [id, `${kind} ${stage} ${other}`]));
+    for (const [id, kind, stage] of jobs) {
+      if (this.doing.get(id) === doing.get(id) || !this.canSpeak(id)) continue;
+      const calm = `talk:${1 + Math.floor(Math.random() * TALKS)}` as const;
+      const job = JOBS[kind];
+      if (job === "order") this.speak(id, stage === 0 ? "spotted" : calm, "voice", stage === 0 ? undefined : 0);
+      else if (job === "tell" || job === "report") this.speak(id, calm, "voice", 0);
+      else if (job === "rage") this.speak(id, "grenade", "voice");
+    }
+    this.doing = doing;
   }
 
   /** One says a part of a conversation, then the other the next. */

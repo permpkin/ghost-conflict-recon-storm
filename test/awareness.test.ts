@@ -54,7 +54,7 @@ describe("what enemies know", () => {
     run(w, 5);
     expect(rowOf(w, foe)!.slice(1, 3)).toEqual([0, -30]);
     expect(rowOf(w, foe)![3]).toBeCloseTo(5, 0);
-    run(w, ALERT.search + 30 / 4);
+    run(w, ALERT.search + ALERT.stubborn + ALERT.report + 30 / 4);
     expect(rowOf(w, foe)).toBeUndefined();
   });
 
@@ -139,7 +139,7 @@ describe("enemies on alert", () => {
       for (let i = 0; i < seconds * 30; i++) {
         me.hp = 100;
         if (i % 3 === 0) {
-          w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), [], [], [1], w.awareness.rows()));
+          w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), [], [], [1], w.awareness.rows(), [], [], [], w.jobRows()));
         }
         w.step();
         w.takeEvents();

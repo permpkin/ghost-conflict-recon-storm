@@ -56,7 +56,7 @@ function play(mode: Mode, map: MapFile, seconds: number, dies: number) {
   const kinds = new Set<GameEvent["k"]>();
   let died: number | null = null;
   for (let i = 1; i <= seconds * 30; i++) {
-    if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), w.grenadeRows(), undefined, w.awareness.rows()));
+    if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), w.grenadeRows(), undefined, w.awareness.rows(), [], [], [], w.jobRows()));
     if (i % 200 === 0) {
       const box = w.map.boxes[(i * 7) % w.map.boxes.length];
       w.explode({ x: box.x, y: box.y, z: box.z }, mine);
@@ -73,7 +73,7 @@ function play(mode: Mode, map: MapFile, seconds: number, dies: number) {
     ai.hear(e);
     live.hear({
       t: "snap", tick: w.tick, s: JSON.parse(s), v: JSON.parse(v), e, g: w.grenadeRows(), k: w.arms(null), me: w.ownState(1), phase: w.phase,
-      hosts: w.hosts, score: w.score, over: w.over, left: null, wave: w.waveRow(), a: w.awareness.rows(), car: null, orders: [], heard: [], marks: [],
+      hosts: w.hosts, score: w.score, over: w.over, left: null, wave: w.waveRow(), a: w.awareness.rows(), j: w.jobRows(), c: w.cargoRows(), car: null, orders: [], heard: [], marks: [],
     });
     if (w.tick % 300 === 0) states.set(w.tick, live.state);
   }

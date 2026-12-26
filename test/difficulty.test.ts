@@ -81,7 +81,7 @@ describe("difficulty", () => {
     const ai = new AiDirector(w.map, seededRandom(6), difficulty);
     for (let i = 0; i < 900; i++) {
       if (i % 3 === 0) {
-        w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], [team], w.awareness.rows()));
+        w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], [team], w.awareness.rows(), [], [], [], w.jobRows()));
       }
       w.step();
       const events = w.takeEvents();

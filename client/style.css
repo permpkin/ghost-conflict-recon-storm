@@ -80,6 +80,9 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 .mood.calm { color: #a9c4b0; animation: fade 2.5s ease-in forwards; }
 @keyframes pop { 0% { transform: scale(0.2); } 60% { transform: scale(1.35); } 100% { transform: scale(1); } }
 @keyframes fade { 60% { opacity: 1; } 100% { opacity: 0; } }
+/* What they say, in as few words as they would use. */
+.words { padding: 1px 7px; border-radius: 3px; font-weight: 500; color: #f3efe2; background: rgb(8 18 26 / 0.72); }
+.words:empty { display: none; }
 /* The ring fills as the call gets closer to going out. */
 .call { display: grid; justify-items: center; color: #ffb09e; }
 .call b {

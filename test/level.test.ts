@@ -128,7 +128,7 @@ describe("a level with floors above each other", () => {
     let nearest = Infinity;
     for (let i = 0; i < 30 * 40; i++) {
       if (i % 90 === 0) for (const s of foes) world.awareness.inform(s, squad[0].body);
-      if (i % 3 === 0) world.setAiInputs(1, ai.think(0.1, world.roster(), world.rows(null), [], [], [], [1], world.awareness.rows()).filter((o) => world.soldiers[o.id].team === 1));
+      if (i % 3 === 0) world.setAiInputs(1, ai.think(0.1, world.roster(), world.rows(null), [], [], [], [1], world.awareness.rows(), [], [], [], world.jobRows()).filter((o) => world.soldiers[o.id].team === 1));
       world.step();
       for (const s of foes) if (s.life === Life.Active) nearest = Math.min(nearest, Math.hypot(s.body.x - squad[0].body.x, s.body.z - squad[0].body.z));
       if (i === 30 * 10) expect(foes.every((s) => Math.hypot(s.body.x - s.zone!.x, s.body.z - s.zone!.z) > 5)).toBe(true);

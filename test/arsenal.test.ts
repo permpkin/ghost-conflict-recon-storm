@@ -239,7 +239,7 @@ describe("AI", () => {
     const run = (seconds: number, until: () => boolean) => {
       for (let i = 0; i < seconds * 30 && !until(); i++) {
         if (i % 3 === 0) {
-          w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], [0], w.awareness.rows(), w.arms().guns));
+          w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], [0], w.awareness.rows(), w.arms().guns, [], [], w.jobRows()));
         }
         t.act();
       }

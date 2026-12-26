@@ -160,6 +160,24 @@ describe("falling bodies", () => {
     expect(s.bone("hips").distanceTo(before)).toBeGreaterThan(0.5);
   });
 
+  it("trail behind whoever drags them away, and lie still again afterwards", async () => {
+    const s = await stage();
+    s.hit({ ...sniper([0, 0, 1]), life: Life.Dead });
+    for (let i = 0; i < 400; i++) s.step();
+    expect(s.view.restingPlace).not.toBeNull();
+    for (let i = 0; i < 360; i++) {
+      s.body.x += 1.1 / 60;
+      s.body.y = terrainHeight(map, s.body.x, s.body.z);
+      s.step();
+    }
+    expect(s.bone("chest").setY(0).distanceTo(new THREE.Vector3(s.body.x, 0, s.body.z))).toBeLessThan(0.6);
+    expect(s.bone("hips").x).toBeLessThan(s.bone("chest").x);
+    expect(s.height("chest")).toBeGreaterThan(0.1);
+    for (let i = 0; i < 400; i++) s.step();
+    expect(s.view.restingPlace!.distanceTo(new THREE.Vector3(s.body.x, s.body.y, s.body.z))).toBeLessThan(1.2);
+    s.physics.dispose();
+  });
+
   it("come apart where they are torn, and are whole again when they come back", async () => {
     const s = await stage();
     s.hit({ ...sniper([0, 0, 1]), life: Life.Dead });

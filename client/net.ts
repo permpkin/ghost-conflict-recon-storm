@@ -241,8 +241,8 @@ export class Connection extends MatchFeed {
     if (!this.ai || !this.latest || this.hosting.length === 0 || this.phase !== "playing") return;
     // A hidden tab's timers slow down. Going quiet lets the server hand the AI to someone else.
     if (document.hidden && this.players.length > 1) return;
-    const { s, orders, v, g, a, k } = this.latest;
-    const inputs = this.ai.think(AI_INTERVAL, this.roster, s, orders, v, g, this.hosting, a, k.guns, this.players, this.smoke.puffs(this.scenery!.map, this.latest.tick / TICK_RATE));
+    const { s, orders, v, g, a, j, k } = this.latest;
+    const inputs = this.ai.think(AI_INTERVAL, this.roster, s, orders, v, g, this.hosting, a, k.guns, this.players, this.smoke.puffs(this.scenery!.map, this.latest.tick / TICK_RATE), j);
     this.send({ t: "ai", i: inputs.map(packAi) });
   }
 

@@ -39,6 +39,7 @@ export function city(): MapFile {
       { kind: "truck", x: -24, z: -20, yaw: 3.142, team: 1, crew: 4, route: 1 },
     ],
     stands: [{ x: 0, z: 0, yaw: 0 }],
+    sites: [{ use: "toilet", x: 14, z: -4 }, { use: "toilet", x: -54, z: -36 }, { use: "toilet", x: 54, z: 34 }, { use: "bodies", x: -14, z: 4 }],
     entries: [
       { x: 0, z: 74, by: "foot" }, { x: 0, z: -76, by: "foot" }, { x: -76, z: 30, by: "foot" },
       { x: 76, z: 30, by: "foot" }, { x: -76, z: -34, by: "foot" }, { x: 76, z: -34, by: "foot" },

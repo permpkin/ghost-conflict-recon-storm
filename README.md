@@ -320,6 +320,8 @@ draws it. Work in progress is kept in the browser until you save.
   into the scene. This is drawing only: the server and the AI keep running the whole map.
 - **Finding solids:** use `solidsAround()` and `solidsAlong()` in `shared/solids.ts` rather than going through all of
   `map.boxes`, so that large maps cost no more per tick.
+- **Toilets and places for bodies** ("Between fights" in the editor, `sites` in the file, up to 8) are where co-op enemies go
+  when nothing is happening, and where they take the dead after a search. Maps work without them.
 - **Built-in maps** are in `shared/maps/`, in the same format, so the editor can open them.
 - **Storage:** `worker/maps.ts` keeps files in R2 and the list in D1. A map saved while signed in
   belongs to that account and is listed for everyone. A guest's map is unlisted, and only the browser that saved
@@ -437,7 +439,7 @@ Enemies in co-op act on what they know, not on where players really are. `shared
 server, so it survives a change of host, and the numbers to tune are in `ALERT` at the top.
 
 - **Last known location:** an enemy who loses sight of a player goes to where they last saw them, searches
-  around it, then gives up and goes home.
+  around it, then gives up and goes home. How they do that together is under "Command and idle life".
 - **Shouts:** an enemy who sees a player for a second shouts, and everyone within 22 m learns roughly where.
 - **Radios:** one enemy in each zone of two or more carries a radio, as does one in four placed singly. They have a pack
   with an antenna and an orange flag. Once they see a player, hear a shout or come under fire, a countdown of 8 seconds
@@ -449,6 +451,26 @@ server, so it survives a change of host, and the numbers to tune are in `ALERT` 
 - `world.awareness.inform()` sends an enemy to a place without anyone having seen or heard anything.
 - The host's AI only reports who sees whom. `patrol()` in `shared/ai.ts` runs calm behaviour while `lead` is null.
 - Versus squads keep their simpler way of sharing sightings, which runs in the host's browser.
+
+### Command and idle life
+
+The server gives enemies jobs (`shared/jobs.ts`) and sends them to everyone. The host's AI carries them out, and
+`client/errands.ts` and `client/soldier-view.ts` draw the gestures.
+
+- **Temper** (`shared/temper.ts`): each enemy gets a rank, a level of aggression and a sense of self-worth when they appear.
+- **Under fire:** placed enemies run for cover while shooting at where the shots came from, and stay there. The highest rank
+  within 28 m sends them forward one at a time ("Move up!"). By temper they go at once, or after one or two reminders. About
+  one in ten doesn't wait and runs out in the open. When the leader falls, the next in rank takes over. Waves follow the
+  same orders, only faster, and push by themselves too.
+- **Lost the player:** after 5 seconds without news the leader sends one or two to look, then has everyone search their own
+  side of the place, further out each time. How long depends on the leader's aggression. Then the leader reports
+  in, and all go back to their post or route. News of the player at any point starts the fight again.
+- The numbers for both are in `CHAIN` (`shared/chain.ts`).
+- **Idle** (`CHORES` in `shared/chores.ts`, co-op only): enemies visit the toilet, and get sent to move an ammo box or a parked
+  vehicle. They jump aside from vehicles driven by their own side and shout at the driver, but not from a player's.
+  All of it stops as soon as they notice something.
+- **Bodies:** after a search, the leader has the dead within 45 m dragged to the nearest place for bodies, or to
+  the edge of the leader's own post if there is none.
 
 ## Hiding
 

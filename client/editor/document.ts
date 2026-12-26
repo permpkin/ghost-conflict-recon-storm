@@ -1,6 +1,6 @@
 import type { MapItem } from "../../shared/items";
 import { footprint, isTree, type Turn } from "../../shared/items";
-import type { EnemyZone, Guard, Route, Spawn, VehicleSpawn, WaveEntry } from "../../shared/map";
+import type { EnemyZone, Guard, Route, Site, Spawn, VehicleSpawn, WaveEntry } from "../../shared/map";
 import { type Level, settled } from "../../shared/level";
 import { isLevelEdit, LEVEL_LIMITS, type LevelEdit, LIMITS, type MapFile, type MapSize, MAX_ENEMIES, MAX_ITEMS, packSamples, type SavedFile, samplesFor, unpackSamples, WHITE } from "../../shared/map-file";
 import { rimAt, sketch } from "../../shared/maps/sketch";
@@ -8,7 +8,7 @@ import { clamp } from "../../shared/math";
 import { VEHICLES } from "../../shared/vehicle";
 import { reframe, reframeLevels } from "./brush";
 
-export type Lists = "items" | "zones" | "guards" | "spawns" | "vehicles" | "stands" | "entries";
+export type Lists = "items" | "zones" | "guards" | "spawns" | "vehicles" | "stands" | "entries" | "sites";
 /** One placed thing, or one point of a route. */
 export type Ref = { list: Lists; index: number } | { list: "routes"; index: number; point: number };
 /** What can be sent along a route. */
@@ -75,8 +75,8 @@ export class MapDocument {
 
   toFile(): SavedFile {
     if (this.level) {
-      const { v, name, items, guards, spawns, vehicles, routes, stands, entries, wind } = structuredClone(this.body);
-      return { v, name, level: this.level.id, items, guards, spawns, vehicles, routes, stands, entries, ...(wind && { wind }) };
+      const { v, name, items, guards, spawns, vehicles, routes, stands, entries, sites, wind } = structuredClone(this.body);
+      return { v, name, level: this.level.id, items, guards, spawns, vehicles, routes, stands, entries, sites, ...(wind && { wind }) };
     }
     return this.toMap();
   }
@@ -169,6 +169,7 @@ export class MapDocument {
     body.vehicles = inside(body.vehicles);
     body.stands = inside(body.stands);
     body.entries = inside(body.entries);
+    body.sites = inside(body.sites);
     // Both teams need a start, and travellers refer to routes by number, so these move in from the edge.
     const edge = size / 2 - EDGE_ROOM;
     for (const o of [...body.spawns, ...body.routes.flatMap((r) => r.points)]) {
@@ -180,7 +181,7 @@ export class MapDocument {
 
   // -- Objects -----------------------------------------------------------------
 
-  get(ref: Ref): MapItem | EnemyZone | Spawn | VehicleSpawn | WaveEntry | Route["points"][number] | undefined {
+  get(ref: Ref): MapItem | EnemyZone | Spawn | VehicleSpawn | WaveEntry | Site | Route["points"][number] | undefined {
     if (ref.list === "routes") return this.body.routes[ref.index]?.points[ref.point];
     return this.body[ref.list][ref.index];
   }
@@ -262,6 +263,7 @@ export class MapDocument {
     this.body.spawns.forEach((o, i) => offer("spawns", i, 0.6, Math.abs(x - o.x) < 3.6 + slack && Math.abs(z - o.z) < 1.4 + slack));
     this.body.stands.forEach((o, i) => offer("stands", i, 0.6, Math.abs(x - o.x) < 3.6 + slack && Math.abs(z - o.z) < 1.4 + slack));
     this.body.entries.forEach((o, i) => offer("entries", i, 0.55, Math.hypot(x - o.x, z - o.z) < 2 + slack));
+    this.body.sites.forEach((o, i) => offer("sites", i, 0.55, Math.hypot(x - o.x, z - o.z) < 1.6 + slack));
     this.body.zones.forEach((o, i) => {
       const d = Math.hypot(x - o.x, z - o.z);
       // Zones are picked by their middle or their rim, so they don't cover everything inside.

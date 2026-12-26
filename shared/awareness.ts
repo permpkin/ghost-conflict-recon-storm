@@ -7,8 +7,11 @@ import { type Body, eyePosition, Life, type LifeId, TICK_RATE } from "./soldier"
 
 /** Everything that decides how hard enemies are to shake off. Distances in metres, times in seconds. */
 export const ALERT = {
-  /** Time at the last known location before giving up. The walk there comes on top. */
+  /** Time at the last known location before giving up. The walk there comes on top. The most stubborn go on for longer. */
   search: 20,
+  stubborn: 10,
+  /** Whoever leads the search takes this long to report that nobody is there. */
+  report: 3.5,
   /** Someone who spots a player needs this long before they shout, then repeats it while they still see them. */
   shoutDelay: 1,
   shoutEvery: 4,
@@ -51,7 +54,7 @@ interface Member extends RosterEntry {
   body: Body;
 }
 
-interface Alert extends Place {
+export interface Alert extends Place {
   /** When the player was there. */
   at: number;
   /** When to give up. */
@@ -69,6 +72,8 @@ interface Alert extends Place {
  */
 export class Awareness {
   private readonly alerts = new Map<number, Alert>();
+  /** Asked whenever someone has searched for long enough. They go on until it says yes. */
+  givesUp: (id: number) => boolean = () => true;
   /** Ticks left until a carrier's call goes out. */
   private readonly calls = new Map<number, number>();
   private readonly quietUntil = new Map<number, number>();
@@ -119,6 +124,11 @@ export class Awareness {
     this.learn(s, this.guess(place, ALERT.radioError), this.tick - ORDER_AGE_TICKS, true);
   }
 
+  /** The latest this soldier knows, if anything. */
+  about(id: number): Readonly<Alert> | undefined {
+    return this.alerts.get(id);
+  }
+
   /** Whether this soldier has a player in view. */
   watching(id: number): boolean {
     return this.tick - (this.alerts.get(id)?.seenAt ?? -Infinity) <= FRESH_TICKS;
@@ -134,7 +144,7 @@ export class Awareness {
     this.tick = tick;
     for (const [id, alert] of this.alerts) {
       const s = this.soldiers[id];
-      if (tick >= alert.until) {
+      if (tick >= alert.until && (!alert.chase || this.givesUp(id))) {
         this.drop(id);
         continue;
       }

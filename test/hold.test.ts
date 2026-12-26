@@ -30,7 +30,7 @@ function setup({ guards = [{ x: 0, z: 0, yaw: NORTH }], boxes = [] as Box[], mod
   const act = (seconds = 0, more: Partial<Input> = {}) => {
     for (let i = 0; i < Math.max(1, Math.round(seconds * 30)); i++) {
       if (ai && w.tick % 3 === 0) {
-        w.setAiInputs(1, ai.director.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], ai.teams, w.awareness.rows()));
+        w.setAiInputs(1, ai.director.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], ai.teams, w.awareness.rows(), [], [], [], w.jobRows()));
       }
       w.queueInput(1, { seq: ++seq, mx: 0, mz: 0, yaw: NORTH, pitch: 0, buttons: 0, stance: Stance.Stand, ...more }, w.tick);
       w.step();

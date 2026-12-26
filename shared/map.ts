@@ -79,6 +79,15 @@ export interface WaveEntry {
   by: "foot" | "vehicle";
 }
 
+/** Somewhere enemies go between fights: to relieve themselves, or with the bodies they clear away. */
+export interface Site {
+  use: (typeof SITE_USES)[number];
+  x: number;
+  y?: number;
+  z: number;
+}
+export const SITE_USES = ["toilet", "bodies"] as const;
+
 /** Bushes or tall grass filling an oval. People walk through it, bullets too, but it blocks the view. */
 export interface Foliage {
   kind: "grass" | "bush";
@@ -131,6 +140,7 @@ export interface GameMap {
   /** Where the squad starts in wave mode. Empty means the team 1 start. */
   stands: Spawn[];
   entries: WaveEntry[];
+  sites: Site[];
   crates: Crate[];
   lamps: Lamp[];
   /** The ground and buildings of a converted level, which take the place of the terrain. */

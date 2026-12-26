@@ -2,7 +2,7 @@ import { roadsOf } from "./driver";
 import { isFoliage } from "./items";
 import { type Level, levelMap } from "./level";
 import type { Spawn } from "./map";
-import { MARGIN, MAX_BOXES, MAX_COST, TOO_MUCH } from "./map-build";
+import { MARGIN, MAX_BOXES, MAX_COST, namesOf, TOO_MUCH } from "./map-build";
 import { cleanMapName, countEnemies, LEVEL_LIMITS, type LevelEdit } from "./map-file";
 import { type Nav, navFor, type Point } from "./nav";
 import { sceneryCost } from "./scenery";
@@ -12,7 +12,7 @@ import { waveStart, WAVES } from "./waves";
 /** A copy of what a level comes with, to change. */
 export function contentsOf({ id, info }: Level): LevelEdit {
   const { name, guards, spawns, routes, entries } = structuredClone(info);
-  return { v: 1, name: cleanMapName(`${name.slice(0, LEVEL_LIMITS.name - 5)} copy`), level: id, items: [], guards, spawns, vehicles: [], routes, stands: [], entries };
+  return { v: 1, name: cleanMapName(`${name.slice(0, LEVEL_LIMITS.name - 5)} copy`), level: id, items: [], guards, spawns, vehicles: [], routes, stands: [], entries, sites: [] };
 }
 
 /** How far a spot may be from the closest place to walk, and the end of a road from where the squad starts, in metres. */
@@ -55,6 +55,9 @@ export function levelProblems(level: Level, edit: LevelEdit): string[] {
   };
   if (spot("The team 2 start", map.spawns[1])) reached("The team 2 start", map.spawns[1]);
   map.stands.forEach((s) => spot("The wave mode start", s) && reached("The wave mode start", s));
+
+  const siteNames = namesOf(map.sites);
+  map.sites.forEach((s, i) => spot(siteNames[i], s) && reached(siteNames[i], s));
 
   map.guards.forEach((g, i) => {
     const name = `Enemy spawn point ${i + 1}`;

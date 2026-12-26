@@ -51,6 +51,7 @@ export function desert(): MapFile {
       { kind: "pickup", x: 28, z: -6, yaw: 0, team: 1, crew: 3, route: 0 },
     ],
     stands: [{ x: 0, z: -16, yaw: 0 }],
+    sites: [{ use: "toilet", x: -19, z: -25 }, { use: "toilet", x: 57, z: -30 }, { use: "toilet", x: -57, z: 9 }, { use: "bodies", x: 19, z: -33 }],
     entries: [
       { x: 0, z: 64, by: "foot" }, { x: -58, z: 30, by: "foot" }, { x: -60, z: -40, by: "foot" },
       { x: 4, z: -70, by: "foot" }, { x: 62, z: -40, by: "foot" }, { x: 58, z: 26, by: "foot" },

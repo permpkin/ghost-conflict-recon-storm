@@ -78,6 +78,8 @@ export class Ragdoll implements Actor {
   /** 1 is fully in control of the pose, 0 is entirely up to the physics. */
   private control = 1;
   private readonly root = new THREE.Vector3();
+  /** Seconds that a dead body is still being dragged along. */
+  private hauled = 0;
   /** Speed of the server's soldier over the ground. */
   private readonly pace = new THREE.Vector3();
   /** Seconds since the mood last changed, and since losing their feet. */
@@ -182,6 +184,7 @@ export class Ragdoll implements Actor {
       const now = flat(group.position.clone().sub(this.root)).divideScalar(dt).clampLength(0, 12);
       this.pace.lerp(now, 1 - Math.exp(-20 * dt));
     } else this.pace.set(0, 0, 0);
+    this.haul(dt, was === "dead" && mood === "dead", group.position);
     this.root.copy(group.position);
     this.muzzle = muzzle;
     // Someone first seen lying down is not falling now.
@@ -210,6 +213,21 @@ export class Ragdoll implements Actor {
     if (this.still && mood !== "dead") this.thaw();
     if (this.skeleton && this.control >= 0.999) this.stop();
     if (!this.skeleton) this.pending.length = 0;
+  }
+
+  /** The dead only move on the server when somebody drags them, and the body goes along. */
+  private haul(dt: number, isDead: boolean, to: V3): void {
+    const way = to.clone().sub(this.root);
+    this.hauled = !isDead || !this.tracked || dt <= 0 ? 0 : way.lengthSq() > 1e-7 ? 0.5 : this.hauled - dt;
+    if (this.hauled <= 0 || !this.still) return;
+    this.thaw();
+    this.slide(way);
+  }
+
+  /** Without room for its physics, a body moves as it lies. */
+  private slide(way: V3): void {
+    const { still } = this;
+    if (still) for (const { p } of [...Object.values(still.parts), still.gun]) p.add(way);
   }
 
   private change(was: Mood, mood: Mood): void {
@@ -383,6 +401,12 @@ export class Ragdoll implements Actor {
     if (mood === "steady") this.absorb(s);
     else if (mood === "rising") this.getUp(s);
     else this.fall(s);
+    if (this.hauled > 0) {
+      // By the collar, with the rest trailing behind.
+      s.pin("chest", { p: this.root.clone().setY(this.root.y + 0.42), q: s.parts.chest.q }, 9, 75, 0);
+      this.since = Math.min(this.since, 2);
+      this.quiet = 0;
+    }
     this.keepAboveGround(s);
     // A living body is never quite loose. A dead one flops, but joints still have some drag.
     s.flush(mood === "dead" ? 2.2 : 3.5);

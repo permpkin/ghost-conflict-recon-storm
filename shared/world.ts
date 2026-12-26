@@ -1,5 +1,7 @@
 import { Arsenal, type Placed } from "./arsenal";
 import { ALERT, Awareness } from "./awareness";
+import { Chain } from "./chain";
+import { Chores } from "./chores";
 import { type Difficulty, GrenadeIssue, HARDNESS } from "./difficulty";
 import { Dive } from "./dive";
 import { Fleet } from "./fleet";
@@ -23,6 +25,7 @@ import {
   type WorldHit,
 } from "./map";
 import { clamp, distance2d, headingTo, pointAlong, turnToward, type Vec3 } from "./math";
+import { jobRow } from "./jobs";
 import type { Gun } from "./kits";
 import { fullLoad, gunIn, type Outfit, type Outfits, type Role, SQUAD_ROLES, STANDARD } from "./loadout";
 import type { Point } from "./nav";
@@ -31,6 +34,7 @@ import {
   ALONE,
   type AiInput,
   type ArmsState,
+  type CargoRow,
   DEFAULT_SIZE,
   type GameEvent,
   type GrenadeRow,
@@ -43,6 +47,7 @@ import {
   ORDERS,
   type OwnState,
   type HeardRow,
+  type JobRow,
   MAX_ROUNDS,
   ROUND_SECONDS,
   ROUNDS_TO_WIN,
@@ -94,6 +99,7 @@ import {
 } from "./soldier";
 import { solidsAround } from "./solids";
 import { isDark } from "./sun";
+import { type Temper, temperOf } from "./temper";
 import { dutyOf, type Pose, seatPoint, toWorld, type VehicleState } from "./vehicle";
 import { type Entries, findEntries, mostAlive, WAVE_VEHICLES, WaveDirector, waveStart } from "./waves";
 
@@ -174,6 +180,8 @@ export interface Soldier {
   /** Id of the vehicle this enemy crews. No other AI may drive it. */
   crew?: number;
   wave?: WaveTraits;
+  /** Placed enemies and waves have a rank and a will of their own. */
+  temper?: Temper;
   /** Not on the map: a place for an enemy of a later wave. */
   gone?: boolean;
   body: Body;
@@ -260,6 +268,8 @@ export class World {
   fleet!: Fleet;
   arsenal!: Arsenal;
   awareness!: Awareness;
+  private chain: Chain | null = null;
+  private chores: Chores | null = null;
   holds!: Holds<Soldier>;
   private waves: WaveDirector | null = null;
   /** Worked out once, because the ways in don't depend on the round. */
@@ -1109,6 +1119,7 @@ export class World {
     });
     this.marks = [];
     this.waves = null;
+    this.chain = this.chores = null;
     // Sides swap ends every round, because maps aren't symmetrical.
     const end = (team: Team) => this.map.spawns[(team + this.matchRound - 1) % 2];
     this.starts = [this.entries ? waveStart(this.map) : end(0), end(1)];
@@ -1118,6 +1129,14 @@ export class World {
       this.issue = new GrenadeIssue(HARDNESS[this.difficulty], this.random);
       if (this.entries) this.waves = this.prepareWaves(this.entries);
       else this.addEnemies();
+      const isOpen = (x: number, z: number) => this.isOpen(x, z);
+      const chores = this.entries ? null : new Chores(this.soldiers, this.fleet, this.awareness, this.map, isOpen, this.tick);
+      this.chores = chores;
+      this.chain = new Chain(this.soldiers, this.awareness, this.map, isOpen, {
+        emit: (e) => this.events.push(e),
+        isBusy: (id) => this.fleet.rideOf(id) !== null || this.arsenal.gunOf(id) !== null || this.holds.involves(id),
+        cleared: (by) => chores?.cleared(by),
+      });
     }
     for (const p of this.players.values()) {
       p.soldier = null;
@@ -1202,21 +1221,21 @@ export class World {
     for (const { x, z, radius, count, route } of this.map.zones) {
       for (let i = 0; i < count; i++) {
         const at = this.openSpot({ x, z }, radius);
-        const s = this.addSoldier(1, this.enemyRole(), "Hostile", { ...at, yaw: this.random() * Math.PI * 2 });
+        const s = this.addEnemy({ ...at, yaw: this.random() * Math.PI * 2 });
         s.zone = { x, z, radius };
         s.radio = i === 0 && count > 1;
         s.route = route;
       }
     }
     this.map.guards.forEach(({ x, y, z, yaw, route }, i) => {
-      const s = this.addSoldier(1, this.enemyRole(), "Hostile", { x, y, z, yaw });
+      const s = this.addEnemy({ x, y, z, yaw });
       s.zone = { x, y, z, radius: GUARD_RADIUS };
       s.radio = i % GUARDS_PER_RADIO === 0;
       s.route = route;
     });
     this.map.vehicles.forEach(({ x, y, z, yaw, route, crew = 0 }, id) => {
       for (let i = 0; i < crew; i++) {
-        const s = this.addSoldier(1, this.enemyRole(), "Hostile", { x, y, z, yaw });
+        const s = this.addEnemy({ x, y, z, yaw });
         s.zone = { x, y, z, radius: GUARD_RADIUS };
         s.radio = i === 0 && crew > 1;
         s.route = route;
@@ -1238,7 +1257,7 @@ export class World {
       const { zone, route } = posts[i % posts.length];
       const spot = this.openSpot(zone!, zone!.radius);
       const at = suits(spot) ? spot : zone!;
-      const s = this.addSoldier(1, this.enemyRole(), "Hostile", { x: at.x, y: at.y, z: at.z, yaw: this.random() * Math.PI * 2 });
+      const s = this.addEnemy({ x: at.x, y: at.y, z: at.z, yaw: this.random() * Math.PI * 2 });
       s.zone = zone;
       s.route = route;
       s.body.grenades = this.issue.next();
@@ -1280,6 +1299,7 @@ export class World {
     const s = this.createSoldier(id, 1, role, "Hostile", { x, y, z, yaw: headingTo(at, waveStart(this.map)) });
     s.zone = { x: at.x, y: at.y, z: at.z, radius: GUARD_RADIUS };
     s.wave = wave;
+    s.temper = temperOf(id, this.tick);
     s.body.grenades = Math.min(wave.grenades, this.issue.next());
     this.soldiers[id] = s;
     if (crew !== undefined) {
@@ -1323,13 +1343,25 @@ export class World {
     return r;
   }
 
+  /** What enemies are busy with. */
+  jobRows(): JobRow[] {
+    return [...(this.chain?.jobs ?? []), ...(this.chores?.jobs ?? [])].map(([id, job]) => jobRow(this.map, id, job));
+  }
+
+  cargoRows(): CargoRow[] {
+    return this.chores?.cargoRows() ?? [];
+  }
+
   waveRow(): WaveRow | null {
     return this.waves?.row() ?? null;
   }
 
-  private enemyRole(): Role {
+  private addEnemy(at: Spawn): Soldier {
     const roll = this.random();
-    return roll < 0.65 ? "assault" : roll < 0.85 ? "gunner" : "sniper";
+    const role = roll < 0.65 ? "assault" : roll < 0.85 ? "gunner" : "sniper";
+    const s = this.addSoldier(1, role, "Hostile", at);
+    s.temper = temperOf(s.id, roll);
+    return s;
   }
 
   private openSpot(middle: Point, radius: number): Point {
@@ -1393,6 +1425,8 @@ export class World {
     if (this.phase === "playing") {
       this.stepNoise();
       this.awareness.step(this.tick);
+      this.chain?.step(this.tick);
+      this.chores?.step(this.tick);
       this.waves?.step();
       if (this.waves) this.score[0] = this.waves.number;
     }

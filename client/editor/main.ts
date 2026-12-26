@@ -5,7 +5,7 @@ import {
 import { KIT_KINDS, KITS } from "../../shared/kits";
 import { isLevelId, type Level, levelMap } from "../../shared/level";
 import { contentsOf } from "../../shared/level-edit";
-import { type Biome, BIOMES, type EnemyZone, type Route, type Spawn, type VehicleSpawn, type WaveEntry, terrainHeight } from "../../shared/map";
+import { type Biome, BIOMES, type EnemyZone, type Route, type Site, type Spawn, type VehicleSpawn, type WaveEntry, terrainHeight } from "../../shared/map";
 import { buildMap } from "../../shared/map-build";
 import { cleanMapName, fitsLevel, isLevelEdit, LIMITS, MAP_SIZES, type MapSize, parseMapFile, parseSaved, type SavedFile, WHITE } from "../../shared/map-file";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../../shared/maps";
@@ -32,6 +32,7 @@ type Tool =
   | { type: "route" }
   | { type: "stand" }
   | { type: "entry"; by: WaveEntry["by"] }
+  | { type: "site"; use: Site["use"] }
   | { type: "vehicle"; kind: VehicleKind };
 
 function find<T extends HTMLElement>(id: string): T {
@@ -194,6 +195,8 @@ function ghost({ x, z }: { x: number; z: number }) {
       return board.standGhost(x, z, nextSpawn.yaw);
     case "entry":
       return board.entryGhost({ x, z, by: tool.by });
+    case "site":
+      return board.siteGhost({ x, z, use: tool.use });
     case "route": {
       const from = drawing && (drawing.index === null ? drawing.points : doc.body.routes[drawing.index].points).at(-1);
       return board.routeGhost(from ? [from, { x, z }] : [{ x, z }]);
@@ -223,6 +226,8 @@ function hint(): string {
       return "Click where the squad starts in wave mode. Without this it starts at the team 1 start. R turns it.";
     case "entry":
       return `Click where waves arrive ${tool.by === "foot" ? "on foot" : "in vehicles"}. Without any, the game picks places around the squad.`;
+    case "site":
+      return tool.use === "toilet" ? "Click where enemies nearby go to relieve themselves." : "Click where enemies take the dead once they stop searching.";
     default:
       return tool.type === "zone" ? "Click to place. Enemies start at random spots inside." : "Click to place. R turns it.";
   }
@@ -276,6 +281,10 @@ function place(x: number, z: number): boolean {
     case "entry":
       if (body.entries.length >= limits.entries) return full("wave entry points", limits.entries);
       body.entries.push({ ...at, by: tool.by });
+      break;
+    case "site":
+      if (body.sites.length >= limits.sites) return full("toilets and places for bodies", limits.sites);
+      body.sites.push({ ...at, use: tool.use });
       break;
     case "route":
       return placePoint(at);
@@ -497,6 +506,7 @@ function buildTools(): void {
   for (const name of ["Trees and rocks", "Foliage", "Buildings", "Walls", "Props"] as const) if (items(name).length > 0) group(name, items(name));
   const guard: [string, Tool] = ["Enemy spawn point", { type: "guard" }];
   group("Enemies", level ? [guard] : [["Enemy zone", { type: "zone" }], guard]);
+  group("Between fights", [["Toilet", { type: "site", use: "toilet" }], ["Place for bodies", { type: "site", use: "bodies" }]]);
   group("Wave mode", [
     ["Squad start", { type: "stand" }], ["Entry on foot", { type: "entry", by: "foot" }], ["Vehicle entry", { type: "entry", by: "vehicle" }],
   ]);
@@ -653,6 +663,7 @@ function vehicleFields(o: VehicleSpawn, kind: VehicleSpawn["kind"], edits: boole
 }
 
 const ENTRY_KINDS = [["foot", "On foot"], ["vehicle", "In vehicles"]] as const;
+const SITE_USES = [["toilet", "Toilet"], ["bodies", "Bodies"]] as const;
 const ROUTE_ENDS = [["return", "Go back and forth"], ["stay", "One way, then stay"]] as const;
 
 function button(label: string, run: () => void): HTMLButtonElement {
@@ -686,6 +697,7 @@ function drawSettings(): void {
     const extra = [...floorField(o), ...(travels ? [routeField(o as Traveller)] : [])];
     if (travels) row.append(button("Draw a route", () => drawRouteFrom(o as Traveller)));
     if ("by" in o) title("Wave entry point", picker("Arrive", o.by, ENTRY_KINDS, (v) => (o.by = v), true), ...extra, row);
+    else if ("use" in o) title("Place for enemies", picker("Used for", o.use, SITE_USES, (v) => (o.use = v), true), ...extra, row);
     else if (selected.list === "stands") title("Wave mode start", ...extra, row);
     else if ("turn" in o) title(ITEMS[o.kind].label, ...itemFields(o, true), ...extra, row);
     else if ("radius" in o) title("Enemy zone", ...zoneFields(o, true), ...extra, row);

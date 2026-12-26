@@ -160,7 +160,7 @@ describe("vehicles on a level", () => {
     const jeep = world.fleet.vehicles[0];
     const passed = new Set<number>();
     for (let i = 0; i < 40 * TICK_RATE; i++) {
-      if (i % 3 === 0) world.setAiInputs(1, ai.think(0.1, world.roster(), world.rows(null), [], world.fleet.rows(), [], [1], world.awareness.rows()).filter((o) => world.soldiers[o.id].team === 1));
+      if (i % 3 === 0) world.setAiInputs(1, ai.think(0.1, world.roster(), world.rows(null), [], world.fleet.rows(), [], [1], world.awareness.rows(), [], [], [], world.jobRows()).filter((o) => world.soldiers[o.id].team === 1));
       world.step();
       route.points.forEach((p, k) => Math.hypot(jeep.state.x - p.x, jeep.state.z - p.z) < 5 && passed.add(k));
       expect(Math.abs(jeep.state.y - 0.62)).toBeLessThan(0.4);

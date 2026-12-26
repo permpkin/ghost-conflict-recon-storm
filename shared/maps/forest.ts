@@ -57,6 +57,7 @@ export function forest(): MapFile {
       { kind: "uaz", x: 22, z: -4, yaw: 0.8, team: 1, crew: 3, route: 0 },
     ],
     stands: [{ x: 4, z: -20, yaw: 0 }],
+    sites: [{ use: "toilet", x: -11, z: -16 }, { use: "toilet", x: 60, z: 20 }, { use: "toilet", x: -60, z: -12 }, { use: "bodies", x: 21, z: -22 }],
     entries: [
       { x: 0, z: 68, by: "foot" }, { x: -62, z: 26, by: "foot" }, { x: -56, z: -56, by: "foot" },
       { x: 0, z: -74, by: "foot" }, { x: 64, z: -40, by: "foot" }, { x: 64, z: 26, by: "foot" },

@@ -5,7 +5,8 @@ import type { SoldierState } from "../client/soldier-view";
 import type { Sound } from "../client/sound";
 import { buildMap } from "../shared/map-build";
 import { desert } from "../shared/maps";
-import type { AlertRow } from "../shared/protocol";
+import { type JobKind, JOBS } from "../shared/jobs";
+import type { AlertRow, JobRow } from "../shared/protocol";
 
 const map = buildMap(desert());
 const enemy = (x: number, z: number, more: Partial<SoldierState> = {}) =>
@@ -72,5 +73,22 @@ describe("what enemies say", () => {
     const people = [enemy(5, 0), enemy(2, 0), enemy(40, 0)];
     for (const y of [3, 2.5, 2, 1.5, 1, 1.1, 1.2]) foley.update(0.1, people, [[7, 0, y, 0]], []);
     expect(said).toEqual(["1 grenade"]);
+  });
+
+  it("speak once when they give an order, report or curse a driver, and search without a word", () => {
+    start(true);
+    const job = (kind: JobKind, stage: 0 | 1 = 0): JobRow => [0, JOBS.indexOf(kind), stage, 0, 0, null, 1];
+    const people = [enemy(0, 0), enemy(3, 0)];
+    const during = (row: JobRow) => {
+      said = [];
+      for (let i = 0; i < 15; i++) foley.update(0.1, people, [], [watching(0), watching(1)], [row]);
+      return said;
+    };
+    foley.update(0.1, people, [], [watching(0), watching(1)]);
+    expect(during(job("order"))).toEqual(["0 spotted"]);
+    expect(during(job("order", 1))).toEqual([expect.stringMatching(/^0 talk:\d+ 0$/)]);
+    expect(during(job("report"))).toEqual([expect.stringMatching(/^0 talk:\d+ 0$/)]);
+    expect(during(job("rage"))).toEqual(["0 grenade"]);
+    for (const kind of ["up", "look", "sweep"] as const) expect(during(job(kind))).toEqual([]);
   });
 });

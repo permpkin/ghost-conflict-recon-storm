@@ -56,6 +56,7 @@ export function swamp(): MapFile {
       { kind: "uaz", x: 34, z: 26, yaw: 0, team: 1, crew: 3, route: 0 },
     ],
     stands: [{ x: -2, z: -11, yaw: 0 }],
+    sites: [{ use: "toilet", x: -17, z: -11 }, { use: "toilet", x: -58, z: 13 }, { use: "toilet", x: 54, z: -1 }, { use: "bodies", x: 14, z: -14 }],
     entries: [
       { x: 0, z: 68, by: "foot" }, { x: 0, z: -72, by: "foot" }, { x: -56, z: 8, by: "foot" }, { x: 50, z: -4, by: "foot" },
       { x: 0, z: 70, by: "vehicle" }, { x: 0, z: -72, by: "vehicle" }, { x: 34, z: 30, by: "vehicle" },

@@ -65,6 +65,7 @@ import { Lights } from "./lights";
 import { WeatherView } from "./weather-view";
 import { BulletHoles } from "./bullet-holes";
 import { FirstPerson } from "./first-person";
+import { addGestures, CargoView } from "./errands";
 import { Foley } from "./foley";
 import { Gear } from "./gear";
 import { Gore, goreIsOn, setGore } from "./gore";
@@ -309,6 +310,7 @@ interface Stage {
   gore: Gore;
   foley: Foley;
   grenades: GrenadeView;
+  cargo: CargoView;
   arsenal: ArsenalView;
   predictor: Predictor;
   driver: DrivePredictor;
@@ -370,6 +372,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
     gore,
     foley: new Foley(sound, map, { heardAt, hostile: isHostile, hunts: (id) => roster(id)?.wave !== undefined, gun: heldBy }),
     grenades: new GrenadeView(scene, map),
+    cargo: new CargoView(scene),
     arsenal: new ArsenalView(scene, zones, map, effects, (at) => {
       const { distance, pan } = heardAt(at);
       sound.whistle(distance, pan);
@@ -399,7 +402,7 @@ const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const linkedConditions = conditionsIn(query);
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, arsenal, predictor, driver, paths, cover, orders, signs, eyes } = openStage(
+let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, cargo, arsenal, predictor, driver, paths, cover, orders, signs, eyes } = openStage(
   windIn(buildMap(under(BUILT_IN[firstMap](), linkedConditions))),
 );
 
@@ -429,7 +432,7 @@ function changeMap(next: GameMap, files?: LevelFiles): void {
   weather.dispose();
   disposeScene(scene);
   eyes.dispose();
-  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, arsenal, predictor, driver, paths, cover, orders, signs, eyes } = openStage(next, files));
+  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, cargo, arsenal, predictor, driver, paths, cover, orders, signs, eyes } = openStage(next, files));
   planner.opened(map);
   commander.opened(map, scene);
   vantage = findVantage(map);
@@ -1002,7 +1005,7 @@ function frame(now: number): void {
   paths.end();
   if (commander.open) commander.mark(spotter.spotted);
   if (planner.open) planner.update(states, cars.map((c) => (spotter.misses(c, isFoe) ? undefined : c)), spotter.spotted);
-  signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states);
+  signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states, net?.latest?.j ?? []);
   hideFarAway();
   if (commander.open) cars.forEach((c, i) => carViews[i] && (carViews[i].group.visible &&= !spotter.misses(c, isFoe)));
   if (!scoped || gear.open) scope.hide();
@@ -1044,13 +1047,18 @@ function drawCars(dt: number): void {
 }
 
 function drawSoldiers(dt: number): void {
-  const arms = shown()?.latest?.k;
+  const latest = shown()?.latest;
+  const arms = latest?.k;
+  // Recordings from before there were errands don't have these.
+  const jobs = latest?.j ?? [];
+  addGestures(states, jobs);
   sceneryView.physics.eye.copy(camera.position);
   if (arms) arsenal.pose(dt, arms, states, views);
   views.forEach((v, i) => states[i] && v.update(dt, states[i]));
   sceneryView.update(dt, states, cars);
   views.forEach((v, i) => states[i] && v.settle());
-  foley.update(dt, states, shown()?.grenades() ?? [], shown()?.latest?.a ?? []);
+  cargo.update(latest?.c ?? [], views);
+  foley.update(dt, states, shown()?.grenades() ?? [], latest?.a ?? [], jobs);
 }
 
 /** How far off whatever is under the crosshair is. Someone close to it counts too. */

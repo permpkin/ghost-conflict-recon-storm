@@ -44,7 +44,7 @@ describe("a 480 m map", () => {
     expect(distance2d(mine.body, camp)).toBeGreaterThan(300);
     let shots = 0;
     for (let i = 0; i < 40 * 30 && shots === 0; i++) {
-      if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], undefined, w.awareness.rows()));
+      if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], undefined, w.awareness.rows(), [], [], [], w.jobRows()));
       w.step();
       const events = w.takeEvents();
       ai.hear(events);

@@ -33,7 +33,7 @@ function watch(map: GameMap, distance: number, stance: StanceId, { yaw = 0, mate
   const run = (seconds: number, input: Partial<Input> = {}): number | null => {
     for (let i = 0; i < seconds * 30; i++) {
       w.queueInput(1, still(++seq, { yaw: Math.PI, stance, ...input }), w.tick);
-      if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), [], [], undefined, w.awareness.rows()));
+      if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), [], [], undefined, w.awareness.rows(), [], [], [], w.jobRows()));
       w.step();
       ai.hear(w.takeEvents());
       if (w.awareness.rows().some((r) => r[4] === 2)) return i / 30;

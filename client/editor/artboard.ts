@@ -1,5 +1,5 @@
 import { footprint, isBuilding, isFoliage, isTree, type MapItem } from "../../shared/items";
-import type { Route, WaveEntry } from "../../shared/map";
+import type { Route, Site, WaveEntry } from "../../shared/map";
 import { headingTo } from "../../shared/math";
 import { SQUAD_SPACING } from "../../shared/soldier";
 import { joinRoute } from "../../shared/route";
@@ -16,6 +16,8 @@ const ENEMY = "#e2543a";
 const PICKED = "#e8c530";
 const ROUTE = "#7fe0b0";
 const WAVE = "#d58cf0";
+const SITE = "#f0b8a0";
+export const SITE_LABELS: Record<Site["use"], string> = { toilet: "Toilet", bodies: "Bodies" };
 
 const FILL: Partial<Record<MapItem["kind"], string>> = {
   pine: "#3f7a45", oak: "#5d8f3c", palm: "#8f9a45", cypress: "#5f7d57", dead: "#8a7763",
@@ -127,7 +129,7 @@ export class Artboard {
 
   private drawThings(g: CanvasRenderingContext2D, px: number): void {
     const { doc } = this;
-    const { items, zones, guards, spawns, vehicles, routes, stands, entries } = doc.body;
+    const { items, zones, guards, spawns, vehicles, routes, stands, entries, sites } = doc.body;
     const fade = (o: { x: number; y?: number; z: number }) => (g.globalAlpha = this.plan ? FADED[this.plan.seen(o)] : 1);
     for (const o of items) if (o.kind === "road") drawItem(g, o, px);
     for (const o of items) {
@@ -156,6 +158,10 @@ export class Artboard {
     entries.forEach((e) => {
       fade(e);
       drawEntry(g, e, px);
+    });
+    sites.forEach((s) => {
+      fade(s);
+      drawSite(g, s, px);
     });
     g.globalAlpha = 1;
 
@@ -218,6 +224,10 @@ export class Artboard {
 
   entryGhost(e: WaveEntry) {
     return (g: CanvasRenderingContext2D) => drawEntry(g, e, this.window.px);
+  }
+
+  siteGhost(s: Site) {
+    return (g: CanvasRenderingContext2D) => drawSite(g, s, this.window.px);
   }
 
   /** The next stretch of a route being drawn. */
@@ -296,6 +306,17 @@ function drawEntry(g: CanvasRenderingContext2D, { x, z, by }: WaveEntry, px: num
   g.fill();
   g.stroke();
   text(g, by === "foot" ? "Waves on foot" : "Wave vehicles", x, z + r + 9 * px, WAVE, px);
+}
+
+/** A square where enemies go between fights. */
+function drawSite(g: CanvasRenderingContext2D, { x, z, use }: Site, px: number): void {
+  const r = 1.4;
+  g.fillStyle = SITE;
+  g.strokeStyle = "rgb(0 0 0 / 0.7)";
+  g.lineWidth = px;
+  g.fillRect(x - r, z - r, r * 2, r * 2);
+  g.strokeRect(x - r, z - r, r * 2, r * 2);
+  text(g, SITE_LABELS[use], x, z + r + 9 * px, SITE, px);
 }
 
 /** A line through the points, with an arrow at each end where travellers go on or turn round. */

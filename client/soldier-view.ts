@@ -10,6 +10,7 @@ import type { RosterEntry } from "../shared/protocol";
 import { gunIn, type ModelId, type Slot } from "../shared/loadout";
 import { Button, has, Life, type LifeId, sideOf, slotOf, Stance, type StanceId } from "../shared/soldier";
 import { Dangle } from "./dangle";
+import type { Gesture } from "./errands";
 import { pointBone, solveLimb } from "./limb";
 import { carriedGrenades } from "./grenades";
 import type { Physics } from "./physics";
@@ -55,6 +56,8 @@ export interface SoldierState {
   injured: number;
   /** Grenades hanging from the belt. */
   grenades: number;
+  /** What an enemy does with the hand that isn't on the trigger, and the place it is about. */
+  gesture?: { kind: Gesture; x: number; z: number };
   /** Set in a vehicle seat. Position is then the floor under the seat. */
   /** World positions of the right and left hand on a gun this soldier is manning. */
   hands?: [THREE.Vector3, THREE.Vector3];
@@ -167,6 +170,9 @@ export class SoldierView {
   /** Share of the pose that an arm round a neck, or being the one held, decides. */
   private holding = 0;
   private captive = 0;
+  /** What the free hand is doing, and how far it has got there. */
+  private gesture: NonNullable<SoldierState["gesture"]> = { kind: "point", x: 0, z: 0 };
+  private gestured = 0;
   private recoil = 0;
   /** The dive being drawn, and how much of the pose it decides. */
   private dive: DivePose & { kind: DiveKind; share: number; progress: number } = { ...divePose(Dive.Roll, 0), kind: Dive.None, share: 0, progress: 0 };
@@ -428,6 +434,10 @@ export class SoldierView {
     this.captive = damp(this.captive, up && s.grip < 0 ? 1 : 0, 10, dt);
     this.windup = damp(this.windup, up && has(s.buttons, Button.Throw) ? 1 : 0, 14, dt);
     this.tossedFor += dt;
+    const gesture = up && !s.ride && s.dive === Dive.None ? s.gesture : undefined;
+    // One ends before the next begins.
+    if (gesture && (gesture.kind === this.gesture.kind || this.gestured < 0.05)) this.gesture = gesture;
+    this.gestured = damp(this.gestured, gesture === this.gesture ? 1 : 0, 9, dt);
     this.breath += dt;
     this.easeShape(dt, s, speed, sprint);
     this.tucked = damp(this.tucked, this.tuckOf(s), 9, dt);
@@ -564,7 +574,7 @@ export class SoldierView {
           ? "sit"
         : s.stance === Stance.Prone
           ? "prone"
-          : s.stance === Stance.Crouch || s.knock > RISE_TIME * 0.35
+          : s.stance === Stance.Crouch || s.gesture?.kind === "drag" || s.knock > RISE_TIME * 0.35
             ? moving
               ? "sneak"
               : "crouch"
@@ -1072,6 +1082,38 @@ export class SoldierView {
     }
   }
 
+  /** Where the free hand goes for what it is doing, in the soldier's own space. */
+  private reachFor(arm: "armR" | "armL"): THREE.Vector3 {
+    const { hips, chest, head } = this.pose;
+    const out = arm === "armR" ? 1 : -1;
+    const shoulder = boneOffset(arm).applyQuaternion(chest.q).add(chest.p);
+    const { kind, x, z } = this.gesture;
+    switch (kind) {
+      case "point": {
+        const to = this.group.worldToLocal(new THREE.Vector3(x, 0, z)).setY(0);
+        // Across the chest is as far as it goes the other way.
+        to.setX(out * Math.max(out * to.x, -0.4 * to.length())).normalize();
+        return shoulder.addScaledVector(to, 0.56).setY(shoulder.y + 0.06);
+      }
+      case "wave":
+        return shoulder.add(new THREE.Vector3(out * (0.14 + 0.17 * Math.sin(this.breath * 11)), 0.5, -0.12));
+      case "radio":
+        return head.p.clone().add(new THREE.Vector3(out * 0.13, 0.06, -0.06).applyQuaternion(head.q));
+      case "carry":
+        return shoulder.add(new THREE.Vector3(out * 0.1, -0.54, -0.02));
+      case "drag":
+        return new THREE.Vector3(out * 0.1, 0.5, -0.52);
+      case "relieve":
+        return hips.p.clone().add(new THREE.Vector3(out * 0.03, 0.02, -0.21));
+    }
+  }
+
+  /** The hand that isn't on the trigger, in the world, while the soldier is drawn. */
+  get freeHand(): { at: THREE.Vector3; yaw: number } | undefined {
+    if (!this.group.visible) return undefined;
+    return { at: this.group.localToWorld(this.pose[this.side > 0 ? "handL" : "handR"].p.clone()), yaw: this.group.rotation.y };
+  }
+
   private poseArms(dt: number, s: SoldierState): void {
     const { chest } = this.pose;
     const w = this.weapon;
@@ -1114,6 +1156,8 @@ export class SoldierView {
       const neck = new THREE.Vector3(this.side * 0.05, chest.p.y + 0.27, -HOLD.gap - 0.12);
       support.lerp(neck, this.holding * (1 - this.reload));
     }
+
+    if (this.gestured > 0.01) support.lerp(this.reachFor(free), this.gestured * (1 - this.reload));
 
     const swing = Math.max(0, 1 - this.tossedFor / 0.4);
     if (this.windup > 0.01 || swing > 0) {

@@ -330,7 +330,7 @@ describe("enemies in a firefight", () => {
       const post = w.soldiers.filter((s) => s.team === 1)[3].body;
       w.soldiers.filter((s) => s.team === 0).forEach(({ body }, i) => Object.assign(body, { x: post.x + (i - 1.5) * 3, z: post.z + 30, y: 20 }));
       for (let i = 0; i < 30 * 40; i++) {
-        if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], undefined, w.awareness.rows()));
+        if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], undefined, w.awareness.rows(), [], [], [], w.jobRows()));
         if (i === 30) w.placeMark(1, { x: post.x, y: post.y, z: post.z + 14 }, null, 0);
         w.step();
         ai.hear(w.takeEvents());

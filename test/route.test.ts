@@ -37,7 +37,7 @@ function play(map: GameMap, hidden = false, seed = 5) {
   });
   const run = (seconds: number, each?: (events: GameEvent[]) => void) => {
     for (let i = 0; i < seconds * 30; i++) {
-      if (tick++ % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), rows(), [], w.fleet.rows(), [], undefined, w.awareness.rows()).filter((o) => w.soldiers[o.id].team === 1));
+      if (tick++ % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), rows(), [], w.fleet.rows(), [], undefined, w.awareness.rows(), [], [], [], w.jobRows()).filter((o) => w.soldiers[o.id].team === 1));
       w.step();
       const events = w.takeEvents();
       ai.hear(events);
@@ -69,8 +69,8 @@ describe("routes in map files", () => {
   });
 
   it("are empty in maps saved before they existed", () => {
-    const { routes: _, stands: _s, entries: _e, ...old } = field({ zones: [{ x: 0, z: 0, radius: 5, count: 2 }] });
-    expect(parseMapFile(JSON.parse(JSON.stringify(old)))).toEqual({ file: { ...old, routes: [], stands: [], entries: [] } });
+    const { routes: _, stands: _s, entries: _e, sites: _p, ...old } = field({ zones: [{ x: 0, z: 0, radius: 5, count: 2 }] });
+    expect(parseMapFile(JSON.parse(JSON.stringify(old)))).toEqual({ file: { ...old, routes: [], stands: [], entries: [], sites: [] } });
   });
 
   it("are checked like everything else", () => {
@@ -86,6 +86,18 @@ describe("routes in map files", () => {
       ["routes", { routes: null, zones: [{ ...good.zones[0], route: 0 }] }],
     ];
     for (const [what, change] of bad) expect(parseMapFile({ ...good, ...change }), what).toHaveProperty("error");
+  });
+
+  it("can hold toilets and places for bodies, which enemies must be able to get to", () => {
+    const toilet = { use: "toilet" as const, x: 20, z: 5 };
+    const map = { ...good, sites: [toilet, { use: "bodies" as const, x: -20, z: 5 }] };
+    expect(parseMapFile(JSON.parse(JSON.stringify(map)))).toMatchObject({ file: { sites: map.sites } });
+    expect(mapProblems(map)).toEqual([]);
+    for (const sites of [Array(9).fill(toilet), [{ ...toilet, use: "bar" }], [{ ...toilet, x: 500 }]]) {
+      expect(parseMapFile({ ...good, sites })).toHaveProperty("error");
+    }
+    const blocked = { ...map, items: [item("crate", 20, 5)] };
+    expect(mapProblems(blocked)).toEqual([expect.stringContaining("The toilet (place 1)")]);
   });
 
   it("must be reachable, with room for a vehicle to drive", () => {

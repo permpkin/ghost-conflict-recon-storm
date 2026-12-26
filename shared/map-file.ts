@@ -1,7 +1,7 @@
 import { isBuilding, ITEM_KINDS, ITEMS, type ItemKind, type MapItem, type Turn } from "./items";
 import { KIT_KINDS } from "./kits";
 import { type Weather, WEATHERS } from "./conditions";
-import { type Biome, BIOMES, type EnemyZone, type Guard, type Route, type Spawn, type VehicleSpawn, type WaveEntry } from "./map";
+import { type Biome, BIOMES, type EnemyZone, type Guard, type Route, type Site, SITE_USES, type Spawn, type VehicleSpawn, type WaveEntry } from "./map";
 import { isLevelId } from "./level";
 import { clamp } from "./math";
 import { isMix } from "./surface";
@@ -21,6 +21,8 @@ export interface Contents {
   entries: WaveEntry[];
   /** Missing from maps saved before there was wind. */
   wind?: Wind;
+  /** Where enemies relieve themselves, and where they take the dead, if marked. */
+  sites: Site[];
 }
 
 /** Saved form of a map. The editor writes it, and the server and every client build the same world from it. */
@@ -75,6 +77,7 @@ export const LIMITS = {
   routes: 12,
   stands: 1,
   entries: 16,
+  sites: 8,
   routePoints: [2, 16],
   relief: [4, 60],
   zoneRadius: [2, 40],
@@ -157,7 +160,7 @@ function parseName(v: unknown): string {
   return name;
 }
 
-/** Older files lack `routes`, `stands` and `entries`. */
+/** Older files lack `routes`, `stands`, `entries` and `sites`. */
 function parseContents(m: Record<string, unknown>, place: Place, most: { items: number; routes: number; enemies: number }): Contents {
   const spawn = (o: Record<string, unknown>): Spawn => ({ ...place(o), yaw: number(o.yaw, -7, 7, "Bad direction") });
   const routes = list(m.routes ?? [], most.routes, "routes", (o): Route => {
@@ -188,6 +191,7 @@ function parseContents(m: Record<string, unknown>, place: Place, most: { items: 
       ...place(o), by: choice(o.by, ["foot", "vehicle"] as const, "Bad wave entry point"),
     })),
     ...(m.wind === undefined ? {} : { wind: parseWind(m.wind) }),
+    sites: list(m.sites ?? [], LIMITS.sites, "toilets and places for bodies", (o) => ({ ...place(o), use: choice(o.use, SITE_USES, "Bad place for enemies") })),
   };
 }
 

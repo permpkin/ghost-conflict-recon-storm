@@ -1,3 +1,4 @@
+import { ALERT } from "./awareness";
 import { catches, COVER_LEAN, coverSpot, type CoverSolid, findFace, hasRoom, OVER_TOP, riseFor, solidsNear, STAND_TOP } from "./cover";
 import { closeForWalkers, Driver, roadsOf } from "./driver";
 import { Dive, type DiveKind } from "./dive";
@@ -5,6 +6,7 @@ import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
 import { type Difficulty, HARDNESS } from "./difficulty";
 import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } from "./grenade";
 import { HOLD, isBehind } from "./hold";
+import { type Job, JOBS } from "./jobs";
 import { type Emplacement, KIT_KINDS, KITS, lobAim, REACH } from "./kits";
 import { PRIMARIES } from "./loadout";
 import { type GameMap, hasLineOfSight, type Route, standingHeight } from "./map";
@@ -18,6 +20,7 @@ import {
   type GunRow,
   type GameEvent,
   type GrenadeRow,
+  type JobRow,
   MOODS,
   type OrderRow,
   type PlayerInfo,
@@ -171,6 +174,8 @@ interface Brain {
   /** Shot at from this way, and turned toward it until then. */
   alarmYaw: number;
   alarmUntil: number;
+  /** Was shot at since they last knew of nobody. */
+  underFire: boolean;
   /** Pistol in hand, and the earliest time to draw it again. */
   sidearm: boolean;
   nextDrawAt: number;
@@ -188,6 +193,8 @@ interface Brain {
   nextGunAt: number;
   /** Behind a gun at the last thought. */
   manning: boolean;
+  /** On an errand at the last thought. */
+  onErrand: boolean;
 }
 
 interface Skill {
@@ -251,6 +258,11 @@ const NOOK_REACH = 0.5;
 const NOOK_SEARCH = 1.5;
 /** How long to stay in cover, looking out now and then, after losing sight of the enemy. */
 const COVER_PATIENCE = 6;
+/** Placed enemies who come under fire run this far for cover, and those told of a fight elsewhere come this close by themselves. */
+const COVER_REACH = 16;
+const APPROACH = 25;
+/** They fire at where a shooter they can't see must be for this long. */
+const SUPPRESS = 4;
 const FORMATION: readonly Point[] = [
   { x: -2.6, z: 2.4 },
   { x: 2.6, z: 2.8 },
@@ -261,12 +273,17 @@ const FORMATION: readonly Point[] = [
 const headOf = (u: Unit): Vec3 => bodyPoints(u).head;
 const chestOf = (u: Unit): Vec3 => bodyPoints(u).chest;
 
+/** Enemies who fight for a place of their own wait for orders to leave cover. Waves are on the attack anyway. */
+const isPlaced = (u: Unit): boolean => u.zone !== undefined && !u.wave;
+
 /** Runs in a host player's browser and produces inputs for soldiers without a human, on the sides it is asked to run. */
 export class AiDirector {
   private readonly nav: Nav;
   private readonly brains = new Map<number, Brain>();
   private units: Unit[] = [];
   private given = new Map<number, Command>();
+  /** What the server has enemies do, by soldier. */
+  private jobs = new Map<number, Omit<Job, "until">>();
   private cars: Car[] = [];
   private posts: Post[] = [];
   /** By vehicle id, for vehicles with an enemy crew. */
@@ -339,10 +356,12 @@ export class AiDirector {
       if (shooter?.human) this.foughtAt[shooter.team] = this.now;
       const near = this.units.some((u) => u.team !== team && (distance2d(u, from) < HEARING || distance2d(u, impact) < 7));
       if (shooter && near) this.foughtAt[shooter.team === 0 ? 1 : 0] = this.now;
-      const shotAt = this.units.filter((u) => u.team !== team && distance2d(u, from) < NEARBY && passes(from, impact, u) < NEAR_MISS);
+      const shotAt = this.units.filter(
+        (u) => u.team !== team && ((distance2d(u, from) < NEARBY && passes(from, impact, u) < NEAR_MISS) || (isPlaced(u) && distance2d(u, impact) <= ALERT.nearMiss)),
+      );
       for (const u of shotAt) {
         const brain = this.brains.get(u.id);
-        if (brain) Object.assign(brain, { alarmYaw: headingTo(u, from), alarmUntil: this.now + 5 });
+        if (brain) Object.assign(brain, { alarmYaw: headingTo(u, from), alarmUntil: this.now + 5, underFire: true });
       }
       for (const u of this.units) {
         const brain = this.brains.get(u.id);
@@ -371,8 +390,10 @@ export class AiDirector {
     arms: readonly GunRow[] = [],
     players: readonly Pick<PlayerInfo, "team" | "leads">[] = [],
     smoke: readonly Puff[] = [],
+    jobs: readonly JobRow[] = [],
   ): AiInput[] {
     this.smoke = smoke;
+    this.jobs = new Map(jobs.map(([id, kind, stage, x, z, y, other]) => [id, { kind: JOBS[kind], stage, x, y: y ?? undefined, z, other }]));
     this.commanders = players;
     this.now += dt;
     this.plansLeft = 3 + Math.floor(rows.length / 16);
@@ -503,6 +524,7 @@ export class AiDirector {
         proneUntil: 0,
         alarmYaw: 0,
         alarmUntil: 0,
+        underFire: false,
         sidearm: false,
         nextDrawAt: 0,
         wobble: this.random() * 100,
@@ -514,6 +536,7 @@ export class AiDirector {
         gunBusyAt: 0,
         nextGunAt: 0,
         manning: false,
+        onErrand: false,
       };
       this.brains.set(u.id, b);
     }
@@ -536,6 +559,7 @@ export class AiDirector {
     } else if (b.lead) {
       b.lead = null;
       b.calling = false;
+      b.underFire = false;
       b.searching = null;
       b.goal = null;
       b.path = [];
@@ -552,6 +576,11 @@ export class AiDirector {
     const car = this.cars.find((c) => c.seats.includes(u.id));
     if (car) {
       b.throwing = null;
+      const job = this.jobs.get(u.id);
+      if (job?.kind === "drive" && job.other === car.id) {
+        this.spot(u, b, skill);
+        return this.driveTo(car, { ...NO_ORDER, kind: "go", x: job.x, y: job.y, z: job.z });
+      }
       return u.crew === car.id ? this.crewAboard(u, b, car) : this.rideAlong(u, b, car, skill, order);
     }
     if (u.dive !== Dive.None) {
@@ -598,6 +627,7 @@ export class AiDirector {
       return input(STILL, b.throwing!.yaw, b.throwing!.pitch, Stance.Stand, 0);
     }
     if (enemy && !quiet) return this.fight(u, b, enemy, skill, order);
+    if (b.lead && b.chase && isPlaced(u)) return this.awaitOrders(u, b, b.lead, skill);
     if (b.cover && b.lead && shields(b.cover, b.lead) && this.now - b.leadAt < COVER_PATIENCE && distance2d(u, b.cover) < 1) {
       const stale = this.now - b.leadAt > 2 && this.shouldPush(u, b, distance2d(u, b.lead), order);
       if (!stale) return this.waitInCover(u, b, b.cover, b.lead);
@@ -1222,19 +1252,25 @@ export class AiDirector {
     this.pace(u, b, d);
     const fire = this.fires(u, b, skill, aim.yaw);
 
+    if (this.isSentUp(u, b)) {
+      // Out in the open for as long as it lasts, and then into the next cover.
+      b.cover = null;
+      b.pushUntil = b.coverCheckAt = this.now + AI_INTERVAL * 1.5;
+    }
     // Someone who got round the side makes this cover useless.
     if (b.cover && !shields(b.cover, enemy)) this.dropCover(b);
     if (this.now > b.coverCheckAt) {
       b.coverCheckAt = this.now + 3 + this.random() * 3;
       b.settled = false;
-      b.cover = this.findCover(u, enemy, order.kind !== "follow" && !u.zone ? 5 : 11);
+      b.cover = this.findCover(u, enemy, isPlaced(u) ? COVER_REACH : order.kind !== "follow" && !u.zone ? 5 : 11);
       if (!b.cover) b.coverCheckAt = this.now + 1;
       if (this.shouldPush(u, b, d, order)) {
         b.pushUntil = this.now + 1.5 + this.random() * 2;
         b.cover = null;
       }
       const leaves = order.kind === "go" && distance2d(u, this.stationOf(u, b, order)) > 2;
-      if (b.cover && !leaves && distance2d(u, b.cover) > DASH_RANGE) {
+      // Placed enemies shoot while they run, unless they have to reload.
+      if (b.cover && !leaves && distance2d(u, b.cover) > DASH_RANGE && (!isPlaced(u) || u.reloading)) {
         b.dash = b.cover;
         b.dashUntil = this.now + 4;
         return this.dashOn(u, b, b.dash);
@@ -1269,11 +1305,82 @@ export class AiDirector {
   /** Long duels waste ammunition, so close in when out of effective range. */
   private shouldPush(u: Unit, b: Brain, distance: number, order: Command): boolean {
     if (this.now - b.pushUntil < 4 || distance < (PRIMARIES[u.outfit.primary].use === "precise" ? 45 : 24)) return false;
-    if (u.zone) return this.random() < (u.wave ? 0.3 + u.wave.skill * 0.4 : 0.15);
+    if (u.zone) return u.wave !== undefined && this.random() < 0.3 + u.wave.skill * 0.4;
     const leader = this.leaderOf(u, order.by);
     if (order.kind !== "follow" && (leader || this.isCommanded(u))) return false;
     if (leader && distance2d(u, leader) > 12) return false;
     return this.random() < 0.6;
+  }
+
+  /** Told to move up. Whoever is on the radio finishes the call first. */
+  private isSentUp(u: Unit, b: Brain): boolean {
+    return this.jobs.get(u.id)?.kind === "up" && !b.calling;
+  }
+
+  /**
+   * A placed enemy who knows of a player but sees nobody. They run for cover, shooting at where the shots came from,
+   * and stay there until they are sent forward or to search.
+   */
+  private awaitOrders(u: Unit, b: Brain, lead: Point, skill: Skill): Input {
+    const job = b.calling ? undefined : this.jobs.get(u.id);
+    const yaw = headingTo(u, lead);
+    if (b.leg !== "done") b.leg = null;
+    if (job?.kind === "report") return input(STILL, u.yaw, 0, Stance.Stand, 0);
+    if (job?.kind === "look" || job?.kind === "sweep") {
+      this.dropCover(b);
+      // Glance around once there.
+      if (job.stage === 1) return input(STILL, u.yaw + (u.id % 2 === 0 ? 0.15 : -0.15), 0, Stance.Stand, 0);
+      return this.advance(u, b, job, { aim: job.kind === "look" && distance2d(u, job) < 18 });
+    }
+    const age = this.now - b.leadAt;
+    const threatened = age < SUPPRESS || this.now < b.alarmUntil;
+    if (this.isSentUp(u, b)) {
+      this.dropCover(b);
+      return this.suppress(u, b, lead, skill, input(this.moveTo(u, b, lead, yaw), yaw, 0, Stance.Stand, 0));
+    }
+    const far = distance2d(u, lead) - APPROACH;
+    if (far > 0 && !b.calling && !b.underFire) {
+      this.dropCover(b);
+      return this.advance(u, b, lead, { sprint: far > 10 });
+    }
+    if (b.cover && !shields(b.cover, lead)) this.dropCover(b);
+    if (!b.cover && this.now > b.coverCheckAt) {
+      b.coverCheckAt = this.now + 1.5;
+      b.settled = false;
+      const y = lead.y ?? standingHeight(this.map, lead.x, lead.z, Infinity);
+      b.cover = this.findCover(u, { ...u, x: lead.x, y, z: lead.z, stance: Stance.Stand, lean: 0, rise: 0, knock: 0, dive: Dive.None }, COVER_REACH);
+    }
+    if (!b.cover) {
+      b.path = [];
+      b.goal = null;
+      const still = input(STILL, yaw, 0, Stance.Crouch, Button.Aim);
+      return threatened ? this.suppress(u, b, lead, skill, still) : still;
+    }
+    if (distance2d(u, b.cover) > (b.settled ? 0.8 : NOOK_REACH)) {
+      b.settled = false;
+      const run = input(this.moveTo(u, b, b.cover, yaw), yaw, 0, Stance.Stand, 0);
+      return threatened ? this.suppress(u, b, lead, skill, run) : run;
+    }
+    b.settled = true;
+    const act = this.waitInCover(u, b, b.cover, lead);
+    return threatened && !(this.now < b.duckUntil) ? this.suppress(u, b, lead, skill, act) : act;
+  }
+
+  /** Fire bursts at a place while doing `act`, as long as the bullets get somewhere and nobody is in the way. */
+  private suppress(u: Unit, b: Brain, at: Point, skill: Skill, act: Input): Input {
+    const head = headOf(u);
+    const muzzle = { ...head, y: head.y - 0.12 };
+    const d = distance2d(u, at);
+    const mark = { x: at.x, y: (at.y ?? standingHeight(this.map, at.x, at.z, Infinity)) + 1.1, z: at.z };
+    const { yaw, pitch } = aimAngles(muzzle, mark);
+    const share = Math.min(1, 9 / Math.max(d, 1));
+    const some = { x: lerp(muzzle.x, mark.x, share), y: lerp(muzzle.y, mark.y, share), z: lerp(muzzle.z, mark.z, share) };
+    const blocked = !hasLineOfSight(this.map, muzzle, some) ||
+      this.units.some((o) => o !== u && o.team === u.team && o.life === Life.Active && distance2d(o, u) < d && passes(u, at, o) < 1);
+    this.pace(u, b, d);
+    const fire = !blocked && this.now < b.burstUntil && !u.reloading && Math.abs(angleDelta(u.yaw, yaw)) < 0.12;
+    const off = Math.sin(this.now * 2.3 + b.wobble) * skill.error * 2;
+    return { ...act, yaw: yaw + off, pitch: pitch + off / 2, buttons: act.buttons | (fire ? Button.Fire : 0) };
   }
 
   /** Whether someone fighting from cover is down behind it right now. */
@@ -1458,6 +1565,15 @@ export class AiDirector {
     }
     // Stop and stare at something that might be a person.
     if (b.suspect !== null && b.notice > 0.35) return input(STILL, headingTo(u, this.units[b.suspect]), 0, Stance.Stand, 0);
+    const job = this.jobs.get(u.id);
+    if (job) return this.runErrand(u, b, job);
+    if (b.onErrand) {
+      b.onErrand = false;
+      b.goal = null;
+      b.path = [];
+      b.leg = b.leg === "done" ? "done" : null;
+      b.wanderAt = this.now + 1;
+    }
     const car = this.ownCar(u);
     if (car) return this.climbIn(u, b, car, true);
     const route = this.routeOf(u);
@@ -1472,6 +1588,31 @@ export class AiDirector {
     }
     if (b.goal && distance2d(u, b.goal) > 1) return this.advance(u, b, b.goal, { slow: !away });
     return input(STILL, b.lookYaw ?? u.yaw, 0, Stance.Stand, 0);
+  }
+
+  /** Something to do while all is quiet. The server says when each part of it is done. */
+  private runErrand(u: Unit, b: Brain, job: Omit<Job, "until">): Input {
+    b.onErrand = true;
+    const stand = (yaw: number) => input(STILL, yaw, 0, Stance.Stand, 0);
+    switch (job.kind) {
+      case "relieve":
+        return job.stage === 1 ? stand(u.yaw) : this.advance(u, b, job, { slow: true });
+      case "fetch":
+        return this.advance(u, b, job, { slow: job.stage === 1 });
+      case "drive":
+        return this.advance(u, b, job, { sprint: true });
+      case "drag": {
+        if (job.stage === 0) return this.advance(u, b, job, {});
+        // Backwards, bent over what they pull.
+        const back = headingTo(b.path[0] ?? job, u);
+        const { mx, mz } = this.moveTo(u, b, job, back);
+        return input({ mx: mx * 0.4, mz: mz * 0.4 }, back, 0, Stance.Stand, 0);
+      }
+      default:
+        b.path = [];
+        b.goal = null;
+        return stand(headingTo(u, job));
+    }
   }
 
   /** Go to where a player was last known to be, then check places around it until the server says to give up. */

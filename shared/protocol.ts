@@ -241,6 +241,11 @@ export type AlertRow = [number, number, number, number, 0 | 1 | 2, number | null
 /** Checking out a noise, looking for a player they lost or were told about, or looking right at one. */
 export const MOODS = ["curious", "hunting", "watching"] as const;
 
+/** What an enemy is busy with: [soldier, index into JOBS, stage, x, z, y on levels or null, what or who it is about or null]. */
+export type JobRow = [number, number, 0 | 1, number, number, number | null, number | null];
+/** A box enemies carry about: [id, x, y, z, soldier carrying it or null] */
+export type CargoRow = [number, number, number, number, number | null];
+
 /** [id, x, y, z] */
 export type GrenadeRow = [number, number, number, number];
 
@@ -298,6 +303,8 @@ export type GameEvent =
   | { k: "shout"; id: number }
   /** A radio call went out, or was cut off. */
   | { k: "radio"; id: number; sent: boolean }
+  /** An enemy gave up the search, and sent the others back to what they were doing. */
+  | { k: "clear"; id: number }
   | ({ k: "break" } & Break)
   /** An explosion. Its breaks follow as separate events. */
   | { k: "blast"; at: Vec3; radius: number; by: number }
@@ -328,6 +335,8 @@ export interface Snapshot {
   s: SoldierRow[];
   g: GrenadeRow[];
   a: AlertRow[];
+  j: JobRow[];
+  c: CargoRow[];
   e: GameEvent[];
   /** By vehicle id. */
   v: VehicleRow[];

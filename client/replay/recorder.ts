@@ -130,4 +130,4 @@ export class Recorder {
 }
 
 const write = (m: ReplayMessage): string => JSON.stringify(m);
-const trim = ({ tick, s, v, g, k, e }: SnapMessage): ReplayMessage => ({ t: "snap", tick, s, v, g, k, ...(e?.length ? { e } : {}) });
+const trim = ({ tick, s, v, g, k, j, c, e }: SnapMessage): ReplayMessage => ({ t: "snap", tick, s, v, g, k, j, c, ...(e?.length ? { e } : {}) });

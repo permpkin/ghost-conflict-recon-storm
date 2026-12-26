@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { ALERT } from "../shared/awareness";
 import { type GameMap, hasLineOfSight } from "../shared/map";
-import { type AlertRow, MOODS } from "../shared/protocol";
+import { type AlertRow, type JobRow, MOODS } from "../shared/protocol";
 import { eyeHeight, Life } from "../shared/soldier";
+import { wordsOf } from "./errands";
 import type { SoldierState } from "./soldier-view";
 
 /** Beyond this, in clear air, an enemy is too small to read. Fog and darkness shorten it. */
@@ -29,6 +30,7 @@ interface Sign {
   mood: HTMLElement;
   mark: HTMLElement;
   label: HTMLElement;
+  words: HTMLElement;
   call: HTMLElement;
   time: HTMLElement;
   show: Show;
@@ -36,6 +38,8 @@ interface Sign {
   /** Seconds left of "!", and since this enemy last saw a player. */
   alarm: number;
   sinceWatching: number;
+  /** Has known of a player since the sign went up. */
+  alerted: boolean;
   /** Seconds left of "Back to patrol", once they have given up. */
   calm: number;
 }
@@ -53,17 +57,21 @@ export class EnemySigns {
   }
 
   /** `alerts` is null while no round is running. */
-  update(dt: number, camera: THREE.PerspectiveCamera, alerts: readonly AlertRow[] | null, states: readonly SoldierState[]): void {
+  update(dt: number, camera: THREE.PerspectiveCamera, alerts: readonly AlertRow[] | null, states: readonly SoldierState[], jobs: readonly JobRow[] = []): void {
     if (!alerts) {
       if (this.signs.size > 0) this.reset();
       return;
     }
     const rows = new Map(alerts.map((r) => [r[0], r]));
-    for (const id of rows.keys()) if (!this.signs.has(id)) this.signs.set(id, this.add());
+    const words = new Map(jobs.flatMap((j) => (wordsOf(j) ? [[j[0], wordsOf(j)!] as const] : [])));
+    for (const id of [...rows.keys(), ...words.keys()]) if (!this.signs.has(id)) this.signs.set(id, this.add());
     for (const [id, sign] of this.signs) {
       const s = states[id];
       const row = rows.get(id);
-      sign.calm = row ? CALM_TIME : sign.calm - dt;
+      sign.alerted ||= row !== undefined;
+      const said = words.get(id) ?? "";
+      sign.calm = row || said ? CALM_TIME : sign.calm - dt;
+      if (sign.words.textContent !== said) sign.words.textContent = said;
       if (!s || s.life !== Life.Active || sign.calm <= 0 || s.grip < 0) {
         sign.root.remove();
         this.signs.delete(id);
@@ -86,7 +94,7 @@ export class EnemySigns {
       sign.sinceWatching = 0;
     }
 
-    let show: Show = "calm";
+    let show: Show = sign.alerted ? "calm" : "none";
     if (row && sign.alarm > 0) show = "alarm";
     else if (mood === "watching") show = "none";
     else if (mood) show = mood;
@@ -121,13 +129,14 @@ export class EnemySigns {
     const mark = make("b", "");
     const label = make("span", "");
     const mood = make("div", "mood", mark, label);
+    const words = make("div", "words");
     const time = make("b", "");
     const call = make("div", "call", time, "Radio");
-    const root = make("div", "sign", mood, call);
+    const root = make("div", "sign", words, mood, call);
     root.hidden = mood.hidden = call.hidden = true;
     this.layer.append(root);
     return {
-      root, mood, mark, label, call, time, show: "none", seenFor: 0, alarm: 0, sinceWatching: Infinity, calm: CALM_TIME,
+      root, mood, mark, label, words, call, time, alerted: false, show: "none", seenFor: 0, alarm: 0, sinceWatching: Infinity, calm: CALM_TIME,
     };
   }
 }

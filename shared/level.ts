@@ -331,7 +331,7 @@ export function parseLevel(id: string, bytes: ArrayBuffer): Level {
 /** The world that the game plays a level in, with its own contents or those of an edited version. */
 export function levelMap(level: Level, edit?: LevelEdit, { hour = level.info.hour, weather }: Partial<Pick<LevelRef, "hour" | "weather">> = {}): GameMap {
   const { info } = level;
-  const { items, guards, spawns, vehicles, routes, stands, entries } = edit ? settled(level, edit) : { ...info, items: [], vehicles: [], stands: [] };
+  const { items, guards, spawns, vehicles, routes, stands, entries, sites } = edit ? settled(level, edit) : { ...info, items: [], vehicles: [], stands: [], sites: [] };
   return {
     name: edit?.name ?? info.name,
     biome: "forest",
@@ -356,6 +356,7 @@ export function levelMap(level: Level, edit?: LevelEdit, { hour = level.info.hou
     routes,
     stands,
     entries,
+    sites,
     crates: cratesOf(items),
     lamps: lampsOf(items, ({ x, y, z }) => sameFloor(level, x, z, y!) - BURIED),
     level,
@@ -374,6 +375,7 @@ export function settled(level: Level, edit: LevelEdit): LevelEdit {
     routes: edit.routes.map((r) => ({ ...r, points: r.points.map(settle) })),
     stands: edit.stands.map(settle),
     entries: edit.entries.map(settle),
+    sites: edit.sites.map(settle),
   };
 }
 

@@ -53,7 +53,7 @@ export function toHeightmap(level: Level, pick: Pick): MapFile {
     v: 1, name: `${info.name.replace(/[^\p{L}\p{N} _.'-]/gu, "").slice(0, LIMITS.name - 7).trim()} ground`, biome: info.theme === "desert" ? "desert" : "forest", hour: info.hour, size, relief,
     heights: packSamples(Uint16Array.from(heights, (h) => Math.round(clamp((h - low) / relief, 0, 1) * WHITE))),
     ground: ground.some((v) => v > 0) ? packSamples(ground) : null,
-    water: null, items: [], zones: [], vehicles: [], routes: [], stands: [], entries: [],
+    water: null, items: [], zones: [], vehicles: [], routes: [], stands: [], entries: [], sites: [],
     guards: info.guards.filter(inside).slice(0, MAX_ENEMIES).map((g) => ({ ...spot(g), yaw: round(g.yaw) })),
     spawns: [{ ...spot(info.spawns[0]), yaw: round(info.spawns[0].yaw) }, { ...spot(info.spawns[1]), yaw: round(info.spawns[1].yaw) }],
   };

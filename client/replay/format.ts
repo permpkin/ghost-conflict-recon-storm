@@ -5,7 +5,7 @@ import type { LevelRef, Mode, OwnState, ServerMessage, SnapMessage, Team } from 
 export const REPLAY_VERSION = 1;
 
 /** What the recording leaves out only matters to someone playing. */
-export type ReplaySnap = Pick<SnapMessage, "t" | "tick" | "s" | "v"> & Partial<Pick<SnapMessage, "g" | "k" | "e">>;
+export type ReplaySnap = Pick<SnapMessage, "t" | "tick" | "s" | "v"> & Partial<Pick<SnapMessage, "g" | "k" | "j" | "c" | "e">>;
 export type ReplayMessage =
   | Extract<ServerMessage, { t: "roster" | "recruits" | "scenery" | "players" }>
   | ReplaySnap
