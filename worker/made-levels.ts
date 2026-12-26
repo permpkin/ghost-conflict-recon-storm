@@ -3,7 +3,10 @@ import { type MadeEntry, readMade } from "../shared/level-source";
 import { fail, json } from "./http";
 import type { Env } from "./index";
 
-/** Levels from the 3D level editor. Anyone could fill the storage of a deployed game with them, so it neither takes nor gives them. */
+/**
+ * Levels from the 3D level editor. They can hold shapes and light of the original Ghost Recon, which aren't ours to
+ * publish, so a deployed game neither takes nor gives them.
+ */
 
 const FOLDER = "levels/";
 const keyFor = (id: string) => `${FOLDER}${id}.bin`;

@@ -20,35 +20,33 @@ export const MODE_NAMES: Record<Mode, string> = { coop: "Co-op", waves: "Waves",
 const modeOf = (mode: Mode, difficulty?: Difficulty) =>
   mode === "versus" || !difficulty ? MODE_NAMES[mode] : `${MODE_NAMES[mode]} on ${DIFFICULTY_NAMES[difficulty].toLowerCase()}`;
 
-const TABS = ["play", "public", "history", "replays"] as const;
-type Tab = (typeof TABS)[number];
-
 export interface MenuLinks {
   notice(text: string): void;
   joinListed(room: RoomInfo): void;
-  /** The tab with replays is on show. */
+  /** The screen with replays is on show. */
   openReplays(): void;
-  /** Open a public match with the choices on the first tab. */
+  /** Open a public match with the choices under Start game. */
   openPublic(): void;
 }
 
-/** Account, public matches and history, in the panel shown outside a match. */
+/** The screens shown outside a match, with the account, public matches and history on them. */
 export class Menu {
   me: Me = { account: null, providers: [] };
   private readonly root = find("menu");
   private readonly account = find("account");
   private readonly rooms = find("rooms");
   private readonly history = find("history");
-  private tab: Tab = "play";
+  /** Which one shows, by what follows "screen-" in its id. */
+  screen = "main";
   private listed: RoomInfo[] = [];
 
   constructor(private readonly links: MenuLinks) {
-    for (const b of this.root.querySelectorAll<HTMLButtonElement>("[data-tab]")) {
-      b.addEventListener("click", () => this.show(b.dataset.tab as Tab));
-    }
+    for (const b of this.root.querySelectorAll<HTMLElement>("[data-open]")) b.addEventListener("click", () => this.show(b.dataset.open!));
+    find("menu-back").addEventListener("click", () => this.back());
+    addEventListener("keydown", (e) => this.key(e));
     find("quick").addEventListener("click", () => this.quickMatch());
     setInterval(() => {
-      if (this.tab === "public" && !this.root.hidden && !document.hidden) void this.loadRooms();
+      if (this.screen === "multiplayer" && !this.root.hidden && !document.hidden) void this.loadRooms();
     }, REFRESH_MS);
     const query = new URLSearchParams(location.search);
     const problem = query.get("signin");
@@ -64,15 +62,38 @@ export class Menu {
     this.drawAccount();
   }
 
-  private show(tab: Tab): void {
-    this.tab = tab;
-    for (const b of this.root.querySelectorAll<HTMLButtonElement>("[data-tab]")) {
-      b.setAttribute("aria-pressed", String(b.dataset.tab === tab));
-    }
-    for (const name of TABS) find(`tab-${name}`).hidden = name !== tab;
-    if (tab === "public") void this.loadRooms();
-    if (tab === "history") void this.loadHistory();
-    if (tab === "replays") this.links.openReplays();
+  // -- Screens -----------------------------------------------------------------
+
+  show(screen: string): void {
+    this.screen = screen;
+    for (const s of this.root.querySelectorAll<HTMLElement>(".screen")) s.hidden = s.id !== `screen-${screen}`;
+    const { title = "", from } = find(`screen-${screen}`).dataset;
+    find("menu-title").textContent = title;
+    find("menu-back").hidden = from === undefined;
+    if (screen === "multiplayer") void this.loadRooms();
+    if (screen === "record") void this.loadHistory();
+    if (screen === "replays") this.links.openReplays();
+  }
+
+  private back(): void {
+    const left = this.screen;
+    const { from } = find(`screen-${left}`).dataset;
+    if (from === undefined) return;
+    this.show(from);
+    this.root.querySelector<HTMLElement>(`[data-open="${left}"]`)?.focus();
+  }
+
+  /** Escape goes back. The arrows walk through a list. */
+  private key(e: KeyboardEvent): void {
+    if (this.root.hidden || e.defaultPrevented) return;
+    if (e.key === "Escape") return this.back();
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    const list = find(`screen-${this.screen}`);
+    if (!step || !list.classList.contains("list")) return;
+    e.preventDefault();
+    const entries = [...list.querySelectorAll<HTMLElement>("button, a")].filter((x) => !x.hidden);
+    const at = entries.indexOf(document.activeElement as HTMLElement);
+    entries.at(at < 0 && step < 0 ? -1 : (at + step) % entries.length)?.focus();
   }
 
   // -- Account ---------------------------------------------------------------
@@ -105,7 +126,7 @@ export class Menu {
     try {
       await call("/sign-out", { method: "POST" });
       await this.loadAccount();
-      if (this.tab === "public") this.drawRooms();
+      if (this.screen === "multiplayer") this.drawRooms();
     } catch (error) {
       this.links.notice(problemOf(error));
     }

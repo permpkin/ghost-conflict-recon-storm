@@ -109,38 +109,80 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 #replay select { padding: 6px 8px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); }
 #replay small { flex: 1 1 260px; font-size: 13px; color: var(--glow); }
 
+/* Laid out like the original's screens, which were 640 by 480 and are scaled to this window: one step is `--u`. */
 #menu {
-  position: fixed; inset: 0 auto 0 0; width: min(400px, 100%); overflow: auto; padding: 36px 32px;
-  background: rgb(8 14 19 / 0.88); display: flex; flex-direction: column; gap: 16px; font-size: 16px;
+  --u: max(1.25px, min(100vh / 480, 100vw / 640));
+  --plate: rgb(255 255 255 / 0.13);
+  --edge: rgb(255 255 255 / 0.34);
+  position: fixed; inset: 0; overflow: auto; display: flex; flex-direction: column; gap: calc(6 * var(--u));
+  padding: calc(14 * var(--u)) calc(18 * var(--u)) calc(12 * var(--u));
+  background: linear-gradient(90deg, rgb(0 0 0 / 0.6), transparent 60%), linear-gradient(0deg, rgb(0 0 0 / 0.5), transparent 22%);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.75); color: #eceeea; font-size: clamp(13px, calc(7.4 * var(--u)), 20px);
 }
-#menu h1 { margin: 0 0 8px; font-size: 34px; line-height: 1; font-weight: 600; }
-#menu small { display: block; margin-top: 6px; font-size: 18px; font-weight: 400; color: var(--warn); }
-#menu fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
-#menu legend { padding: 0; margin-bottom: 6px; color: var(--glow); }
-#menu a { color: var(--glow); }
-#menu select, #menu input:not([type="radio"], [type="checkbox"]) { display: block; width: 100%; margin-top: 6px; padding: 10px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); }
+/* The picture of the map, washed out so that the menu stands out from it. */
+body:has(#menu:not([hidden])) #view { filter: saturate(0.4) brightness(var(--bright, 0.8)) contrast(1.08); }
+#menu header { display: flex; justify-content: space-between; align-items: flex-start; }
+#menu h1, #menu h2, #menu h3 { margin: 0; font-weight: 600; text-transform: uppercase; }
+#menu h1 { font-size: calc(19 * var(--u)); line-height: 1; letter-spacing: 0.06em; }
+#menu h1 small { display: block; margin-top: 0.35em; font-size: 0.5em; font-weight: 400; letter-spacing: 0.42em; color: #c3c8bd; }
+#menu h2 { font-size: calc(12 * var(--u)); letter-spacing: 0.08em; text-align: right; }
+#menu h3 { margin: calc(-6 * var(--u)) calc(-6 * var(--u)) 0; padding: calc(3 * var(--u)) calc(6 * var(--u)); font-size: 1em; letter-spacing: 0.08em; background: var(--edge); }
+#menu h3 label { display: block; }
+#menu p { margin: 0; }
+#menu :is(button, a) {
+  display: block; padding: 0 calc(6 * var(--u)); min-height: calc(15 * var(--u)); line-height: calc(15 * var(--u)); font: inherit; line-height: calc(15 * var(--u));
+  color: inherit; text-align: left; text-decoration: none; text-transform: uppercase; letter-spacing: 0.06em; background: var(--plate); border: 0; border-left: 2px solid var(--edge);
+}
+#menu :is(button, a):hover:not(:disabled), #menu .list :is(button, a):focus-visible { color: #11130f; background: #dfe3d8; border-color: #fff; text-shadow: none; }
+#menu .list { width: calc(209 * var(--u)); display: grid; gap: calc(8 * var(--u)); margin-block: auto calc(10 * var(--u)); }
+#menu .boxes { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, 1fr); align-items: start; gap: calc(6 * var(--u)); }
+#menu .box {
+  display: flex; flex-direction: column; gap: calc(7 * var(--u)); max-height: 100%; min-width: 0; overflow: auto; padding: calc(6 * var(--u));
+  background: rgb(10 12 10 / 0.6); border: 1px solid var(--edge);
+}
+#menu .box.wide { grid-column: span 2; }
+#menu .box:has(#map) { height: 100%; }
+#menu .accept { grid-column: 3; justify-self: end; width: calc(160 * var(--u)); font-weight: 600; background: rgb(255 255 255 / 0.28); }
+#menu footer { display: flex; justify-content: space-between; align-items: center; gap: calc(12 * var(--u)); min-height: calc(15 * var(--u)); }
+#menu-back { width: calc(160 * var(--u)); }
+#menu-map { margin-left: auto; color: #c3c8bd; }
+#menu fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: calc(2 * var(--u)); }
+#menu legend, #menu .box > label { padding: 0; color: #c3c8bd; }
+#menu legend { margin-bottom: calc(2 * var(--u)); }
+#menu small { display: block; font-size: 0.86em; color: #c3c8bd; }
+#menu .pick { position: relative; display: block; color: #eceeea; cursor: pointer; }
+#menu .pick input { position: absolute; opacity: 0; }
+#menu .pick span { display: block; padding: calc(2 * var(--u)) calc(6 * var(--u)); background: var(--plate); border-left: 2px solid transparent; }
+#menu .pick:hover input:enabled + span { border-color: #fff; }
+#menu .pick :checked + span, #menu .pick :checked + span small { color: #11130f; }
+#menu .pick :checked + span { background: #cfd4c6; text-shadow: none; }
+#menu .pick :disabled + span { opacity: 0.45; }
+#menu .pick [type="checkbox"] + span::after { content: "Off"; float: right; }
+#menu .pick [type="checkbox"]:checked + span::after { content: "On"; }
+#menu .pick :focus-visible + span { outline: 2px solid #fff; outline-offset: 1px; }
+#menu :is(select, input:not([type="radio"], [type="checkbox"])) {
+  display: block; width: 100%; margin-top: calc(2 * var(--u)); padding: calc(3 * var(--u)) calc(5 * var(--u)); font: inherit; color: #eceeea; background: #1b1e1a; border: 1px solid var(--edge);
+}
+#menu #map { flex: 1; min-height: 9em; margin: 0; padding: 0; background: transparent; border: 0; }
+#menu #map option { padding: calc(2 * var(--u)) calc(6 * var(--u)); }
+#menu #map option:checked { color: #11130f; background: #cfd4c6 linear-gradient(#cfd4c6, #cfd4c6); }
+#menu #map optgroup { color: #c3c8bd; }
 #menu #room { text-transform: uppercase; }
+#menu .hint { color: #c3c8bd; }
+#menu .quiet { align-self: start; min-height: 0; padding: 0; background: none; border: 0; text-decoration: underline; text-transform: none; }
 button { padding: 7px 12px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--glow); }
 button:disabled { opacity: 0.45; cursor: default; }
 button.primary { padding: 12px; font-weight: 600; color: #14110c; background: var(--warn); border-color: var(--warn); }
-#menu [type="submit"] { position: sticky; bottom: -20px; }
-button.quiet { align-self: start; padding: 0; font-size: 14px; background: none; border: 0; text-decoration: underline; }
 button[aria-pressed="true"] { border-color: var(--warn); color: var(--warn); }
 p.row { margin: 0; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-#account { font-size: 14px; color: var(--glow); }
-#tabs { gap: 4px; }
-#tabs button { flex: 1 1 auto; padding-inline: 5px; font-size: 14px; white-space: nowrap; }
-.tab { display: flex; flex-direction: column; gap: 16px; }
-#public-note { margin: 0; }
+#menu .match summary { cursor: pointer; }
+#account { display: grid; gap: calc(3 * var(--u)); }
 .room { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid rgb(111 151 173 / 0.45); }
 .room strong { overflow-wrap: anywhere; }
 .match { padding: 10px 0; border-top: 1px solid rgb(111 151 173 / 0.45); }
-#menu summary { cursor: pointer; }
 .match .row { margin-top: 8px; }
-.match .row button { padding: 4px 10px; font-size: 14px; }
-#menu .room small, #menu .match small { margin-top: 2px; font-size: 14px; color: var(--glow); }
 
 #plan {
   position: fixed; inset: 44px 16px 110px; display: grid; grid-template-columns: 1fr 270px;
@@ -215,15 +257,19 @@ body:has(#plan:not([hidden])) :is(#orders, #weapon, #tags, #signs, #prompt, #ban
 .tally button { padding: 3px 8px; font-size: 13px; }
 
 :is(#menu, #board, #plan, #gear, #replay) :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
-#notice { margin: 0; color: #f0a48f; }
+#notice { color: #ffb3a0; }
 #notice:empty { display: none; }
-#menu dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }
-#menu dt { color: var(--glow); }
+#menu dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+#menu dt { color: #c3c8bd; }
 #menu dd { margin: 0; }
 @media (max-width: 1100px) {
   .card { width: 88px; }
 }
 @media (max-width: 760px) {
+  #menu .boxes { display: flex; flex-direction: column; align-items: stretch; flex: none; margin-bottom: auto; }
+  #menu .box { max-height: none; flex: none; }
+  #menu .box:has(#map) { height: 16em; }
+  #menu .accept { align-self: end; }
   .card { width: 64px; }
   .card .role, #weapon-name, #stowed, #stance, #grenades { display: none; }
   #weapon { width: 110px; }

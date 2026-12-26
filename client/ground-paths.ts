@@ -6,6 +6,7 @@ import { type Nav, navFor, type Point, type Waypoint } from "../shared/nav";
 import { roomFor, type VehicleKind } from "../shared/vehicle";
 import type { Area } from "../shared/scenery";
 import { VAULT_TOP } from "../shared/vault";
+import { drawnRatio } from "./resolution";
 
 /** Seconds a route is kept while its end stays put: the stretch under way, and those after it. */
 const REPLAN = { now: 0.8, later: 5 };
@@ -93,7 +94,8 @@ export class GroundPaths {
     this.cars = cars;
     this.guns = guns;
     this.drift.value = ((this.now * DRIFT) / DASH) % 1;
-    this.pixels.value = innerHeight;
+    // At a coarse resolution, count the pixels that are drawn, so that no line gets thinner than one.
+    this.pixels.value = innerHeight * Math.min(1, drawnRatio());
   }
 
   /** Show the way through all of `stops`, in order. */

@@ -2,7 +2,7 @@ import { isLevelId, isMadeId, type Level, parseLevel } from "../shared/level";
 import type { Env } from "./index";
 import { loadMade } from "./made-levels";
 
-/** A level that was converted, or one made on this computer. */
+/** A level that was converted or made on this computer. Deployed games have none. */
 export async function loadLevel(env: Env, id: string): Promise<Level | null> {
   if (!isLevelId(id)) return null;
   if (isMadeId(id)) return loadMade(env, id);

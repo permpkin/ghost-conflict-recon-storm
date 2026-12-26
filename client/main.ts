@@ -10,7 +10,7 @@ import { type GameMap, raycastWorld, terrainHeight } from "../shared/map";
 import { buildMap, isTooMuch, TOO_MUCH } from "../shared/map-build";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
 import { gunIn, type Outfit, STANDARD } from "../shared/loadout";
-import { aimDirection, angleDelta, damp, pointAlong } from "../shared/math";
+import { aimDirection, angleDelta, clamp, damp, pointAlong } from "../shared/math";
 import {
   type GameEvent,
   type GrenadeRow,
@@ -56,6 +56,7 @@ import { Gear } from "./gear";
 import { Gore, goreIsOn, setGore } from "./gore";
 import { GrenadeView } from "./grenades";
 import { Hud } from "./hud";
+import { make } from "./dom";
 import { DrivePredictor, quat } from "./driving";
 import { Menu } from "./menu";
 import type { MatchFeed } from "./feed";
@@ -74,16 +75,18 @@ import { ALERT } from "../shared/awareness";
 import { surfaceAt } from "../shared/surface";
 import { footNoise, isHidden, lightAt, STEALTH, visibility } from "../shared/stealth";
 import { EnemySigns } from "./enemy-signs";
-import { AT_HOME, CONVERTED } from "./local-files";
+import { AT_HOME } from "./local-files";
 import { type LevelFiles, loadLevel } from "./level-view";
 import { fetchMap, fillMapMenu, reportMap } from "./maps";
 import { loadMotions } from "./motion";
 import { dressFor, loadOriginals } from "./originals";
+import { chooseLines, chosenLines, describe, drawnRatio, RESOLUTIONS } from "./resolution";
 import { buildScene, disposeScene, moveSun } from "./scene";
 import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
 import { Sound } from "./sound";
 import { WAVES } from "../shared/waves";
+import { findVantage } from "./vantage";
 import { type CarState, VehicleView } from "./vehicle-view";
 import type { Zones } from "./zones";
 
@@ -103,17 +106,10 @@ const notice = document.querySelector<HTMLElement>("#notice")!;
 
 const camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.08, 900);
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
 
 // Before anything can react to input or draw.
-if (CONVERTED) {
-  menu.inert = true;
-  notice.textContent = "Loading models…";
-  await Promise.all([loadOriginals(), loadMotions()]);
-  notice.textContent = "";
-  menu.inert = false;
-}
+if (AT_HOME) await Promise.all([loadOriginals(), loadMotions()]);
 
 const hud = new Hud();
 const sound = new Sound();
@@ -279,6 +275,11 @@ let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gore
 
 planner.opened(map);
 
+/** Where the picture of the map behind the menu is taken from. */
+let vantage = findVantage(map);
+/** Whether that picture is on the canvas. It is drawn once and then left alone. */
+let pictured = false;
+
 /** Get a level ready. Returns a function that shows it. */
 async function openLevel(id: string, edit?: LevelEdit, stamp?: number): Promise<() => void> {
   const files = await loadLevel(id);
@@ -295,6 +296,8 @@ function changeMap(next: GameMap, files?: LevelFiles): void {
   disposeScene(scene);
   ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gore, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next, files));
   planner.opened(map);
+  vantage = findVantage(map);
+  pictured = false;
 }
 
 // -- Network events ------------------------------------------------------------
@@ -635,7 +638,7 @@ const sightLine = (body: Body) => ({
   dir: aimDirection(controls.yaw, controls.pitch),
 });
 
-/** Slow orbit for the menu and for players waiting on a revive. */
+/** Slow orbit for players waiting on a revive. */
 function orbitCamera(x: number, y: number, z: number, now: number): void {
   const a = now / 9000;
   const from = { x, y: y + 1, z };
@@ -647,11 +650,52 @@ function orbitCamera(x: number, y: number, z: number, now: number): void {
   cam.fov = BASE_FOV;
 }
 
+function placeVantageCamera(): void {
+  camera.position.set(vantage.x, vantage.y, vantage.z);
+  camera.rotation.set(vantage.pitch, vantage.yaw, 0, "YXZ");
+  cam.fov = BASE_FOV;
+}
+
+/** How bright the picture behind the menu is on average, from 0 to 1, whether it shows noon or night. */
+const PICTURE_LIGHT = 0.27;
+
+/** Only right after drawing, while the canvas still has its pixels. */
+function brightnessOf(picture: HTMLCanvasElement): number {
+  const small = make("canvas", "");
+  [small.width, small.height] = [32, 18];
+  const g = small.getContext("2d")!;
+  g.drawImage(picture, 0, 0, 32, 18);
+  const { data } = g.getImageData(0, 0, 32, 18);
+  let sum = 0;
+  for (let i = 0; i < data.length; i += 4) sum += data[i] * 0.2126 + data[i + 1] * 0.7152 + data[i + 2] * 0.0722;
+  return Math.max(0.01, sum / (data.length / 4) / 255);
+}
+
+function drawPicture(): void {
+  pictured = true;
+  placeVantageCamera();
+  camera.fov = cam.fov;
+  camera.updateProjectionMatrix();
+  // Shadows only reach so far. They belong in the middle of the picture.
+  const { x, y, z } = pointAlong(vantage, aimDirection(vantage.yaw, 0), 18);
+  moveSun(sun, x, y - 3, z);
+  sceneryView.update(0, [], []);
+  arsenal.update(0, null, camera, 0);
+  hideFarAway();
+  renderer.render(scene, camera);
+  canvas.style.setProperty("--bright", String(clamp(PICTURE_LIGHT / brightnessOf(canvas), 0.6, 2.4)));
+}
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   const dt = Math.min((now - lastFrame) / 1000, 0.25);
   lastFrame = now;
   if (replay) return replayFrame(replay, dt, now);
+  if (!net) {
+    if (gear.open) gear.draw(renderer, dt);
+    else if (!pictured) drawPicture();
+    return;
+  }
   owed = Math.min(owed + dt, DT * 6);
   while (owed >= DT) {
     owed -= DT;
@@ -714,7 +758,8 @@ function frame(now: number): void {
   } else {
     const mate = states.find((s, i) => roster(i)?.team === myTeam() && s.life !== Life.Dead);
     const focus = mine === null ? mate : (states[mine] ?? mate);
-    orbitCamera(focus?.x ?? 0, focus?.y ?? 6, focus?.z ?? 8, now);
+    if (focus) orbitCamera(focus.x, focus.y, focus.z, now);
+    else placeVantageCamera();
   }
   if (camera.fov !== cam.fov) {
     camera.fov = cam.fov;
@@ -1176,6 +1221,8 @@ function showMenu(message: string): void {
   notice.textContent = message;
   controls.enabled = false;
   document.exitPointerLock();
+  // The match left its marks on the map, and may have been on another one.
+  void previewMap();
 }
 
 /** Address that brings a friend straight into this match, without an account. */
@@ -1272,6 +1319,7 @@ const gear: Gear = new Gear({
   closed(outfits, changed) {
     if (!net) {
       menu.hidden = false;
+      pictured = false;
       return;
     }
     if (changed) net.chooseOutfits(outfits);
@@ -1296,7 +1344,7 @@ const menuPanel = new Menu({
   openPublic: () => join({ ...chosen(), room: randomRoom(), visit: "public" }),
 });
 
-/** What the first tab says. */
+/** What Start game says. */
 function chosen(): Omit<JoinOptions, "room" | "name" | "invite" | "outfits"> {
   const data = new FormData(menu);
   const team = data.get("team");
@@ -1312,7 +1360,11 @@ function chosen(): Omit<JoinOptions, "room" | "name" | "invite" | "outfits"> {
   };
 }
 
-roomField.value = query.get("room")?.toUpperCase() ?? randomRoom();
+const linkedRoom = query.get("room");
+if (linkedRoom !== null) {
+  roomField.value = linkedRoom.toUpperCase();
+  menuPanel.show("multiplayer");
+}
 nameField.value = localStorage.getItem("name") ?? "";
 const linkedMode = MODES.find((m) => m === query.get("mode"));
 if (linkedMode) menu.querySelector<HTMLInputElement>(`[name="mode"][value="${linkedMode}"]`)!.checked = true;
@@ -1320,6 +1372,18 @@ if (linkedMode) menu.querySelector<HTMLInputElement>(`[name="mode"][value="${lin
 const goreField = document.querySelector<HTMLInputElement>("#gore")!;
 goreField.checked = goreIsOn();
 goreField.addEventListener("change", () => setGore(goreField.checked));
+
+document.getElementById("resolutions")!.replaceChildren(
+  ...RESOLUTIONS.map((lines) => {
+    const pick = make("input", "");
+    Object.assign(pick, { type: "radio", name: "lines", value: String(lines), checked: lines === chosenLines() });
+    pick.addEventListener("change", () => {
+      chooseLines(lines);
+      resize();
+    });
+    return make("label", "pick", pick, make("span", ""));
+  }),
+);
 
 const linkedDifficulty = difficultyOf(query.get("difficulty"));
 difficultyField.replaceChildren(
@@ -1367,13 +1431,19 @@ document.getElementById("level-editor")!.hidden = !AT_HOME;
 fillMapMenu(mapField, linkedMap).then((maps) => {
   savedMaps = maps;
   showReport();
+  if (!shown() && mapField.value !== firstMap) void previewMap();
 }, (error: unknown) => {
   console.error("Couldn't list saved maps", error);
   notice.textContent = "Saved maps couldn't be loaded. The built-in maps still work.";
 });
-/** Show the chosen map behind the menu. */
+const mapNote = document.querySelector<HTMLElement>("#menu-map")!;
+mapNote.textContent = mapField.selectedOptions[0]?.text ?? "";
+/** Takes a picture of the chosen map for behind the menu. */
 async function previewMap(): Promise<void> {
   const id = mapField.value;
+  const name = mapField.selectedOptions[0]?.text ?? "";
+  mapNote.textContent = `Loading ${name}`;
+  let problem = "";
   try {
     let show: () => void;
     if (isLevelId(id)) show = await openLevel(id);
@@ -1383,13 +1453,26 @@ async function previewMap(): Promise<void> {
     }
     if (!shown() && mapField.value === id) show();
   } catch (error) {
-    notice.textContent = error instanceof Error ? error.message : "That map couldn't be loaded";
+    problem = error instanceof Error ? error.message : "That map couldn't be loaded";
   }
+  if (shown() || mapField.value !== id) return;
+  mapNote.textContent = name;
+  // Why the match ended matters more.
+  notice.textContent ||= problem;
 }
-mapField.addEventListener("change", () => void previewMap());
+let previewing = 0;
+mapField.addEventListener("change", () => {
+  notice.textContent = "";
+  // Levels take a while to load, so wait until the choice settles.
+  clearTimeout(previewing);
+  previewing = window.setTimeout(() => void previewMap(), 250);
+});
 
 menu.addEventListener("submit", (e) => {
   e.preventDefault();
+  // Enter in a field elsewhere means nothing.
+  if (menuPanel.screen === "start") return join({ ...chosen(), room: randomRoom() });
+  if (menuPanel.screen !== "multiplayer") return;
   const room = roomField.value.trim().toUpperCase();
   if (!isRoomCode(room)) {
     notice.textContent = "Room codes are 4 to 12 letters or numbers.";
@@ -1399,11 +1482,16 @@ menu.addEventListener("submit", (e) => {
 });
 
 function resize(): void {
+  renderer.setPixelRatio(drawnRatio());
   renderer.setSize(innerWidth, innerHeight, false);
+  // Changing the size wipes the canvas.
+  pictured = false;
+  document.querySelectorAll("#resolutions span").forEach((label, i) => (label.textContent = describe(RESOLUTIONS[i])));
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
 }
 addEventListener("resize", resize);
+canvas.addEventListener("webglcontextrestored", () => (pictured = false));
 resize();
 requestAnimationFrame(frame);
 

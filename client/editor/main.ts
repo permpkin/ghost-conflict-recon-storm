@@ -1,4 +1,4 @@
-import { CONVERTED, fetchLevel, listLevels } from "../local-files";
+import { AT_HOME, fetchLevel, listLevels } from "../local-files";
 import {
   isFoliage, ITEM_KINDS, type ItemKind, ITEMS, type ItemSpec, type MapItem, usualItem,
 } from "../../shared/items";
@@ -917,7 +917,7 @@ async function show3d(at?: { x: number; y?: number; z: number }): Promise<void> 
   try {
     if (!viewer) {
       const { Viewer } = await import("./viewer");
-      if (CONVERTED) await (await import("../originals")).loadOriginals();
+      if (AT_HOME) await (await import("../originals")).loadOriginals();
       viewer = new Viewer(find("scene"));
     }
     const files = isLevelEdit(file) ? await (await import("../level-view")).loadLevel(file.level) : undefined;

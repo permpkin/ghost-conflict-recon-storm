@@ -104,89 +104,143 @@
       </p>
     </section>
     <form id="menu">
-      <h1>Ghost Conflict<small>Recon Storm</small></h1>
-      <p id="account" class="row"></p>
-      <label>Name <input id="name" maxlength="16" autocomplete="nickname" /></label>
-      <div id="tabs" class="row">
-        <button type="button" data-tab="play" aria-pressed="true">Play</button>
-        <button type="button" data-tab="public" aria-pressed="false">Public matches</button>
-        <button type="button" data-tab="history" aria-pressed="false">History</button>
-        <button type="button" data-tab="replays" aria-pressed="false">Replays</button>
-      </div>
+      <header>
+        <h1>Ghost Conflict<small>Recon Storm</small></h1>
+        <h2 id="menu-title"></h2>
+      </header>
       <p id="notice" role="alert"></p>
-      <div id="tab-play" class="tab">
-        <fieldset>
-          <legend>Mode</legend>
-          <label><input type="radio" name="mode" value="coop" checked /> Co-op, clear the map of enemies</label>
-          <label><input type="radio" name="mode" value="waves" /> Waves, hold out as long as you can</label>
-          <label><input type="radio" name="mode" value="versus" /> Versus, first to 3 rounds</label>
-        </fieldset>
-        <fieldset id="sides" hidden>
-          <legend>Side</legend>
-          <label><input type="radio" name="team" value="" checked /> Whichever needs players</label>
-          <label><input type="radio" name="team" value="0" /> Alpha</label>
-          <label><input type="radio" name="team" value="1" /> Bravo</label>
-        </fieldset>
-        <button type="button" id="open-gear">Squad gear: weapons and looks</button>
-        <fieldset>
-          <legend>Squad</legend>
-          <label><input type="radio" name="squad" value="" checked /> Join the others, four to a squad</label>
-          <label><input type="radio" name="squad" value="own" /> Lead my own, with three AI</label>
-        </fieldset>
-        <fieldset>
-          <legend>Who can join</legend>
-          <label><input type="radio" name="visit" value="private" checked /> Friends with the link or room code</label>
-          <label><input type="radio" name="visit" value="public" disabled /> Anyone signed in</label>
-        </fieldset>
-        <label>Players, with AI in every free place <select id="size"></select></label>
-        <label>Difficulty of enemies <select id="difficulty"></select></label>
-        <label>Map <select id="map"></select></label>
-        <button type="button" id="report-map" class="quiet" hidden>Report this map</button>
-        <label>Room code <input id="room" maxlength="12" autocomplete="off" spellcheck="false" /></label>
-        <label><input type="checkbox" id="gore" /> Blood and gore</label>
-        <button type="submit" class="primary">Deploy</button>
-        <a href="/editor.html">Open the map editor</a>
-        <a id="level-editor" href="/level-editor.html" hidden>Open the 3D level editor (experimental)</a>
-      </div>
-      <div id="tab-public" class="tab" hidden>
-        <p id="public-note"></p>
-        <button type="button" id="quick" class="primary" disabled>Quick match</button>
-        <div id="rooms"></div>
-      </div>
-      <div id="tab-history" class="tab" hidden>
-        <div id="history"></div>
-      </div>
-      <div id="tab-replays" class="tab" hidden>
-        <button type="button" id="replay-open">Open a replay file</button>
-        <input type="file" id="replay-file" hidden />
-        <div id="replays"></div>
-      </div>
-      <details>
-      <summary>Controls</summary>
-      <dl>
-        <dt>WASD</dt><dd>move</dd>
-        <dt>Shift</dt><dd>sprint</dd>
-        <dt>Hold Alt</dt><dd>creep: slow, quiet and hard to spot</dd>
-        <dt>Mouse</dt><dd>aim, fire</dd>
-        <dt>Right mouse</dt><dd>steady aim</dd>
-        <dt>Q / E</dt><dd>lean left / right, and pick a side in cover</dd>
-        <dt>C / Z</dt><dd>crouch / prone, or roll / slide while sprinting</dd>
-        <dt>Space</dt><dd>vault over something low while moving at it. Otherwise run to the marked cover and lock on. Again to stop or let go. In cover, aim to come out. Take the wheel or pull the handbrake in a vehicle. R at the wheel of a tank or carrier moves you to its gun</dd>
-        <dt>1–4, Tab</dt><dd>switch soldier in your squad</dd>
-        <dt>F</dt><dd>send teammates where you point: to a spot, onto a mounted gun, into a vehicle or up behind an enemy to grab them. Again on a teammate's prisoner to have them killed. A teammate at the wheel drives there</dd>
-        <dt>Hold F</dt><dd>squad follow / hold</dd>
-        <dt>B, wheel click</dt><dd>after sending them, watch where you point, or take the next seat (for one chosen teammate)</dd>
-        <dt>M</dt><dd>planning map: send teammates along several waypoints, and change or remove them</dd>
-        <dt>Wheel</dt><dd>choose who gets orders</dd>
-        <dt>Hold T</dt><dd>aim a grenade, release to throw</dd>
-        <dt>G</dt><dd>revive, heal (medic), get in or out of a vehicle, open a supply crate, set up or man a gun. Behind an enemy who hasn't noticed, grab them. Then hold to choke them</dd>
-        <dt>X</dt><dd>swap between main weapon and pistol, or let a prisoner go</dd>
-        <dt>R</dt><dd>reload, or hold to pack up a gun</dd>
-        <dt>P</dt><dd>after dying or losing, leave and watch the replay</dd>
-        <dt>Hold V</dt><dd>scoreboard</dd>
-        <dt>Esc</dt><dd>choose your squad, invite link, change side, leave</dd>
-      </dl>
-      </details>
+      <nav class="screen list" id="screen-main">
+        <button type="button" data-open="start">Start game</button>
+        <button type="button" data-open="multiplayer">Multiplayer</button>
+        <button type="button" id="open-gear">Squad gear</button>
+        <button type="button" data-open="record">Service record</button>
+        <button type="button" data-open="replays">Replays</button>
+        <button type="button" data-open="editors">Map editors</button>
+        <button type="button" data-open="settings">Settings</button>
+      </nav>
+      <section class="screen boxes" id="screen-start" data-from="main" data-title="Start game" hidden>
+        <div class="box">
+          <h3><label for="map">Map</label></h3>
+          <select id="map" size="12"></select>
+          <button type="button" id="report-map" class="quiet" hidden>Report this map</button>
+        </div>
+        <div class="box">
+          <h3>Mission</h3>
+          <fieldset>
+            <legend>Mode</legend>
+            <label class="pick"><input type="radio" name="mode" value="coop" checked /><span>Co-op<small>Clear the map of enemies</small></span></label>
+            <label class="pick"><input type="radio" name="mode" value="waves" /><span>Waves<small>Hold out as long as you can</small></span></label>
+            <label class="pick"><input type="radio" name="mode" value="versus" /><span>Versus<small>First to 3 rounds</small></span></label>
+          </fieldset>
+          <label>Difficulty of enemies <select id="difficulty"></select></label>
+          <fieldset id="sides" hidden>
+            <legend>Side</legend>
+            <label class="pick"><input type="radio" name="team" value="" checked /><span>Whichever needs players</span></label>
+            <label class="pick"><input type="radio" name="team" value="0" /><span>Alpha</span></label>
+            <label class="pick"><input type="radio" name="team" value="1" /><span>Bravo</span></label>
+          </fieldset>
+          <label>Players, with AI in every free place <select id="size"></select></label>
+        </div>
+        <div class="box">
+          <h3>Squad</h3>
+          <fieldset>
+            <legend>Your place</legend>
+            <label class="pick"><input type="radio" name="squad" value="" checked /><span>Join the others<small>Four to a squad</small></span></label>
+            <label class="pick"><input type="radio" name="squad" value="own" /><span>Lead my own<small>With three AI</small></span></label>
+          </fieldset>
+          <fieldset>
+            <legend>Who can join</legend>
+            <label class="pick"><input type="radio" name="visit" value="private" checked /><span>Friends<small>With the link or room code</small></span></label>
+            <label class="pick"><input type="radio" name="visit" value="public" disabled /><span>Anyone signed in</span></label>
+          </fieldset>
+        </div>
+        <button type="submit" class="accept">Deploy</button>
+      </section>
+      <section class="screen boxes" id="screen-multiplayer" data-from="main" data-title="Multiplayer" hidden>
+        <div class="box">
+          <h3>You</h3>
+          <label>Name <input id="name" maxlength="16" autocomplete="nickname" /></label>
+          <p id="account"></p>
+          <h3>Join friends</h3>
+          <label>Room code <input id="room" maxlength="12" autocomplete="off" spellcheck="false" /></label>
+          <button type="submit">Join room</button>
+          <p class="hint">A code nobody uses yet opens a new room, with your choices under Start game.</p>
+        </div>
+        <div class="box wide">
+          <h3>Public matches</h3>
+          <p id="public-note"></p>
+          <button type="button" id="quick" disabled>Quick match</button>
+          <div id="rooms"></div>
+        </div>
+      </section>
+      <section class="screen boxes" id="screen-record" data-from="main" data-title="Service record" hidden>
+        <div class="box wide">
+          <h3>Finished matches</h3>
+          <div id="history"></div>
+        </div>
+      </section>
+      <section class="screen boxes" id="screen-replays" data-from="main" data-title="Replays" hidden>
+        <div class="box wide">
+          <h3>Kept in this browser</h3>
+          <div id="replays"></div>
+          <button type="button" id="replay-open">Open a replay file</button>
+          <input type="file" id="replay-file" hidden />
+        </div>
+      </section>
+      <nav class="screen list" id="screen-editors" data-from="main" data-title="Map editors" hidden>
+        <a href="/editor.html">Map editor</a>
+        <a id="level-editor" href="/level-editor.html" hidden>3D level editor (experimental)</a>
+      </nav>
+      <nav class="screen list" id="screen-settings" data-from="main" data-title="Settings" hidden>
+        <button type="button" data-open="video">Video</button>
+        <button type="button" data-open="game">Game</button>
+        <button type="button" data-open="controls">Controls</button>
+      </nav>
+      <section class="screen boxes" id="screen-video" data-from="settings" data-title="Video" hidden>
+        <div class="box wide">
+          <h3>Render resolution</h3>
+          <fieldset id="resolutions" aria-label="Render resolution"></fieldset>
+          <p class="hint">How finely the 3D picture is drawn before it is stretched over the screen. Text and markers stay sharp.</p>
+        </div>
+      </section>
+      <section class="screen boxes" id="screen-game" data-from="settings" data-title="Game" hidden>
+        <div class="box wide">
+          <h3>Effects</h3>
+          <label class="pick"><input type="checkbox" id="gore" /><span>Blood and gore</span></label>
+        </div>
+      </section>
+      <section class="screen boxes" id="screen-controls" data-from="settings" data-title="Controls" hidden>
+        <div class="box wide">
+          <h3>Keys and mouse</h3>
+          <dl>
+            <dt>WASD</dt><dd>move</dd>
+            <dt>Shift</dt><dd>sprint</dd>
+            <dt>Hold Alt</dt><dd>creep: slow, quiet and hard to spot</dd>
+            <dt>Mouse</dt><dd>aim, fire</dd>
+            <dt>Right mouse</dt><dd>steady aim</dd>
+            <dt>Q / E</dt><dd>lean left / right, and pick a side in cover</dd>
+            <dt>C / Z</dt><dd>crouch / prone, or roll / slide while sprinting</dd>
+            <dt>Space</dt><dd>vault over something low while moving at it. Otherwise run to the marked cover and lock on. Again to stop or let go. In cover, aim to come out. Take the wheel or pull the handbrake in a vehicle. R at the wheel of a tank or carrier moves you to its gun</dd>
+            <dt>1–4, Tab</dt><dd>switch soldier in your squad</dd>
+            <dt>F</dt><dd>send teammates where you point: to a spot, onto a mounted gun, into a vehicle or up behind an enemy to grab them. Again on a teammate's prisoner to have them killed. A teammate at the wheel drives there</dd>
+            <dt>Hold F</dt><dd>squad follow / hold</dd>
+            <dt>B, wheel click</dt><dd>after sending them, watch where you point, or take the next seat (for one chosen teammate)</dd>
+            <dt>M</dt><dd>planning map: send teammates along several waypoints, and change or remove them</dd>
+            <dt>Wheel</dt><dd>choose who gets orders</dd>
+            <dt>Hold T</dt><dd>aim a grenade, release to throw</dd>
+            <dt>G</dt><dd>revive, heal (medic), get in or out of a vehicle, open a supply crate, set up or man a gun. Behind an enemy who hasn't noticed, grab them. Then hold to choke them</dd>
+            <dt>X</dt><dd>swap between main weapon and pistol, or let a prisoner go</dd>
+            <dt>R</dt><dd>reload, or hold to pack up a gun</dd>
+            <dt>Hold V</dt><dd>scoreboard</dd>
+            <dt>P</dt><dd>after dying or losing, leave and watch the replay</dd>
+            <dt>Esc</dt><dd>choose your squad, invite link, change side, leave</dd>
+          </dl>
+        </div>
+      </section>
+      <footer>
+        <button type="button" id="menu-back" hidden>Back</button>
+        <span id="menu-map" role="status"></span>
+      </footer>
     </form>
     <script type="module" src="/client/main.ts"></script>
   </body>

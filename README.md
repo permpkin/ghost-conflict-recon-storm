@@ -35,11 +35,9 @@ If you own Ghost Recon (2001), the game can show its soldiers, weapons, animatio
 2. Run `npm run convert`. It writes to `.local/assets` and needs repeating only when the lists below change.
 3. Run `npm start` and reload the page. `npm run dev` shows them too.
 
-- **They go online with `npm run deploy`** from a computer that has them in `.local/assets`. The files belong to Ubisoft, so
-  you need its permission for that. Move `.local/assets` away first to deploy the game with its own look.
-- **Never in git:** it ignores the original folders, `.local/` and `dist/`. A build from a fresh clone has none of them.
-- **Limits:** Cloudflare takes files of up to 25 MiB, and 20,000 of them on the free plan. A first visit downloads about
-  26 MB of models, and each level adds its own files when it's opened.
+- **They stay on your computer.** The files belong to Ubisoft. Git ignores that folder and `.local/`, and only `npm start`
+  and `npm run dev` ever ask for them. `npm run build` and `npm run deploy` write `dist/`, which never contains them,
+  so the public game keeps its own look.
 - **Which ones are used** is listed in `client/model-list.ts` and `client/motion-list.ts`.
 - **Without them**, or for anything missing, everything keeps its own look. Palms do
   without Desert Siege.
@@ -62,7 +60,7 @@ each expansion under "Desert Siege" and "Island Thunder". The training ground is
 - **How they work:** other maps have one height for each spot. A level is a set of triangles (`shared/level.ts`), so there can
   be tunnels, bridges and several storeys. It comes with a list of every place to walk that can be reached from the start
   (`shared/level-walk.ts`), which the AI uses to find its way (`shared/level-nav.ts`).
-- The server reads the same files as the browser, so levels are only offered where both have them: with `npm start`, and online once deployed. `npm run dev` leaves them out.
+- The server reads the same files as the browser, so levels are only offered with `npm start`.
 - **Editing:** open a level in the map editor to change what is in it: starts, enemies, routes, wave entries, vehicles, crates
   and extra cover. The ground, buildings, trees and plants stay as they are. The plan shows the floor from above, and
   "Show up to" (or `[` and `]`) takes storeys off so you can place things inside and in tunnels.
@@ -73,7 +71,7 @@ each expansion under "Desert Siege" and "Island Thunder". The training ground is
 
 ### 3D level editor (experimental)
 
-With `npm start`, open "3D level editor" under the map menu, or `/level-editor.html`. It makes levels from scratch and edits
+With `npm start`, open "3D level editor" under "Map editors" in the menu, or `/level-editor.html`. It makes levels from scratch and edits
 copies of the converted ones, polygon by polygon. The map editor stays separate.
 
 - **Starting:** "New" offers an empty level, or a copy of a Ghost Recon level or one of your own, which stays as it is. "Open"
@@ -90,7 +88,7 @@ copies of the converted ones, polygon by polygon. The map editor stays separate.
   level unplayable. Trees, plants and people move along with the floor under them. Saved levels are in the map menu under
   "My levels".
 - **Make a heightmap** opens the level's ground in the map editor as a new map, without buildings. Heights are kept up to 60 m.
-- **They stay on your computer**, so that nobody can fill a deployed game's storage: `/api/levels` only answers under `npm start`
+- **They stay on your computer.** Edited levels hold original shapes and light, so `/api/levels` only answers under `npm start`
   and `npm run dev:server`, and `npm run build` leaves the editor out.
 - **Files:** `shared/level-source.ts` holds the polygons, `client/level-editor/mesh.ts` undo, `shape.ts` the operations and
   `import.ts` the way from a converted level. A saved level has both the polygons and the level built from them.
@@ -105,6 +103,19 @@ Each side has a **host**, the player on that side who has been there longest. Th
 their side and sends an input for each AI soldier, in the same form a player would. The server still applies
 those inputs, so a host can't fake hits or health. If a host leaves or hides their tab, another player on that
 side takes over and the round continues. While a side has no players, the other side's host runs its AI.
+
+## Menu
+
+The main menu follows the layout of the original Ghost Recon's: a list at the lower left, and screens behind it with a
+title, boxes and Back and Deploy at the bottom. Sizes are in `--u`, one step of the original's 640 by 480.
+
+- **Screens:** each is an element with class `screen` and the id `screen-<name>` in `index.html`. `data-from` names the
+  screen that Back and Esc lead to, and a button with `data-open="<name>"` opens it. `client/menu.ts` does the rest.
+- **Background:** one still picture of the chosen map, drawn once and left on the canvas, so the menu costs nothing per
+  frame. `client/vantage.ts` finds a spot in the open above the ground with something to look at. Its brightness is
+  evened out, so night maps can be made out.
+- **Render resolution:** under Settings, Video. The 3D picture is drawn with 768 lines unless changed (1024 x 768 on a
+  screen of that shape) and stretched over the window. Text and markers keep the screen's own sharpness.
 
 ## Squads
 
@@ -201,7 +212,7 @@ The squad holds out against wave after wave until everyone is down. The result i
 ## Replays
 
 Missions are recorded as they are played. When your soldier goes down, or the squad loses, P leaves the match and plays it back.
-The menu's "Replays" tab has the last ten, saves them as files, and opens such files.
+"Replays" in the menu has the last ten, saves them as files, and opens such files.
 
 - **What is kept:** every mission that ended, and those left after dying. Up to 30 minutes, counted back from the end.
 - **How it works:** a recording is what the server told this player, so a replay of a versus round only shows enemies their
@@ -306,7 +317,7 @@ draws it. Work in progress is kept in the browser until you save.
   picks what a deadly hit tears off, from numbers in the hit, so everyone sees the same limb go. `client/tear.ts` cuts the
   model there, closes the cut where the skin was one piece, and the ragdoll lets go of that joint. Only the dead lose limbs, because
   the wounded can be revived. `client/blood.ts` flies the drops and keeps at most 360 stains, which vanish with the wall
-  or ground they are on. "Blood and gore" in the menu turns it off for that browser.
+  or ground they are on. "Blood and gore" under Settings, Game turns it off for that browser.
 - **Grenades:** `shared/grenade.ts` holds the fuse, blast, throw strength and bounces. The server flies each
   grenade, and the client draws its aiming arc with the same function.
 - **Orders:** `client/orders.ts` handles them. Tapping F sends teammates to a "Go here!" marker, and holding it
