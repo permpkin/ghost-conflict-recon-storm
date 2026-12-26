@@ -1,5 +1,6 @@
 import type { Theme } from "../shared/level";
 import type { GunId, ModelId, Role } from "../shared/loadout";
+import type { Biome } from "../shared/map";
 import type { Surface } from "../shared/surface";
 import type { VehicleKind } from "../shared/vehicle";
 
@@ -119,7 +120,11 @@ export const CARDS = {
 type Crop = readonly [number, number, number, number];
 type Picked = string | readonly [string, Crop];
 /** What a wall, the ground or a thing is covered with. */
-export type Cover = "ground" | "wall" | "roof" | "metal" | "crate" | "sandbag" | "rock" | "fence" | "timber" | "concrete" | Surface;
+export type Cover =
+  | "ground" | "wall" | "brick" | "timber" | "concrete" | "slab" | "fence" | "metal" | "roof" | "tiles"
+  | "crate" | "sandbag" | "barrel" | "barrelTop" | Surface;
+/** With `metres`, the width and height the picture had on the walls of the original. Without, it is as large as ours. */
+export type CoverSource = Picked | { picture: Picked; metres: readonly [number, number] };
 
 interface Look {
   /** The game's name, and a level that only it has. */
@@ -129,7 +134,6 @@ interface Look {
   vehicles: Partial<Record<VehicleKind, VehicleSource>>;
   trees: Partial<Record<TreeModel | "palm", readonly (readonly [string, string])[]>>;
   cards: Partial<Record<keyof typeof CARDS, Picked>>;
-  covers: Partial<Record<Cover, Picked>>;
 }
 
 /** What the expansions replace, on their own levels and on desert maps. The rest stays as above. */
@@ -168,23 +172,6 @@ export const LOOKS: Record<Theme, Look> = {
     },
     // The bark for its branches is beside the bush.
     cards: { bush: ["p02_pow_shrub", [0, 0, 0.72, 1]], tuft: "p02_groundcover_refinery" },
-    covers: {
-      ground: "m07_sandy",
-      grass: "m01_badlands_ground",
-      dirt: ["m01_beach_road", [0.2, 0, 0.6, 1]],
-      mud: "m07_dirtygrit",
-      rubble: "d06_rubble",
-      sand: "mp_beach_sand",
-      rock: "m02_blasted_cliff",
-      wall: "m01_nasty_brown",
-      roof: "d06_shanty_rustyroof",
-      metal: "d06_shanty_corr_tin",
-      crate: ["m03_objects01", [0, 0.28, 0.5, 0.21]],
-      sandbag: ["d06_sandbags", [0, 0.5, 1, 0.5]],
-      fence: "m02_woodfence",
-      timber: "d06_weathered_plank",
-      concrete: "m01_gray_cement",
-    },
   },
   island: {
     from: ["Island Thunder", "c01_plantation.map"],
@@ -213,6 +200,67 @@ export const LOOKS: Record<Theme, Look> = {
     vehicles: { bmp: { file: "v_bmp", scale: 0.845 } },
     trees: {},
     cards: {},
-    covers: {},
+  },
+};
+
+/**
+ * What walls, buildings, props and the ground are covered with on each kind of map. `any` fills in the rest. The desert's
+ * are from Desert Siege, all others from the original. Its buildings are part of the ground they stand on, so there are no
+ * whole ones to place.
+ */
+export const COVERS: Record<Biome | "any", Partial<Record<Cover, CoverSource>>> = {
+  any: {
+    brick: { picture: "m04_dirty_brick", metres: [2.3, 1.6] },
+    timber: { picture: "m04_weathered_plank", metres: [1.3, 1.6] },
+    concrete: { picture: "m12_conctere_generic", metres: [2.7, 2] },
+    slab: { picture: "m12_floor_concrete_3", metres: [2.7, 2.7] },
+    fence: { picture: "m09_generic_wood", metres: [1, 1] },
+    metal: { picture: "m12_corr_metal_warehouse", metres: [2.2, 4.5] },
+    roof: { picture: "m12_storage_bldg_roof", metres: [2.4, 4] },
+    tiles: { picture: "m04_roofshingles", metres: [1.9, 1.9] },
+    crate: ["m09_woodcrate01", [0, 0.5, 0.5, 0.5]],
+    // The rest of the picture is the tops of the bags.
+    sandbag: { picture: ["m10_sandbags", [0, 0.39, 1, 0.61]], metres: [2, 1.2] },
+    barrel: ["m09_oilbarrel_01", [0, 0.01, 0.5, 0.96]],
+    barrelTop: ["m09_oilbarrel_01", [0.5, 0, 0.5, 0.5]],
+    dirt: "m01_cave_floor",
+    mud: "m09_drymud1",
+    rubble: "m08_rubble02",
+    rock: { picture: "m06_generic_rock", metres: [2.3, 2.3] },
+    tarmac: "m05_ground_road_section",
+  },
+  desert: {
+    ground: "m07_sandy",
+    grass: "m01_badlands_ground",
+    dirt: ["m01_beach_road", [0.2, 0, 0.6, 1]],
+    mud: "m07_dirtygrit",
+    rubble: "d06_rubble",
+    sand: "mp_beach_sand",
+    rock: "m02_blasted_cliff",
+    wall: "m01_nasty_brown",
+    roof: "d06_shanty_rustyroof",
+    tiles: "d06_shanty_rustyroof",
+    metal: "d06_shanty_corr_tin",
+    crate: ["m03_objects01", [0, 0.28, 0.5, 0.21]],
+    sandbag: ["d06_sandbags", [0, 0.5, 1, 0.5]],
+    fence: "m02_woodfence",
+    timber: "d06_weathered_plank",
+    concrete: "m01_gray_cement",
+  },
+  forest: {
+    wall: { picture: "m04_brick_wall2", metres: [3.5, 3] },
+  },
+  swamp: {
+    wall: { picture: "m09_shack_side_plywd", metres: [1.5, 1.5] },
+    timber: { picture: "m09_shack_side", metres: [1.9, 2.1] },
+    rock: { picture: "m09_swamp_rock", metres: [3.4, 3.4] },
+  },
+  city: {
+    ground: "m10_pavement_rainy2",
+    // One and two storeys high.
+    wall: { picture: "m10_wall2", metres: [6.1, 3.2] },
+    concrete: { picture: "m10_damaged_wall", metres: [5.4, 6.4] },
+    slab: { picture: "m10_concrete_floor", metres: [10.8, 10] },
+    tiles: { picture: "m10_shingles_brown", metres: [9.4, 8.6] },
   },
 };

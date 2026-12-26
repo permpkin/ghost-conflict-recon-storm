@@ -136,6 +136,15 @@ describe("buildings", () => {
     }
   });
 
+  it("have panes of glass and a roof, whatever their walls are made of", () => {
+    for (const kind of ITEM_KINDS.filter(isBuilding)) {
+      const { boxes } = buildMap(plain({ items: [usualItem(kind, 0, 0)] }));
+      expect(boxes.filter((b) => b.kind === "glass").map((b) => b.look)).not.toHaveLength(0);
+      expect(boxes.every((b) => b.kind !== "glass" || b.look === undefined)).toBe(true);
+      expect(boxes.every((b) => b.kind !== "roof" || b.look !== "timber")).toBe(true);
+    }
+  });
+
   it("have a doorway on the side they are turned to", () => {
     for (const kind of ["house", "block"] as const) {
       for (const turn of [0, 1, 2, 3] as const) {

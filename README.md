@@ -28,7 +28,7 @@ terminals and open http://localhost:5173.
 
 ## Original Ghost Recon models
 
-If you own Ghost Recon (2001), the game can show its soldiers, weapons, animations, vehicles, trees and grass, and you can play its levels.
+If you own Ghost Recon (2001), the game can show its soldiers, weapons, animations, vehicles, trees, grass, walls and props, and you can play its levels.
 
 1. Copy the game's `Data` and `Mods` folders into `TEMP_DATA_AND_MODS`, next to this file. If the expansions Desert Siege
    and Island Thunder are installed, they are in `Mods` as `Mp1` and `Mp2`, and are converted too.
@@ -45,6 +45,10 @@ If you own Ghost Recon (2001), the game can show its soldiers, weapons, animatio
   without Desert Siege.
 - **Looks:** desert maps and Desert Siege levels use the soldiers, weapons, truck, T-72, plants and surfaces of Desert Siege. Island Thunder
   levels use its soldiers, weapons and BMP. `LOOKS` in `client/model-list.ts` lists what they replace.
+- **Walls, buildings, props, roads and painted ground** on every map, and in the editor's 3D view, wear the original's textures at their original size:
+  `COVERS` in `client/model-list.ts` lists them for each landscape. Their shapes, where they stop people and bullets, and
+  how they break stay the game's own, so maps play the same with and without the files. The original has no separate
+  buildings to place: they are part of the ground of each level.
 - **Vehicles** are scaled and moved to fit the game's wheels: `VEHICLE_MODELS` in `client/model-list.ts`. Only the look
   changes, never how they drive or where they can be hit.
 - `tools/ghost-recon/` reads the original formats: `.chr`, `.qob`, `.pob` and `.map` models, `.bmf` motions, `.rsb` textures,

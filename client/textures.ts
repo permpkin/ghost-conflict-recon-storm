@@ -23,9 +23,9 @@ const average = ({ data }: ImageData) => {
 };
 
 /** The original picture for this where there is one, as light as ours so that it suits our lamps. Otherwise ours. */
-function covered(name: Cover, size: number, seed: number, paint: Paint, most = 512): CanvasRenderingContext2D {
+function covered(name: Cover, size: number, seed: number, paint: Paint, { most = 512, biome }: { most?: number; biome?: Biome } = {}): CanvasRenderingContext2D {
   const own = painted(size, seed, paint);
-  const picture = originalCover(name);
+  const picture = originalCover(name, biome)?.picture;
   if (!picture) return own;
   return painted(Math.min(most, Math.max(picture.width, picture.height)), 0, (g, s) => {
     // Bitmaps are upside down, the way models want them.
@@ -40,7 +40,7 @@ function covered(name: Cover, size: number, seed: number, paint: Paint, most = 5
 }
 
 const texture = (size: number, seed: number, paint: Paint, repeat = 1) => tiled(painted(size, seed, paint), repeat);
-const cover = (name: Cover, size: number, seed: number, paint: Paint) => tiled(covered(name, size, seed, paint));
+const cover = (name: Cover, size: number, seed: number, paint: Paint, biome?: Biome) => tiled(covered(name, size, seed, paint, { biome }));
 
 function tiled(g: CanvasRenderingContext2D, repeat = 1): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(g.canvas);
@@ -96,7 +96,7 @@ export const groundTexture = (biome: Biome) =>
     // Cracked earth, roots or broken paving.
     crackle(46, cracks)(g, s, r);
     speckle(g, s, r, 34);
-  });
+  }, biome);
 
 /** Thin wandering lines. */
 const crackle = (count: number, colour: string): Paint => (g, s, r) => {
@@ -193,7 +193,7 @@ export function coatTextures(): THREE.DataArrayTexture {
   const size = 256;
   const data = new Uint8Array(size * size * 4 * SURFACES.length);
   SURFACES.forEach((s, i) => {
-    const { data: layer } = covered(s, size, 90 + i, COATS[s], size).getImageData(0, 0, size, size);
+    const { data: layer } = covered(s, size, 90 + i, COATS[s], { most: size }).getImageData(0, 0, size, size);
     // Alpha says how far a spot stands out, so stones poke through at the edge of another surface.
     for (let p = 0; p < layer.length; p += 4) layer[p + 3] = lerp(40, 255, (layer[p] + layer[p + 1] + layer[p + 2]) / 765);
     data.set(layer, i * layer.length);
@@ -210,18 +210,21 @@ export function coatTextures(): THREE.DataArrayTexture {
 }
 
 /** Runs along the strip, with a worn centre line. */
-export const roadTexture = () =>
-  texture(128, 61, (g, s, r) => {
+export function roadTexture(): THREE.Texture {
+  const g = covered("tarmac", 128, 61, (g, s, r) => {
     g.fillStyle = "#454546";
     g.fillRect(0, 0, s, s);
     for (let i = 0; i < 26; i++) {
       g.fillStyle = r() < 0.5 ? "rgb(30 30 32 / 0.3)" : "rgb(96 94 90 / 0.22)";
       blob(g, s, r() * s, r() * s, 5 + r() * 16, 4 + r() * 18, r() * 3);
     }
-    g.fillStyle = "rgb(178 170 140 / 0.6)";
-    g.fillRect(s / 2 - 2, 0, 4, s * 0.55);
     speckle(g, s, r, 30);
   });
+  const { width: s } = g.canvas;
+  g.fillStyle = "rgb(178 170 140 / 0.6)";
+  g.fillRect(s * 0.485, 0, s * 0.03, s * 0.55);
+  return tiled(g);
+}
 
 /** Faint streaks on water, tinted by its material. */
 export const rippleTexture = (repeat: number) =>
@@ -240,8 +243,8 @@ export const rippleTexture = (repeat: number) =>
   );
 
 /** Stained panels with joints. */
-export const concreteTexture = () =>
-  cover("concrete", 128, 67, (g, s, r) => {
+export const concreteTexture = (part: "concrete" | "slab" = "concrete") =>
+  cover(part, 128, 67, (g, s, r) => {
     g.fillStyle = "#85827a";
     g.fillRect(0, 0, s, s);
     for (let i = 0; i < 26; i++) {
@@ -284,7 +287,7 @@ export const wallTexture = () =>
     speckle(g, s, r, 26);
   });
 
-export const metalTexture = (part: "metal" | "roof" = "metal") =>
+export const metalTexture = (part: "metal" | "roof" | "tiles" = "metal") =>
   cover(part, 128, 13, (g, s, r) => {
     for (let x = 0; x < s; x += 8) {
       g.fillStyle = "#6b716c";
@@ -377,7 +380,7 @@ export const rockTexture = (biome: Biome) =>
       blob(g, s, r() * s, r() * s, 8 + r() * 24, 1.5 + r() * 5, 0.2 + r() * 0.3);
     }
     speckle(g, s, r, 34);
-  });
+  }, biome);
 
 export const barkTexture = () =>
   texture(64, 29, (g, s, r) => {
@@ -389,7 +392,7 @@ export const barkTexture = () =>
   });
 
 export const brickTexture = () =>
-  texture(128, 43, (g, s, r) => {
+  cover("brick", 128, 43, (g, s, r) => {
     g.fillStyle = "#a08a6c";
     g.fillRect(0, 0, s, s);
     for (let row = 0; row < 8; row++) {
@@ -416,8 +419,8 @@ export const plankTexture = () =>
     speckle(g, s, r, 24);
   });
 
-export const barrelTexture = () =>
-  texture(64, 53, (g, s, r) => {
+export const barrelTexture = (part: "barrel" | "barrelTop" = "barrel") =>
+  cover(part, 64, 53, (g, s, r) => {
     g.fillStyle = "#8c2f1e";
     g.fillRect(0, 0, s, s);
     g.fillStyle = "#5c1d12";

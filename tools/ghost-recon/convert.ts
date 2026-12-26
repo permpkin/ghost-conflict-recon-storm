@@ -1,7 +1,7 @@
 /** Turns files from your own copy of Ghost Recon (2001) into ones this game can load. See README.md. */
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { CARDS, LOOKS, SOLDIERS, TREES, VEHICLE_MODELS, WEAPONS } from "../../client/model-list.ts";
+import { CARDS, COVERS, LOOKS, SOLDIERS, TREES, VEHICLE_MODELS, WEAPONS } from "../../client/model-list.ts";
 import { MOTION_NAMES } from "../../client/motion-list.ts";
 import { type Character, parseCharacter, parseModel, parseVehicle, type Shape } from "./model.ts";
 import { packLevel, type Theme } from "../../shared/level.ts";
@@ -137,6 +137,10 @@ await save("vehicles.glb", packShapes(await loadVehicles(VEHICLE_MODELS), pictur
 await save("trees.glb", packShapes(await loadTrees(TREES), picture));
 for (const [name, file] of Object.entries(CARDS)) await save(`${name}.png`, toPng(bleach(trim(await loadPicture(file)))));
 
+/** A picture, or the part of it that was chosen. */
+const part = async (from: string | readonly [string, Parameters<typeof crop>[1]], near?: string) =>
+  typeof from === "string" ? loadPicture(from, near) : crop(await loadPicture(from[0], near), from[1]);
+
 for (const [theme, look] of Object.entries(LOOKS)) {
   const [game, level] = look.from;
   const near = library.find(level);
@@ -145,15 +149,24 @@ for (const [theme, look] of Object.entries(LOOKS)) {
     continue;
   }
   pictures.clear();
-  await mkdir(path.join(target, theme, "covers"), { recursive: true });
-  const part = async (from: string | readonly [string, Parameters<typeof crop>[1]]) =>
-    typeof from === "string" ? loadPicture(from, near) : crop(await loadPicture(from[0], near), from[1]);
+  await mkdir(path.join(target, theme), { recursive: true });
   await save(`${theme}/soldiers.glb`, packCharacters(await loadCharacters(look.soldiers, near), picture));
   await save(`${theme}/weapons.glb`, packShapes(await loadWeapons(Object.entries(look.weapons), near), picture));
   await save(`${theme}/vehicles.glb`, packShapes(await loadVehicles(look.vehicles, near), picture, VEHICLE));
   if (Object.keys(look.trees).length > 0) await save(`${theme}/trees.glb`, packShapes(await loadTrees(look.trees, near), picture));
-  for (const [name, from] of Object.entries(look.cards)) await save(`${theme}/${name}.png`, toPng(bleach(trim(await part(from)))));
-  for (const [name, from] of Object.entries(look.covers)) await save(`${theme}/covers/${name}.png`, toPng(await part(from)));
+  for (const [name, from] of Object.entries(look.cards)) await save(`${theme}/${name}.png`, toPng(bleach(trim(await part(from, near)))));
+}
+
+for (const [biome, covers] of Object.entries(COVERS)) {
+  const near = biome === "desert" ? library.find(LOOKS.desert.from[1]) : undefined;
+  if (biome === "desert" && !near) continue;
+  pictures.clear();
+  const folder = path.join(biome === "any" ? "" : biome, "covers");
+  await mkdir(path.join(target, folder), { recursive: true });
+  for (const [name, from] of Object.entries(covers)) {
+    const cover = await attempt(name, () => part(typeof from === "object" && "picture" in from ? from.picture : from, near));
+    if (cover) await save(`${folder}/${name}.png`, toPng(cover));
+  }
 }
 
 /** Missions and multiplayer levels, by how their files are named. The training ground is left out. */

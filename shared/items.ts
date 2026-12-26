@@ -160,9 +160,10 @@ function buildingBoxes(item: MapItem, base: number, kind: BoxKind, look?: Look):
   const { x: cx, z: cz, turn, h: storeys } = item;
   const { w, d } = footprint(item);
   const out: Box[] = [];
-  const add = (solid: BoxKind, x: number, z: number, bw: number, bd: number, y0: number, y1: number, l = look) =>
-    out.push({ x, y: base + (y0 + y1) / 2, z, hx: bw / 2, hy: (y1 - y0) / 2, hz: bd / 2, kind: solid, look: l });
+  const add = (solid: BoxKind, x: number, z: number, bw: number, bd: number, y0: number, y1: number, surface?: Look) =>
+    out.push({ x, y: base + (y0 + y1) / 2, z, hx: bw / 2, hy: (y1 - y0) / 2, hz: bd / 2, kind: solid, look: surface, foot: base });
 
+  const cover = kind === "wall" ? "tiles" : undefined;
   const small = storeys === 1 && Math.max(w, d) < 10;
   for (const side of ["n", "s", "e", "w"] as const) {
     const alongX = side === "n" || side === "s";
@@ -177,7 +178,7 @@ function buildingBoxes(item: MapItem, base: number, kind: BoxKind, look?: Look):
     else tallSide(put, length, side === SIDES[turn], storeys);
   }
   if (small) {
-    add("roof", cx, cz, w + 0.5, d + 0.5, 3, 3.2, undefined);
+    add("roof", cx, cz, w + 0.5, d + 0.5, 3, 3.2, cover);
     return out;
   }
 
@@ -190,10 +191,10 @@ function buildingBoxes(item: MapItem, base: number, kind: BoxKind, look?: Look):
       for (let k = 1; k <= columns[1]; k++) {
         const x = cx - inner.w / 2 + (i * inner.w) / (columns[0] + 1);
         const z = cz - inner.d / 2 + (k * inner.d) / (columns[1] + 1);
-        add(kind, x, z, 0.4, 0.4, floor, floor + STOREY - 0.2);
+        add(kind, x, z, 0.4, 0.4, floor, floor + STOREY - 0.2, look);
       }
     }
-    add("roof", cx, cz, inner.w, inner.d, floor + STOREY - 0.2, floor + STOREY, look === "concrete" ? "slab" : undefined);
+    add("roof", cx, cz, inner.w, inner.d, floor + STOREY - 0.2, floor + STOREY, look === "concrete" ? "slab" : s === storeys - 1 ? cover : undefined);
   }
   return out;
 }

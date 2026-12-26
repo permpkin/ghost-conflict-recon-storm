@@ -7,7 +7,7 @@ import type { VehicleKind } from "./vehicle";
 export type BoxKind = "wall" | "roof" | "metal" | "crate" | "sandbag" | "rock" | "trunk" | "brick" | "fence" | "barrel" | "glass" | "supply";
 
 export type TreeKind = "pine" | "oak" | "palm" | "cypress" | "dead";
-export type Look = TreeKind | "timber" | "concrete" | "slab";
+export type Look = TreeKind | "timber" | "concrete" | "slab" | "tiles";
 
 export const BIOMES = ["desert", "forest", "swamp", "city"] as const;
 export type Biome = (typeof BIOMES)[number];
@@ -23,6 +23,8 @@ export interface Box {
   kind: BoxKind;
   /** Which model or surface to draw, where a kind has several. */
   look?: Look;
+  /** For parts of a building: where it meets the ground, so that its surface runs on from one part to the next. */
+  foot?: number;
   /** For trees of a converted level: which of its models to draw, how large, and which way it is turned. */
   tree?: { model: number; scale: number; turn: number };
   /** Index of the breakable object this belongs to. Set by Scenery. */

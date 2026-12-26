@@ -8,7 +8,8 @@ import { type Break, cellBox, cellIndex, FOOTING, gapTo, type Piece, type Scener
 import { Life } from "../shared/soldier";
 import { Debris } from "./debris";
 import { FLESH } from "./tear";
-import { type OriginalTree, originalTrees } from "./originals";
+import type { Cover } from "./model-list";
+import { originalCover, type OriginalTree, originalTrees } from "./originals";
 import { Physics } from "./physics";
 import { glassMaterial } from "./glass";
 import type { SoldierState } from "./soldier-view";
@@ -85,7 +86,7 @@ interface Slice {
 export class SceneryView {
   readonly physics: Physics;
   readonly debris: Debris;
-  private readonly materials: Record<Drawn | "timber" | "concrete", THREE.Material>;
+  private readonly materials: Record<Drawn | "timber" | "concrete" | "slab" | "tiles" | "barrelTop", THREE.Material>;
   /** Untouched objects share one mesh per material. This is where each one sits in it. */
   private readonly slices = new Map<number, Slice>();
   private readonly intact = new Map<THREE.Mesh, Uint32Array>();
@@ -104,19 +105,28 @@ export class SceneryView {
     private readonly trees: readonly OriginalTree[] = [],
   ) {
     const lambert = (map: THREE.Texture, flatShading = false) => new THREE.MeshLambertMaterial({ map, flatShading });
+    /** Originals are as large as they were, and ours as `TILE` says. */
+    const sized = (name: Cover, kind: Drawn, map: THREE.Texture, flat?: boolean) => {
+      const metres = originalCover(name)?.metres;
+      if (metres) map.repeat.set(TILE[kind] / metres[0], TILE[kind] / metres[1]);
+      return lambert(map, flat);
+    };
     this.materials = {
-      wall: lambert(wallTexture()),
-      roof: lambert(metalTexture("roof")),
-      metal: lambert(metalTexture()),
+      wall: sized("wall", "wall", wallTexture()),
+      roof: sized("roof", "roof", metalTexture("roof")),
+      tiles: sized("tiles", "roof", metalTexture("tiles")),
+      metal: sized("metal", "metal", metalTexture()),
       crate: lambert(crateTexture()),
-      sandbag: lambert(sandbagTexture()),
-      rock: lambert(rockTexture(scenery.map.biome), true),
+      sandbag: sized("sandbag", "sandbag", sandbagTexture()),
+      rock: sized("rock", "rock", rockTexture(scenery.map.biome), true),
       trunk: lambert(barkTexture()),
-      brick: lambert(brickTexture()),
-      fence: lambert(plankTexture()),
+      brick: sized("brick", "brick", brickTexture()),
+      fence: sized("fence", "fence", plankTexture()),
       barrel: lambert(barrelTexture()),
-      timber: lambert(timberTexture()),
-      concrete: lambert(concreteTexture()),
+      barrelTop: lambert(barrelTexture("barrelTop")),
+      timber: sized("timber", "wall", timberTexture()),
+      concrete: sized("concrete", "wall", concreteTexture()),
+      slab: sized("slab", "roof", concreteTexture("slab")),
       glass: glassMaterial(),
     };
     const { brick, fence, metal, sandbag, barrel, trunk, rock } = this.materials;
@@ -136,8 +146,8 @@ export class SceneryView {
   // -- Building meshes ---------------------------------------------------------
 
   private materialOf({ kind, look }: Box): THREE.Material {
-    if (look === "timber") return this.materials.timber;
-    return look === "concrete" || look === "slab" ? this.materials.concrete : this.materials[kind as Drawn];
+    if (look === "timber" || look === "concrete" || look === "slab" || look === "tiles") return this.materials[look];
+    return this.materials[kind as Drawn];
   }
 
   private buildStatic(): void {
@@ -248,7 +258,7 @@ export class SceneryView {
     if (piece.boxes.length === 0) return;
 
     let geometry: THREE.BufferGeometry;
-    let material: OriginalTree["material"] = this.materials[kind];
+    let material: THREE.Material | THREE.Material[] = this.materials[kind];
     const tree = kind === "trunk" ? this.treeOf(b) : undefined;
     if (tree) {
       geometry = treeGeometry(tree, b, 0, damaged ? standing(piece) / piece.ny : Infinity);
@@ -262,6 +272,7 @@ export class SceneryView {
       }
     } else if (kind === "barrel") {
       geometry = new THREE.CylinderGeometry(b.hx, b.hx, b.hy * 2, 10).translate(0, b.hy, 0);
+      material = [this.materials.barrel, this.materials.barrelTop, this.materials.barrelTop];
     } else {
       const parts = damaged ? cellsLeft(piece).map((i) => boxGeometry(drawnCell(piece, i), b)) : [boxGeometry(piece.footed ? withFooting(b) : b, b)];
       geometry = mergeGeometries(parts).translate(-b.x, b.hy - b.y, -b.z);
@@ -611,14 +622,13 @@ function raggedBricks(p: Piece, cell: number): THREE.BufferGeometry[] {
   return out;
 }
 
-/** A box whose texture lines up with the object it is part of, at the same density everywhere. */
+/** A box whose texture lines up with the object or building it is part of, at the same density everywhere. */
 function boxGeometry(b: Box, whole: Box, tile = TILE[b.kind as Drawn], hidden?: boolean[]): THREE.BufferGeometry {
   const g = new THREE.BoxGeometry(b.hx * 2, b.hy * 2, b.hz * 2).translate(b.x, b.y, b.z);
   const { position: p, normal: n, uv } = g.attributes;
+  const from = whole.foot === undefined ? { x: whole.x - whole.hx, y: whole.y - whole.hy, z: whole.z - whole.hz } : { x: 0, y: whole.foot, z: 0 };
   for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i) - whole.x + whole.hx;
-    const y = p.getY(i) - whole.y + whole.hy;
-    const z = p.getZ(i) - whole.z + whole.hz;
+    const [x, y, z] = [p.getX(i) - from.x, p.getY(i) - from.y, p.getZ(i) - from.z];
     if (Math.abs(n.getY(i)) > 0.5) uv.setXY(i, x / tile, z / tile);
     else uv.setXY(i, (Math.abs(n.getX(i)) > 0.5 ? z : x) / tile, y / tile);
   }
@@ -735,7 +745,7 @@ function boulder(b: Box, random: () => number): THREE.BufferGeometry {
   const [w, h, d] = [b.hx * 2, b.hy * 2, b.hz * 2];
   const g = new THREE.BoxGeometry(w, h, d, 2, 2, 2);
   const uv = g.attributes.uv;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.8, uv.getY(i) * 0.6);
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * Math.max(w, d)) / TILE.rock, (uv.getY(i) * (Math.abs(g.attributes.normal.getY(i)) > 0.5 ? d : h)) / TILE.rock);
   const p = g.attributes.position;
   const moved = new Map<string, [number, number, number]>();
   for (let i = 0; i < p.count; i++) {

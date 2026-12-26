@@ -2,10 +2,10 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Theme } from "../shared/level";
 import type { CamoId } from "../shared/loadout";
-import type { GameMap, TreeKind } from "../shared/map";
+import type { Biome, GameMap, TreeKind } from "../shared/map";
 import { VEHICLE_KINDS, type VehicleKind, VEHICLES } from "../shared/vehicle";
 import { loadLocalModel, loadLocalPicture } from "./local-files";
-import { CARDS, type Cover, LOOKS, type SoldierModel, SOLDIERS, type TreeModel, type WeaponModel } from "./model-list";
+import { CARDS, type Cover, COVERS, LOOKS, type SoldierModel, SOLDIERS, type TreeModel, type WeaponModel } from "./model-list";
 
 /** Models of the original Ghost Recon, for people who converted their own copy with `npm run convert`. */
 
@@ -53,15 +53,17 @@ class Collection {
   readonly vehicles = new Map<string, OriginalVehicle>();
   readonly trees = new Map<string, OriginalTree[]>();
   readonly cards = new Map<string, THREE.Texture>();
-  readonly covers = new Map<string, ImageBitmap>();
 }
 const usual = new Collection();
 const themed: Record<Theme, Collection> = { desert: new Collection(), island: new Collection() };
 let theme: Theme | null = null;
+let land: Biome = "forest";
+const covers = new Map<string, ImageBitmap>();
 
 /** Choose the look for everything made from now on. */
 export function dressFor({ level, biome }: GameMap): void {
   theme = level?.info.theme ?? (biome === "desert" ? "desert" : null);
+  land = theme === "desert" ? "desert" : biome;
 }
 
 const pick = <T>(from: (c: Collection) => T | undefined): T | undefined => (theme && from(themed[theme])) ?? from(usual);
@@ -119,7 +121,20 @@ function dyed(material: THREE.Material, camo: CamoId, [r, g, b]: readonly [numbe
 /** The kinds of tree to pick from, or none. */
 export const originalTrees = (kind: TreeModel | TreeKind): readonly OriginalTree[] => pick((c) => c.trees.get(kind)) ?? [];
 export const originalCard = (name: Card) => pick((c) => c.cards.get(name));
-export const originalCover = (name: Cover) => pick((c) => c.covers.get(name));
+export interface OriginalCover {
+  picture: ImageBitmap;
+  /** Width and height it had in the original, when it isn't stretched to the size of ours. */
+  metres?: readonly [number, number];
+}
+
+/** What covers this on the kind of land being drawn, or on another. */
+export function originalCover(name: Cover, biome: Biome = land): OriginalCover | undefined {
+  for (const from of [biome, "any"] as const) {
+    const picture = covers.get(`${from}:${name}`);
+    const source = COVERS[from][name];
+    if (picture && source) return { picture, metres: typeof source === "object" && "metres" in source ? source.metres : undefined };
+  }
+}
 
 /** The original drew its pictures brighter than they are stored. */
 const BRIGHT = 2.2;
@@ -231,10 +246,10 @@ async function loadCards({ cards }: Collection, folder: string, names: string[])
   }));
 }
 
-async function loadCovers({ covers }: Collection, folder: string, names: string[]): Promise<void> {
-  await Promise.all(names.map(async (name) => {
-    const picture = await loadLocalPicture(`${folder}covers/${name}`);
-    if (picture) covers.set(name, picture);
+async function loadCovers(of: Biome | "any"): Promise<void> {
+  await Promise.all(Object.keys(COVERS[of]).map(async (name) => {
+    const picture = await loadLocalPicture(`${of === "any" ? "" : `${of}/`}covers/${name}`);
+    if (picture) covers.set(`${of}:${name}`, picture);
   }));
 }
 
@@ -242,14 +257,14 @@ async function loadCovers({ covers }: Collection, folder: string, names: string[
 export async function loadOriginals(): Promise<void> {
   const looks = Object.entries(LOOKS).map(([name, look]) => ({ into: themed[name as Theme], folder: `${name}/`, look }));
   const results = await Promise.allSettled([
-    ...[{ into: usual, folder: "", look: { cards: CARDS, covers: {} } }, ...looks].flatMap(({ into, folder, look }) => [
+    ...[{ into: usual, folder: "", look: { cards: CARDS } }, ...looks].flatMap(({ into, folder, look }) => [
       loadSoldiers(into, folder),
       loadWeapons(into, folder),
       loadVehicles(into, folder),
       loadCards(into, folder, Object.keys(look.cards)),
-      loadCovers(into, folder, Object.keys(look.covers)),
       loadTrees(into, folder),
     ]),
+    ...(Object.keys(COVERS) as (keyof typeof COVERS)[]).map(loadCovers),
   ]);
   for (const r of results) if (r.status === "rejected") console.error("Converted files didn't load", r.reason);
 }
