@@ -3,17 +3,16 @@ import { isMadeId, type Level, parseLevel } from "../shared/level";
 import { readMade } from "../shared/level-source";
 import { fetchMade, listMade } from "./made-levels";
 
-/**
- * Whether this build may look for files converted from the player's own copy of Ghost Recon.
- * Those made by `npm run build` and `npm run deploy` never do.
- */
+/** Whether files converted from Ghost Recon came with this build. */
+export const CONVERTED = import.meta.env.DEV || import.meta.env.VITE_CONVERTED === true;
+/** Whether the server runs on the player's own computer, which is the only kind that keeps levels from the 3D level editor. */
 export const AT_HOME = import.meta.env.DEV || import.meta.env.MODE === "home";
 
 const FOLDER = "/local/ghost-recon";
 
 /** The file, or null when it was never converted. */
 export async function fetchLocal(name: string, magic: string): Promise<ArrayBuffer | null> {
-  if (!AT_HOME) return null;
+  if (!CONVERTED) return null;
   const response = await fetch(`${FOLDER}/${name}`);
   if (!response.ok) return null;
   const bytes = await response.arrayBuffer();
@@ -37,18 +36,18 @@ export interface LevelEntry {
 
 /** Levels converted from the original, and those from the 3D level editor. They only play on a server that has their files too. */
 export async function listLevels(): Promise<LevelEntry[]> {
-  if (!AT_HOME) return [];
-  const [converted, made] = await Promise.all([listConverted(), listMade()]);
+  const [converted, made] = await Promise.all([listConverted(), AT_HOME ? listMade() : []]);
   return [...converted, ...made.map(({ id, name }) => ({ id, name, game: "My levels" }))];
 }
 
 export async function listConverted(): Promise<LevelEntry[]> {
-  if (import.meta.env.MODE !== "home") return [];
+  // In development the game server may not have their files.
+  if (import.meta.env.DEV) return [];
   const bytes = await fetchLocal("levels/index.json", "[");
   return bytes ? (JSON.parse(new TextDecoder().decode(bytes)) as LevelEntry[]) : [];
 }
 
-export const MISSING = "This level is only in games started at home, after npm run convert";
+export const MISSING = "This level isn't in this copy of the game";
 
 /** The level itself, without anything to draw. */
 export async function fetchLevel(id: string): Promise<Level> {

@@ -35,9 +35,11 @@ If you own Ghost Recon (2001), the game can show its soldiers, weapons, animatio
 2. Run `npm run convert`. It writes to `.local/assets` and needs repeating only when the lists below change.
 3. Run `npm start` and reload the page. `npm run dev` shows them too.
 
-- **They stay on your computer.** The files belong to Ubisoft. Git ignores that folder and `.local/`, and only `npm start`
-  and `npm run dev` ever ask for them. `npm run build` and `npm run deploy` write `dist/`, which never contains them,
-  so the public game keeps its own look.
+- **They go online with `npm run deploy`** from a computer that has them in `.local/assets`. The files belong to Ubisoft, so
+  you need its permission for that. Move `.local/assets` away first to deploy the game with its own look.
+- **Never in git:** it ignores the original folders, `.local/` and `dist/`. A build from a fresh clone has none of them.
+- **Limits:** Cloudflare takes files of up to 25 MiB, and 20,000 of them on the free plan. A first visit downloads about
+  26 MB of models, and each level adds its own files when it's opened.
 - **Which ones are used** is listed in `client/model-list.ts` and `client/motion-list.ts`.
 - **Without them**, or for anything missing, everything keeps its own look. Palms do
   without Desert Siege.
@@ -60,7 +62,7 @@ each expansion under "Desert Siege" and "Island Thunder". The training ground is
 - **How they work:** other maps have one height for each spot. A level is a set of triangles (`shared/level.ts`), so there can
   be tunnels, bridges and several storeys. It comes with a list of every place to walk that can be reached from the start
   (`shared/level-walk.ts`), which the AI uses to find its way (`shared/level-nav.ts`).
-- The server reads the same files as the browser, so levels are only offered with `npm start`.
+- The server reads the same files as the browser, so levels are only offered where both have them: with `npm start`, and online once deployed. `npm run dev` leaves them out.
 - **Editing:** open a level in the map editor to change what is in it: starts, enemies, routes, wave entries, vehicles, crates
   and extra cover. The ground, buildings, trees and plants stay as they are. The plan shows the floor from above, and
   "Show up to" (or `[` and `]`) takes storeys off so you can place things inside and in tunnels.
@@ -88,7 +90,7 @@ copies of the converted ones, polygon by polygon. The map editor stays separate.
   level unplayable. Trees, plants and people move along with the floor under them. Saved levels are in the map menu under
   "My levels".
 - **Make a heightmap** opens the level's ground in the map editor as a new map, without buildings. Heights are kept up to 60 m.
-- **They stay on your computer.** Edited levels hold original shapes and light, so `/api/levels` only answers under `npm start`
+- **They stay on your computer**, so that nobody can fill a deployed game's storage: `/api/levels` only answers under `npm start`
   and `npm run dev:server`, and `npm run build` leaves the editor out.
 - **Files:** `shared/level-source.ts` holds the polygons, `client/level-editor/mesh.ts` undo, `shape.ts` the operations and
   `import.ts` the way from a converted level. A saved level has both the polygons and the level built from them.

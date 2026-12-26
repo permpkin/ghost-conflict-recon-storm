@@ -75,7 +75,7 @@ import { ALERT } from "../shared/awareness";
 import { surfaceAt } from "../shared/surface";
 import { footNoise, isHidden, lightAt, STEALTH, visibility } from "../shared/stealth";
 import { EnemySigns } from "./enemy-signs";
-import { AT_HOME } from "./local-files";
+import { AT_HOME, CONVERTED } from "./local-files";
 import { type LevelFiles, loadLevel } from "./level-view";
 import { fetchMap, fillMapMenu, reportMap } from "./maps";
 import { loadMotions } from "./motion";
@@ -109,7 +109,13 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.shadowMap.enabled = true;
 
 // Before anything can react to input or draw.
-if (AT_HOME) await Promise.all([loadOriginals(), loadMotions()]);
+if (CONVERTED) {
+  menu.inert = true;
+  notice.textContent = "Loading models…";
+  await Promise.all([loadOriginals(), loadMotions()]);
+  notice.textContent = "";
+  menu.inert = false;
+}
 
 const hud = new Hud();
 const sound = new Sound();
