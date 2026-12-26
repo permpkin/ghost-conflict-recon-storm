@@ -9,7 +9,6 @@ import type { SoldierState } from "./soldier-view";
 const NOTICE_RANGE = 130;
 /** Seconds the sign stays after losing sight, so it doesn't flicker behind branches. */
 const LINGER = 0.4;
-const CHATTER_EVERY = 1.3;
 /** Seconds that "!" and "Back to patrol" stay up. */
 const ALARM_TIME = 1.4;
 const CALM_TIME = 2.5;
@@ -34,7 +33,6 @@ interface Sign {
   time: HTMLElement;
   show: Show;
   seenFor: number;
-  chatterIn: number;
   /** Seconds left of "!", and since this enemy last saw a player. */
   alarm: number;
   sinceWatching: number;
@@ -42,22 +40,12 @@ interface Sign {
   calm: number;
 }
 
-interface Sounds {
-  /** Radio noise, which also gives away carriers who are out of sight. */
-  chatter: (at: THREE.Vector3) => void;
-  /** An enemy the player can see has just spotted someone. */
-  alarm: (at: THREE.Vector3) => void;
-}
-
 /** What each enemy is up to, shown over their head only while the player can see them. */
 export class EnemySigns {
   private readonly signs = new Map<number, Sign>();
   private readonly layer = document.getElementById("signs")!;
 
-  constructor(
-    private readonly map: GameMap,
-    private readonly sounds: Sounds,
-  ) {}
+  constructor(private readonly map: GameMap) {}
 
   reset(): void {
     this.layer.replaceChildren();
@@ -94,18 +82,8 @@ export class EnemySigns {
     sign.alarm -= dt;
     sign.sinceWatching += dt;
     if (mood === "watching") {
-      if (sign.sinceWatching > ALARM_PAUSE) {
-        sign.alarm = ALARM_TIME;
-        if (sign.seenFor > 0) this.sounds.alarm(head);
-      }
+      if (sign.sinceWatching > ALARM_PAUSE) sign.alarm = ALARM_TIME;
       sign.sinceWatching = 0;
-    }
-    if (left !== null) {
-      sign.chatterIn -= dt;
-      if (sign.chatterIn <= 0) {
-        sign.chatterIn = CHATTER_EVERY;
-        this.sounds.chatter(head);
-      }
     }
 
     let show: Show = "calm";
@@ -149,7 +127,7 @@ export class EnemySigns {
     root.hidden = mood.hidden = call.hidden = true;
     this.layer.append(root);
     return {
-      root, mood, mark, label, call, time, show: "none", seenFor: 0, chatterIn: 0, alarm: 0, sinceWatching: Infinity, calm: CALM_TIME,
+      root, mood, mark, label, call, time, show: "none", seenFor: 0, alarm: 0, sinceWatching: Infinity, calm: CALM_TIME,
     };
   }
 }

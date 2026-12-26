@@ -246,13 +246,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
       alert: () => sound.ping(),
       paths,
     }),
-    signs: new EnemySigns(map, {
-      chatter: (at) => {
-        const { distance, pan } = heardAt(at);
-        sound.static(distance, pan);
-      },
-      alarm: (at) => sound.alarm(heardAt(at).pan),
-    }),
+    signs: new EnemySigns(map),
   };
 }
 
@@ -422,13 +416,6 @@ function onEvents(events: GameEvent[]): void {
       case "throw":
         views[e.id]?.tossed();
         break;
-      case "shout": {
-        const at = views[e.id]?.group.position;
-        if (!at) break;
-        const { distance, pan } = heardAt(at);
-        sound.shout(distance, pan);
-        break;
-      }
       case "radio":
         hud.addFeed(e.sent ? "An enemy radioed your squad's position" : "Enemy radio call cut off");
         break;

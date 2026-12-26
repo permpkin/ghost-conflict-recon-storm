@@ -83,20 +83,15 @@ export class Sound {
     this.burst({ tone: 1400, length: 0.25, gain: 0.5 }, distance, pan);
   }
 
-  /** Placeholder for an enemy yelling to the others: two rough, falling syllables. */
-  shout(distance: number, pan: number): void {
-    [0, 0.2].forEach((wait, i) => this.voice(330 - i * 50, 0.17 + i * 0.1, wait, distance, pan));
-  }
-
   /** A shell coming down. */
   whistle(distance: number, pan: number): void {
-    this.voice(1500, 1.2, 0, distance, pan);
+    this.voice(1500, 1.2, distance, pan);
   }
 
-  private voice(pitch: number, length: number, wait: number, distance: number, pan: number): void {
+  private voice(pitch: number, length: number, distance: number, pan: number): void {
     const c = this.context;
     if (!c || distance > 70) return;
-    const at = c.currentTime + wait + distance / 340;
+    const at = c.currentTime + distance / 340;
     const tone = c.createOscillator();
     tone.type = "sawtooth";
     tone.frequency.setValueAtTime(pitch, at);
@@ -113,11 +108,6 @@ export class Sound {
     tone.connect(mouth).connect(gain).connect(panner).connect(c.destination);
     tone.start(at);
     tone.stop(at + length);
-  }
-
-  /** Short crackle from a radio in use. */
-  static(distance: number, pan: number): void {
-    if (distance < 40) this.burst({ tone: 5200, length: 0.22, gain: 0.16 }, distance, pan);
   }
 
   /** Something came apart. `heavy` things sound lower. */
@@ -164,30 +154,6 @@ export class Sound {
     source.loop = true;
     source.start(at, Math.random() * 0.4);
     source.stop(at + length);
-  }
-
-  /** A sharp sting: an enemy in view has spotted someone. */
-  alarm(pan: number): void {
-    const c = this.context;
-    if (!c) return;
-    const at = c.currentTime;
-    const gain = c.createGain();
-    gain.gain.setValueAtTime(0.0005, at);
-    gain.gain.exponentialRampToValueAtTime(0.16, at + 0.015);
-    gain.gain.setValueAtTime(0.16, at + 0.14);
-    gain.gain.exponentialRampToValueAtTime(0.0005, at + 0.7);
-    const panner = c.createStereoPanner();
-    panner.pan.value = pan * 0.5;
-    gain.connect(panner).connect(c.destination);
-    for (const pitch of [740, 1046, 1568]) {
-      const tone = c.createOscillator();
-      tone.type = "triangle";
-      tone.frequency.setValueAtTime(pitch * 0.94, at);
-      tone.frequency.exponentialRampToValueAtTime(pitch, at + 0.05);
-      tone.connect(gain);
-      tone.start(at);
-      tone.stop(at + 0.72);
-    }
   }
 
   /** Two rising tones when a teammate marks a spot. */
