@@ -162,6 +162,7 @@ export const SOUNDS: SoundList = {
   "break:metal": ["e_metal_thump", "e_metal_thump#"],
   "break:trunk": ["a_tree#"],
 
+  // Not `l_windyroad` of Desert Siege: the knocks in it repeat every six seconds and sound like footsteps.
   "bed:desert": ["ew_breezy_base"],
   "bed:forest": ["ew_breezy_base"],
   "bed:swamp": ["l_swamp"],
@@ -190,7 +191,6 @@ export const SOUND_LOOKS: Record<Theme, SoundList> = {
     "reload:hostile:assault": ["w_ak47_rl"],
     "shot:hostile:medic": ["w_bizon9mm_ss"],
     "reload:hostile:medic": ["w_bizon9mm_rl"],
-    "bed:desert": ["l_windyroad"],
     "call:desert": ["a_boubou", "a_bbbarbet", "a_wwcliffbird"],
     ...enemies("em2", ["cough", "humming", "mutter", "sneeze", "whistling"], false),
   },
