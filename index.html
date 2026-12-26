@@ -17,6 +17,7 @@
       <ol id="feed"></ol>
       <div id="banner" role="status"></div>
       <div id="prompt"></div>
+      <button type="button" id="replay-offer" hidden><kbd>P</kbd> Leave and watch the replay</button>
       <div id="tags"></div>
       <div id="signs"></div>
       <div id="orders"></div>
@@ -82,6 +83,26 @@
         </p>
       </div>
     </section>
+    <section id="replay" aria-label="Replay" hidden>
+      <p class="row">
+        <strong id="replay-title"></strong>
+        <button type="button" id="replay-save">Save as file</button>
+        <button type="button" id="replay-close">Close</button>
+      </p>
+      <p class="row">
+        <button type="button" id="replay-play">Pause</button>
+        <input type="range" id="replay-time" min="0" step="0.1" list="replay-marks" aria-label="Time" />
+        <datalist id="replay-marks"></datalist>
+        <span id="replay-clock"></span>
+        <button type="button" id="replay-death" title="Each press goes to the next one">My death</button>
+        <label>Speed <select id="replay-speed"></select></label>
+      </p>
+      <p class="row">
+        <span id="replay-cameras" class="picks" role="group" aria-label="Camera"></span>
+        <label>Watch <select id="replay-who"></select></label>
+        <small>Space pause, ← → 5 s, 1–4 camera, N / B next or previous soldier, H hide this. Drag to turn, wheel for distance. Free camera: WASD, Q / E, Shift</small>
+      </p>
+    </section>
     <form id="menu">
       <h1>Ghost Conflict<small>Recon Storm</small></h1>
       <p id="account" class="row"></p>
@@ -90,6 +111,7 @@
         <button type="button" data-tab="play" aria-pressed="true">Play</button>
         <button type="button" data-tab="public" aria-pressed="false">Public matches</button>
         <button type="button" data-tab="history" aria-pressed="false">History</button>
+        <button type="button" data-tab="replays" aria-pressed="false">Replays</button>
       </div>
       <p id="notice" role="alert"></p>
       <div id="tab-play" class="tab">
@@ -117,6 +139,7 @@
           <label><input type="radio" name="visit" value="public" disabled /> Anyone signed in</label>
         </fieldset>
         <label>Players, with AI in every free place <select id="size"></select></label>
+        <label>Difficulty of enemies <select id="difficulty"></select></label>
         <label>Map <select id="map"></select></label>
         <button type="button" id="report-map" class="quiet" hidden>Report this map</button>
         <label>Room code <input id="room" maxlength="12" autocomplete="off" spellcheck="false" /></label>
@@ -132,6 +155,11 @@
       </div>
       <div id="tab-history" class="tab" hidden>
         <div id="history"></div>
+      </div>
+      <div id="tab-replays" class="tab" hidden>
+        <button type="button" id="replay-open">Open a replay file</button>
+        <input type="file" id="replay-file" hidden />
+        <div id="replays"></div>
       </div>
       <details>
       <summary>Controls</summary>
@@ -154,6 +182,7 @@
         <dt>G</dt><dd>revive, heal (medic), get in or out of a vehicle, open a supply crate, set up or man a gun. Behind an enemy who hasn't noticed, grab them. Then hold to choke them</dd>
         <dt>X</dt><dd>swap between main weapon and pistol, or let a prisoner go</dd>
         <dt>R</dt><dd>reload, or hold to pack up a gun</dd>
+        <dt>P</dt><dd>after dying or losing, leave and watch the replay</dd>
         <dt>Hold V</dt><dd>scoreboard</dd>
         <dt>Esc</dt><dd>choose your squad, invite link, change side, leave</dd>
       </dl>

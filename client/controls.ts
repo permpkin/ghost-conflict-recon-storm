@@ -13,6 +13,8 @@ export interface Actions {
   coverKey(): void;
   /** Bring up the planning map. */
   openMap(): void;
+  /** Leave to see the mission again, when that is on offer. */
+  watchReplay(): void;
 }
 
 /** Share of normal speed while creeping, by stance. Keeps everyone under `STEALTH.creep`, even on a diagonal. */
@@ -131,6 +133,9 @@ export class Controls {
         break;
       case "KeyM":
         this.actions.openMap();
+        break;
+      case "KeyP":
+        this.actions.watchReplay();
         break;
       case "KeyB":
         this.actions.refineOrder();

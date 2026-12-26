@@ -46,9 +46,9 @@ it("elbows stay bent with both hands on the gun, and knees while standing", () =
   }
 });
 
-it("legs hardly ever lock on the move", () => {
+it("knees never lock on the move", () => {
   for (const way of [{ mz: 1 }, { mz: -1 }, { mx: 1 }, { mx: -1 }]) {
-    expect(stretches(way).legs).toBeLessThan(0.05);
-    expect(stretches({ ...way, buttons: Button.Aim }).legs).toBeLessThan(0.12);
+    expect(stretches(way).legs).toBe(0);
+    expect(stretches({ ...way, buttons: Button.Aim }).legs).toBe(0);
   }
 });

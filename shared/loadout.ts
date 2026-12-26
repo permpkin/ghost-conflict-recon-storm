@@ -291,7 +291,7 @@ export function parseOutfits(text: unknown): Outfits | null {
   return Object.fromEntries(SQUAD_ROLES.map((role, i) => [role, soldiers[i]])) as Outfits;
 }
 
-function parseOutfit(text: string): Outfit | null {
+export function parseOutfit(text: string): Outfit | null {
   const [primary, secondary, model, camo, tone, ...rest] = text.split(",");
   const known = isIn(PRIMARIES, primary) && isIn(SECONDARIES, secondary) && isIn(MODELS, model) && isIn(CAMOS, camo) && isIn(TONES, tone);
   return known && rest.length === 0 ? { primary, secondary, model, camo, tone } : null;

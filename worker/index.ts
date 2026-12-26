@@ -1,3 +1,4 @@
+import { difficultyOf } from "../shared/difficulty";
 import { isLevelId } from "../shared/level";
 import { BUILT_IN_IDS, isBuiltIn, isSavedId } from "../shared/maps";
 import { packOutfits, parseOutfits } from "../shared/loadout";
@@ -45,6 +46,7 @@ async function joinMatch(request: Request, env: Env, url: URL, room: string): Pr
     room,
     mode,
     size: String(matchSize(mode, asked.get("size"))),
+    difficulty: difficultyOf(asked.get("difficulty")),
     name: cleanName(asked.get("name")),
     map,
     visit,

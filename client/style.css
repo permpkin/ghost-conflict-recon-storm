@@ -94,6 +94,21 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 #weapon-name, #stowed, #stance, #grenades { font-size: 13px; color: var(--glow); }
 #ammo { font-size: 26px; font-variant-numeric: tabular-nums; }
 
+#replay-offer { position: absolute; left: 50%; bottom: 130px; translate: -50%; pointer-events: auto; font-size: 17px; background: var(--panel); }
+#replay-offer kbd { margin-right: 6px; padding: 1px 7px; font: inherit; color: #14110c; background: var(--warn); }
+
+#replay {
+  position: fixed; left: 50%; bottom: 16px; translate: -50%; width: min(860px, calc(100% - 32px)); display: grid; gap: 10px; padding: 12px 16px;
+  background: rgb(8 14 19 / 0.88); border: 1px solid var(--line); font-size: 15px;
+}
+#replay p { margin: 0; }
+#replay-title { flex: 1; font-weight: 600; overflow-wrap: anywhere; }
+#replay-play { width: 72px; }
+#replay-time { flex: 1; min-width: 140px; accent-color: var(--warn); }
+#replay-clock { min-width: 92px; text-align: center; font-variant-numeric: tabular-nums; }
+#replay select { padding: 6px 8px; font: inherit; color: inherit; background: #101f29; border: 1px solid var(--line); }
+#replay small { flex: 1 1 260px; font-size: 13px; color: var(--glow); }
+
 #menu {
   position: fixed; inset: 0 auto 0 0; width: min(400px, 100%); overflow: auto; padding: 36px 32px;
   background: rgb(8 14 19 / 0.88); display: flex; flex-direction: column; gap: 16px; font-size: 16px;
@@ -115,13 +130,16 @@ button[aria-pressed="true"] { border-color: var(--warn); color: var(--warn); }
 p.row { margin: 0; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #account { font-size: 14px; color: var(--glow); }
-#tabs button { flex: 1; padding-inline: 6px; white-space: nowrap; }
+#tabs { gap: 4px; }
+#tabs button { flex: 1 1 auto; padding-inline: 5px; font-size: 14px; white-space: nowrap; }
 .tab { display: flex; flex-direction: column; gap: 16px; }
 #public-note { margin: 0; }
 .room { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid rgb(111 151 173 / 0.45); }
 .room strong { overflow-wrap: anywhere; }
 .match { padding: 10px 0; border-top: 1px solid rgb(111 151 173 / 0.45); }
 #menu summary { cursor: pointer; }
+.match .row { margin-top: 8px; }
+.match .row button { padding: 4px 10px; font-size: 14px; }
 #menu .room small, #menu .match small { margin-top: 2px; font-size: 14px; color: var(--glow); }
 
 #plan {
@@ -196,7 +214,7 @@ body:has(#plan:not([hidden])) :is(#orders, #weapon, #tags, #signs, #prompt, #ban
 .tally .you td:first-child { color: var(--warn); }
 .tally button { padding: 3px 8px; font-size: 13px; }
 
-:is(#menu, #board, #plan, #gear) :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
+:is(#menu, #board, #plan, #gear, #replay) :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
 #notice { margin: 0; color: #f0a48f; }
 #notice:empty { display: none; }
 #menu dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }

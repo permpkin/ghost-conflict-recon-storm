@@ -1,3 +1,4 @@
+import { type Difficulty, DIFFICULTY_NAMES } from "../shared/difficulty";
 import { type MatchSummary, type Me, type Mode, type RoomInfo, TEAM_NAMES } from "../shared/protocol";
 import { ApiError, call } from "./api";
 import { tallies } from "./board";
@@ -13,13 +14,20 @@ const SIGN_IN_PROBLEMS: Record<string, string> = {
   failed: "Sign-in didn't work. Try again.",
 };
 
-const MODE_NAMES: Record<Mode, string> = { coop: "Co-op", waves: "Waves", versus: "Versus" };
+export const MODE_NAMES: Record<Mode, string> = { coop: "Co-op", waves: "Waves", versus: "Versus" };
 
-type Tab = "play" | "public" | "history";
+/** The mode, with the difficulty where there is one. */
+const modeOf = (mode: Mode, difficulty?: Difficulty) =>
+  mode === "versus" || !difficulty ? MODE_NAMES[mode] : `${MODE_NAMES[mode]} on ${DIFFICULTY_NAMES[difficulty].toLowerCase()}`;
+
+const TABS = ["play", "public", "history", "replays"] as const;
+type Tab = (typeof TABS)[number];
 
 export interface MenuLinks {
   notice(text: string): void;
   joinListed(room: RoomInfo): void;
+  /** The tab with replays is on show. */
+  openReplays(): void;
   /** Open a public match with the choices on the first tab. */
   openPublic(): void;
 }
@@ -61,9 +69,10 @@ export class Menu {
     for (const b of this.root.querySelectorAll<HTMLButtonElement>("[data-tab]")) {
       b.setAttribute("aria-pressed", String(b.dataset.tab === tab));
     }
-    for (const name of ["play", "public", "history"]) find(`tab-${name}`).hidden = name !== tab;
+    for (const name of TABS) find(`tab-${name}`).hidden = name !== tab;
     if (tab === "public") void this.loadRooms();
     if (tab === "history") void this.loadHistory();
+    if (tab === "replays") this.links.openReplays();
   }
 
   // -- Account ---------------------------------------------------------------
@@ -124,7 +133,7 @@ export class Menu {
     this.rooms.replaceChildren(
       ...this.listed.map((r) => {
         const detail = { coop: "", waves: `, wave ${Math.max(1, r.score[0])}`, versus: `, ${r.score[0]} to ${r.score[1]}` }[r.mode];
-        const what = `${MODE_NAMES[r.mode]}${detail}`;
+        const what = `${modeOf(r.mode, r.difficulty)}${detail}`;
         const join = makeButton("Join", () => this.links.joinListed(r));
         join.disabled = this.me.account === null || r.players >= r.max;
         join.setAttribute("aria-label", `Join ${r.map}, ${what}`);
@@ -179,7 +188,7 @@ function matchEntry(m: MatchSummary): HTMLElement {
   const score = m.mode === "versus" ? ` ${m.score[mine ?? 0]} to ${m.score[mine === 1 ? 0 : 1]}` : "";
   const when = new Date(m.ended).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   const minutes = Math.max(1, Math.round(m.seconds / 60));
-  const kind = `${MODE_NAMES[m.mode]}, ${m.open ? "public" : "friends"}`;
+  const kind = `${modeOf(m.mode, m.difficulty)}, ${m.open ? "public" : "friends"}`;
   return make(
     "details",
     "match",

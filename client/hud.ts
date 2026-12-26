@@ -27,6 +27,7 @@ export class Hud {
   private readonly death = find("death");
   private readonly deathHint = find("death-hint");
   private readonly deathNote = find("death-note");
+  private readonly offer = find("replay-offer");
   private readonly objective = find("objective");
   private readonly score = find("score");
   private readonly link = find("link");
@@ -49,6 +50,10 @@ export class Hud {
 
   show(visible: boolean): void {
     this.root.hidden = !visible;
+  }
+
+  offerReplay(offered: boolean): void {
+    this.offer.hidden = !offered;
   }
 
   private buildSquad(squad: RosterEntry[]): void {
