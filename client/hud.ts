@@ -108,7 +108,7 @@ export class Hud {
     body: Body | null,
     fov: number,
     aim: { x: number; y: number } | null,
-    mounted: { name: string; rounds: number; hp: number; reticle: boolean } | null = null,
+    mounted: { name: string; ammo: string; hp: number; reticle: boolean; packs: boolean } | null = null,
   ): void {
     this.reticle.hidden = !body || body.knock > 0 || body.windup > 0 || body.dive !== 0;
     if (!guns || !body) {
@@ -122,10 +122,10 @@ export class Hud {
     if (mounted) {
       this.reticle.hidden ||= !mounted.reticle;
       setText(this.weaponName, mounted.name);
-      setText(this.ammo, mounted.rounds ? String(mounted.rounds) : "Empty");
+      setText(this.ammo, mounted.ammo);
       setText(this.stance, `Condition ${Math.round(mounted.hp * 100)}%`);
       setText(this.grenades, "G: leave");
-      setText(this.stowed, "Hold R: pack up");
+      setText(this.stowed, mounted.packs ? "Hold R: pack up" : "");
       this.drawReticle(body, fov, aim);
       return;
     }

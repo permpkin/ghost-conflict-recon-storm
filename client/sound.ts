@@ -7,10 +7,12 @@ interface Voice {
   gain: number;
 }
 
-type Voices = GunId | KitKind;
+type Voices = GunId | KitKind | "cannon" | "autocannon";
 
 const VOICE: Record<Voices, Voice> = {
   turret: { tone: 850, length: 0.22, gain: 0.5 },
+  cannon: { tone: 240, length: 0.9, gain: 1.1 },
+  autocannon: { tone: 520, length: 0.26, gain: 0.7 },
   mortar: { tone: 330, length: 0.4, gain: 0.8 },
   pistol: { tone: 2100, length: 0.11, gain: 0.24 },
   heavypistol: { tone: 1350, length: 0.16, gain: 0.32 },

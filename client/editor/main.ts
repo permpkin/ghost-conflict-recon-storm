@@ -12,7 +12,7 @@ import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../../shared/maps";
 import { ApiError } from "../api";
 import { deleteMap, fetchMap, listMaps, saveMap } from "../maps";
 import { Artboard } from "./artboard";
-import { VEHICLES } from "../../shared/vehicle";
+import { VEHICLE_KINDS, type VehicleKind, VEHICLES } from "../../shared/vehicle";
 import { type Surface, SURFACES } from "../../shared/surface";
 import { type Brush, brushOn, dab } from "./brush";
 import { GROUND_KEY } from "../level-editor/to-heightmap";
@@ -31,7 +31,7 @@ type Tool =
   | { type: "route" }
   | { type: "stand" }
   | { type: "entry"; by: WaveEntry["by"] }
-  | { type: "vehicle"; kind: "jeep" | "truck" };
+  | { type: "vehicle"; kind: VehicleKind };
 
 function find<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -266,7 +266,7 @@ function place(x: number, z: number): boolean {
       break;
     case "vehicle":
       if (body.vehicles.length >= limits.vehicles) return full("vehicles", limits.vehicles);
-      body.vehicles.push({ ...nextVehicle, kind: tool.kind, ...at });
+      body.vehicles.push({ ...nextVehicle, kind: tool.kind, ...(nextVehicle.crew && { crew: Math.min(nextVehicle.crew, VEHICLES[tool.kind].seats.length) }), ...at });
       break;
     case "stand":
       // There is only one, so placing it again moves it.
@@ -500,7 +500,7 @@ function buildTools(): void {
     ["Squad start", { type: "stand" }], ["Entry on foot", { type: "entry", by: "foot" }], ["Vehicle entry", { type: "entry", by: "vehicle" }],
   ]);
   group("Routes", [["Draw a route", { type: "route" }]]);
-  group("Vehicles", [["Jeep", { type: "vehicle", kind: "jeep" }], ["Truck", { type: "vehicle", kind: "truck" }]]);
+  group("Vehicles", VEHICLE_KINDS.map((kind) => [VEHICLES[kind].name, { type: "vehicle", kind }]));
 }
 
 function choose(t: Tool): void {
@@ -646,7 +646,9 @@ function vehicleFields(o: VehicleSpawn, kind: VehicleSpawn["kind"], edits: boole
     }, edits,
   );
   if (!crewed) return [user];
-  return [user, slider({ label: "Crew", value: o.crew!, min: 1, max: VEHICLES[kind].seats.length, step: 1, set: (v) => (o.crew = v) }, edits)];
+  // The slider's range depends on the vehicle, and the crew set for another may not fit in this one.
+  const crew = Math.min(o.crew!, VEHICLES[kind].seats.length);
+  return [user, slider({ label: "Crew", value: crew, min: 1, max: VEHICLES[kind].seats.length, step: 1, set: (v) => (o.crew = v) }, edits)];
 }
 
 const ENTRY_KINDS = [["foot", "On foot"], ["vehicle", "In vehicles"]] as const;
@@ -686,7 +688,7 @@ function drawSettings(): void {
     else if (selected.list === "stands") title("Wave mode start", ...extra, row);
     else if ("turn" in o) title(ITEMS[o.kind].label, ...itemFields(o, true), ...extra, row);
     else if ("radius" in o) title("Enemy zone", ...zoneFields(o, true), ...extra, row);
-    else if ("kind" in o) title(o.kind === "jeep" ? "Jeep" : "Truck", ...vehicleFields(o, o.kind, true), ...extra, row);
+    else if ("kind" in o) title(VEHICLES[o.kind].name, ...vehicleFields(o, o.kind, true), ...extra, row);
     else title(selected.list === "guards" ? "Enemy spawn point" : `Team ${selected.index + 1} start`, ...extra, row);
     return;
   }
@@ -721,7 +723,7 @@ function drawSettings(): void {
     case "guard":
       return title("Enemy spawn point");
     case "vehicle":
-      return title(tool.kind === "jeep" ? "Jeep" : "Truck", ...vehicleFields(nextVehicle, tool.kind, false));
+      return title(VEHICLES[tool.kind].name, ...vehicleFields(nextVehicle, tool.kind, false));
     case "route":
       return title("Route", button("Finish route", finishRoute));
   }

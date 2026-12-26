@@ -2,10 +2,10 @@ import { cratesOf, footprint, isBuilding, itemBoxes, type MapItem, plantsOf } fr
 import { type Box, type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
 import { countEnemies, LIMITS, type MapFile, MAX_ENEMIES, MAX_ITEMS, samplesFor, unpackSamples, WHITE } from "./map-file";
 import { clamp, lerp, type Vec3 } from "./math";
-import { DRIVE_ROOM } from "./driver";
 import { NavGrid } from "./nav";
 import { sceneryCost } from "./scenery";
 import { SQUAD_SPACING } from "./soldier";
+import { roomFor, VEHICLES } from "./vehicle";
 import { waveStart, WAVES } from "./waves";
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -136,10 +136,11 @@ export function mapProblems(file: MapFile): string[] {
   const entriesFit = file.entries.map((e, i) => spot(entryNames[i], e.x, e.z, e.by === "foot" ? 0.5 : 2.5));
   file.guards.forEach((g, i) => spot(`Enemy spawn point ${i + 1}`, g.x, g.z, 0.5));
   file.vehicles.forEach((v, i) => {
-    const half = v.kind === "jeep" ? 2.2 : 3.6;
+    const { half: size } = VEHICLES[v.kind].hull;
+    const half = size.z + 0.5;
     const [dx, dz] = [Math.sin(v.yaw) * half, Math.cos(v.yaw) * half];
     const name = `Vehicle ${i + 1} (${v.kind})`;
-    [-1, 0, 1].every((t) => spot(name, v.x + dx * t, v.z + dz * t, 1.3));
+    [-1, 0, 1].every((t) => spot(name, v.x + dx * t, v.z + dz * t, Math.max(1.3, size.x + 0.3)));
     if (file.vehicles.slice(0, i).some((o) => Math.hypot(o.x - v.x, o.z - v.z) < 4)) out.push(`${name} is too close to another vehicle`);
   });
 
@@ -150,7 +151,7 @@ export function mapProblems(file: MapFile): string[] {
   // Laying out a grid takes far longer than searching it, so each kind is made once.
   const grids: Partial<Record<"foot" | "vehicle", NavGrid>> = {};
   const reachFrom = (by: "foot" | "vehicle", from: { x: number; z: number }) =>
-    (grids[by] ??= new NavGrid(map, by === "foot" ? undefined : DRIVE_ROOM)).reachable(from);
+    (grids[by] ??= new NavGrid(map, by === "foot" ? undefined : roomFor("truck"))).reachable(from);
   if (starts[0]) {
     const reachable = reachFrom("foot", file.spawns[0]);
     const cutOff = "can't be reached on foot from the team 1 start";

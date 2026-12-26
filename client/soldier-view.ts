@@ -16,7 +16,7 @@ import { Frame, motions } from "./motion";
 import type { GaitName } from "./motion-list";
 import { ARM, boneOffset, type BoneName, CLOTH, createPose, createRig, createWeapon, type GunModel, HAND_IN_HAND, HAND_ON_GUN, type Joint, LEG, parentBone, type Pose, type Rig } from "./rig";
 import type { Tear, Toll } from "./wounds";
-import { STEERING_WHEEL } from "./vehicle-view";
+import { STEERING_WHEEL } from "./vehicle-models";
 
 export interface SoldierState {
   /** An enemy the server says we can't see. The rest is blank then. */
@@ -50,7 +50,7 @@ export interface SoldierState {
   /** Set in a vehicle seat. Position is then the floor under the seat. */
   /** World positions of the right and left hand on a gun this soldier is manning. */
   hands?: [THREE.Vector3, THREE.Vector3];
-  ride?: { q: THREE.Quaternion; yaw: number; driving: boolean };
+  ride?: { q: THREE.Quaternion; yaw: number; driving: boolean; shut: boolean };
 }
 
 /** Body shape targets. Every value is eased, so any stance blends into any other. */

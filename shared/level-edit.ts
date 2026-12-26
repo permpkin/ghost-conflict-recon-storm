@@ -4,9 +4,9 @@ import { type Level, levelMap } from "./level";
 import type { Spawn } from "./map";
 import { MARGIN, MAX_BOXES, MAX_COST, TOO_MUCH } from "./map-build";
 import { cleanMapName, countEnemies, LEVEL_LIMITS, type LevelEdit } from "./map-file";
-import { navFor, type Point } from "./nav";
+import { type Nav, navFor, type Point } from "./nav";
 import { sceneryCost } from "./scenery";
-import { VEHICLES } from "./vehicle";
+import { roomFor, type VehicleKind, VEHICLES } from "./vehicle";
 import { waveStart, WAVES } from "./waves";
 
 /** A copy of what a level comes with, to change. */
@@ -76,26 +76,32 @@ export function levelProblems(level: Level, edit: LevelEdit): string[] {
   });
 
   if (map.vehicles.length === 0 && map.entries.every((e) => e.by === "foot")) return [...new Set(out)];
-  const roads = roadsOf(map);
-  const hasRoom = (p: Point) => {
-    const at = roads.nearestOpen(p, NEARBY);
+  const byRoom = new Map<number, Nav>();
+  const roadsFor = (kind: VehicleKind) => {
+    const room = roomFor(kind);
+    const roads = byRoom.get(room) ?? roadsOf(map, kind);
+    byRoom.set(room, roads);
+    return roads;
+  };
+  const hasRoom = (p: Point, kind: VehicleKind) => {
+    const at = roadsFor(kind).nearestOpen(p, NEARBY);
     return at !== null && Math.abs((at.y ?? 0) - p.y!) < 1;
   };
   const drivesNear = (from: Point) => {
-    const end = roads.findPath(from, begin)?.at(-1);
+    const end = roadsFor("truck").findPath(from, begin)?.at(-1);
     return end !== undefined && Math.hypot(end.x - begin.x, end.z - begin.z) < DROP_OFF;
   };
   map.entries.forEach((e, i) => {
     if (e.by === "foot") return;
-    if (isOutside(e) || !hasRoom(e)) out.push(`${entryNames[i]} needs more open ground around it`);
+    if (isOutside(e) || !hasRoom(e, "truck")) out.push(`${entryNames[i]} needs more open ground around it`);
     else if (!drivesNear(e)) out.push(`${entryNames[i]} has no way to drive near where the squad starts`);
   });
   map.vehicles.forEach((v, i) => {
     const name = `Vehicle ${i + 1} (${v.kind})`;
-    if (isOutside(v) || !hasRoom(v) || !ends(v, VEHICLES[v.kind].hull.half.z).every(canStand)) return out.push(`${name} needs more open ground around it`);
+    if (isOutside(v) || !hasRoom(v, v.kind) || !ends(v, VEHICLES[v.kind].hull.half.z).every(canStand)) return out.push(`${name} needs more open ground around it`);
     if (map.vehicles.slice(0, i).some((o) => Math.hypot(o.x - v.x, o.z - v.z) < 4 && Math.abs(o.y! - v.y!) < 3)) out.push(`${name} is too close to another vehicle`);
     if (!v.crew || v.route === undefined) return;
-    const drives = roads.reachable(v);
+    const drives = roadsFor(v.kind).reachable(v);
     const at = map.routes[v.route].points.findIndex((p) => !drives(p));
     if (at >= 0) out.push(`${name} can't get to point ${at + 1} of route ${v.route + 1}`);
   });

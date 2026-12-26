@@ -1,5 +1,5 @@
 import type { Awareness } from "./awareness";
-import { DRIVE_ROOM, roadsOf } from "./driver";
+import { roadsOf } from "./driver";
 import { type Fleet, VehicleStatus } from "./fleet";
 import { type GameMap, hasLineOfSight, MAX_WADE, type Spawn, terrainHeight, waterDepth } from "./map";
 import { MAX_ENEMIES } from "./map-file";
@@ -8,7 +8,7 @@ import { type Nav, navFor, type Point } from "./nav";
 import { SQUAD_SIZE, type WaveRow, type WaveTraits } from "./protocol";
 import type { Role } from "./loadout";
 import { Life, TICK_RATE } from "./soldier";
-import { type VehicleKind, VEHICLES } from "./vehicle";
+import { roomFor, type VehicleKind, VEHICLES } from "./vehicle";
 import type { Soldier } from "./world";
 
 /** Everything that decides how hard waves are. Distances in metres, times in seconds. */
@@ -63,6 +63,9 @@ export interface WavePlan {
   gap: number;
 }
 
+/** They take turns in this order. */
+const LIGHT: readonly VehicleKind[] = ["jeep", "uaz", "pickup"];
+
 const beyondSquad = (people: number) => Math.max(0, people - SQUAD_SIZE);
 
 /** Enemies on the map at the same time in a match with places for `size` people. */
@@ -84,7 +87,7 @@ export function planWave(n: number, people: number): WavePlan {
     gunners: lerp(0.1, 0.3, skill),
     snipers: n < 3 ? 0 : lerp(0.05, 0.2, skill),
     fronts: 1 + stepsReached(WAVES.fronts, n),
-    vehicles: Array.from({ length: rides }, (_, i) => (n >= WAVES.trucks && i % 2 === 0 ? "truck" : "jeep")),
+    vehicles: Array.from({ length: rides }, (_, i) => (n >= WAVES.trucks && i % 2 === 0 ? "truck" : LIGHT[(n + i) % LIGHT.length])),
     gap: lerp(...WAVES.gap, skill),
   };
 }
@@ -108,7 +111,7 @@ export function findEntries(map: GameMap): Entries {
   const vehicles = marked("vehicle");
   // Nobody knows where a level's roads lead in from, so there every wave walks unless the map says otherwise.
   if (map.level && vehicles.length === 0) return { foot: foot.length > 0 ? foot : [map.spawns[1]], vehicles: [] };
-  const drive = map.level ? roadsOf(map) : navFor(map, DRIVE_ROOM);
+  const drive = map.level ? roadsOf(map, "truck") : navFor(map, roomFor("truck"));
   if (foot.length === 0 && !map.level) foot.push(...edgePlaces(map, navFor(map), start, 0));
   if (foot.length === 0) foot.push(map.spawns[1]);
   if (vehicles.length === 0) vehicles.push(...edgePlaces(map, drive, start, 4));

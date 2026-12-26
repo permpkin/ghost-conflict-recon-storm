@@ -3,20 +3,19 @@ import { angleDelta, clamp, distance2d, headingTo } from "./math";
 import { type Nav, navFor, type Point } from "./nav";
 import { headingOf } from "./quat";
 import { joinRoute, type Leg, nextLeg } from "./route";
-import { type Drive, outline, PARKED, type Pose, type VehicleKind, VEHICLES } from "./vehicle";
+import { type Drive, outline, PARKED, type Pose, roomFor, type VehicleKind, VEHICLES } from "./vehicle";
 
-/** Clearance a driver keeps from solids: half a truck and some slack. */
-export const DRIVE_ROOM = 1.6;
 /** Trucks lose speed on anything steeper. */
 const MAX_GRADE = 0.28;
 
-/** Ways that are open to vehicles. */
-export const roadsOf = (map: GameMap) => navFor(map, DRIVE_ROOM, MAX_GRADE);
+/** Ways that are open to a vehicle. */
+export const roadsOf = (map: GameMap, kind: VehicleKind) => navFor(map, roomFor(kind), MAX_GRADE);
 
 /** `lock` is the distance needed to turn around in, and `arrive` how close counts as passing a point. */
 const STYLE = {
-  jeep: { cruise: 8, lock: 9, arrive: 4.5 },
+  car: { cruise: 8, lock: 9, arrive: 4.5 },
   truck: { cruise: 6, lock: 15, arrive: 6 },
+  tracks: { cruise: 6, lock: 5, arrive: 5 },
 } as const;
 const BACK_UP = 2;
 /** Seconds without getting anywhere before the crew gives the vehicle up. */
@@ -36,9 +35,10 @@ export function closeForWalkers(nav: Nav, cars: readonly Traffic[], guns: readon
   );
 }
 
-/** Lead a driver around other vehicles. */
-export function closeForDrivers(nav: Nav, others: readonly Traffic[]): void {
-  nav.setParked(others.map((o) => o.pose), 6, (x, z) => others.some((o) => outline(o.pose, o.kind, x, z).gap < DRIVE_ROOM));
+/** Lead the driver of such a vehicle around the others. */
+export function closeForDrivers(nav: Nav, others: readonly Traffic[], kind: VehicleKind): void {
+  const room = roomFor(kind);
+  nav.setParked(others.map((o) => o.pose), 5 + room, (x, z) => others.some((o) => outline(o.pose, o.kind, x, z).gap < room));
 }
 
 /** An AI at the wheel. It steers by where the vehicle points now, so knocks and flat tyres get corrected. */
@@ -64,7 +64,7 @@ export class Driver {
   constructor(
     private readonly kind: VehicleKind,
     private readonly nav: Nav,
-    private readonly arrive: number = STYLE[kind].arrive,
+    private readonly arrive: number = STYLE[VEHICLES[kind].type].arrive,
   ) {}
 
   /** Stop following the route for now. It is joined again at the nearest point. */
@@ -92,7 +92,7 @@ export class Driver {
     if (!this.anchor || distance2d(this.anchor, pose) > 3) this.anchor = { x: pose.x, z: pose.z, at: now };
     if (now - this.anchor.at > PATIENCE) this.finished = true;
 
-    const style = STYLE[this.kind];
+    const style = STYLE[VEHICLES[this.kind].type];
     if (!this.joined || !this.leg) {
       this.leg = joinRoute(route, pose, this.leg);
       this.joined = true;
@@ -159,7 +159,7 @@ export class Driver {
 
   private plan(pose: Pose, route: Route, others: readonly Traffic[], now: number): void {
     this.replanAt = now + 2;
-    closeForDrivers(this.nav, others);
+    closeForDrivers(this.nav, others, this.kind);
     const path = this.nav.findPath(pose, route.points[this.leg!.to]);
     if (path) this.path = path;
     // Something closed off this point, so carry on to the one after. A lone point is

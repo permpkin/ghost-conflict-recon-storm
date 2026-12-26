@@ -1,4 +1,5 @@
 import type { CoverSolid } from "./cover";
+import type { Gun } from "./kits";
 import { type Level, LEVEL_STEP } from "./level";
 import { type Box, type GameMap, terrainHeight, waterDepth } from "./map";
 import { clamp, type Vec3 } from "./math";
@@ -7,7 +8,8 @@ import { BODY_RADIUS, DT } from "./soldier";
 import { solidsAround } from "./solids";
 import { surfaceAt, WHEEL_DRAG } from "./surface";
 
-export const VEHICLE_KINDS = ["jeep", "truck"] as const;
+/** Saved maps and snapshots go by this order, so add new ones at the end. */
+export const VEHICLE_KINDS = ["jeep", "truck", "humvee", "uaz", "pickup", "bmp", "bradley", "t62", "t72", "t80", "m1"] as const;
 export type VehicleKind = (typeof VEHICLE_KINDS)[number];
 
 /** Box in vehicle space: centre plus half extents. */
@@ -33,8 +35,39 @@ export interface Window {
   tilt: number;
 }
 
+/** The gun of an armoured vehicle. It turns all the way round, and whoever has that seat aims it. */
+export interface Turret {
+  seat: number;
+  label: string;
+  /** Middle of the turret, at the height of the barrel. */
+  at: Vec3;
+  /** How far ahead of that the barrel ends. */
+  reach: number;
+  pitch: readonly [number, number];
+  /** Seconds between shots. */
+  interval: number;
+  gun: Gun;
+  /** Shells go off where they land. */
+  blast?: { radius: number; power: number; damage: number };
+}
+
+/** What someone in a seat can do from there. */
+export interface Duty {
+  driving: boolean;
+  /** Behind armour, where nothing reaches them until the vehicle goes up. */
+  shut: boolean;
+  turret: Turret | null;
+}
+
 export interface VehicleSpec {
   name: string;
+  /** Its name in the middle of a sentence. */
+  called: string;
+  /** How it moves and sounds. Tracks turn on the spot, and can't be popped. */
+  type: "car" | "truck" | "tracks";
+  /** Share of the damage of bullets that gets through its plates. Shells ignore them. */
+  plating: number;
+  turret: Turret | null;
   mass: number;
   hp: number;
   /** Height of the centre of mass above flat ground at rest. */
@@ -50,6 +83,7 @@ export interface VehicleSpec {
   topSpeed: number;
   reverseSpeed: number;
   brake: number;
+  /** Furthest turn of the front wheels, or with tracks how fast it turns, in radians a second. */
   maxSteer: number;
   axles: { z: number; x: number; steers: boolean; handbrake: boolean }[];
   hull: Hull;
@@ -72,9 +106,83 @@ const corners4 = (x: number, y: number, front: number, back: number) => [
   vec(x, y, back),
 ];
 
+const mirrored = (x: number, y: number, z: number): Vec3[] => [vec(-x, y, z), vec(x, y, z)];
+const seat = (name: string, x: number, y: number, z: number, yaw = 0): Seat => ({ name, at: vec(x, y, z), yaw });
+const seatRow = (name: string, x: number, y: number, z: number): Seat[] => [seat(`${name} left`, -x, y, z), seat(`${name} right`, x, y, z)];
+const windscreen = (x: number, y: number, z: number, width: number, height: number, tilt: number): Window[] =>
+  mirrored(x, y, z).map((at) => ({ at, width, height, yaw: 0, tilt }));
+
+const CAR = { type: "car", plating: 1, turret: null } as const;
+
+interface Armoured {
+  name: string;
+  mass: number;
+  hp: number;
+  plating: number;
+  topSpeed: number;
+  /** Half the width and length, and how high the deck and the roof of the turret are above the ground. */
+  half: { x: number; z: number };
+  deck: number;
+  roof: number;
+  /** The turret, measured from the ground. */
+  turret: Omit<Turret, "seat">;
+  /** People who ride along in the back. */
+  carries: number;
+}
+
+/** Height of the centre of mass of everything on tracks. */
+const TRACK_RIDE = 0.95;
+/** Hulls start this far above the ground, so the tracks climb what the nose would hit. */
+const BELLY = 0.55;
+
+function armoured({ name, mass, hp, plating, topSpeed, half, deck, roof, turret, carries }: Armoured): VehicleSpec {
+  const h = (y: number) => y - TRACK_RIDE;
+  const middle = turret.at;
+  const wide = half.x * 0.62;
+  return {
+    name, called: name, type: "tracks", mass, hp, plating, topSpeed,
+    ride: TRACK_RIDE,
+    wheelRadius: 0.35,
+    wheelWidth: 0.5,
+    spring: 1.6,
+    grip: 1,
+    force: mass * 5,
+    power: mass * 28,
+    reverseSpeed: 4.5,
+    brake: mass * 8,
+    maxSteer: 0.9,
+    axles: [-0.8, -0.27, 0.27, 0.8].map((z) => ({ z: z * half.z, x: half.x - 0.3, steers: false, handbrake: true })),
+    hull: hull(vec(0, h((deck + BELLY) / 2), 0), vec(half.x, (deck - BELLY) / 2, half.z)),
+    top: corners4(wide, h(roof), middle.z - wide, middle.z + wide),
+    armour: [
+      hull(vec(0, h((deck + 0.15) / 2), 0), vec(half.x, (deck - 0.15) / 2, half.z)),
+      hull(vec(middle.x, h((deck + roof) / 2), middle.z), vec(wide, (roof - deck) / 2, wide * 1.2)),
+    ],
+    windows: [],
+    turret: { ...turret, seat: 1, at: vec(middle.x, h(middle.y), middle.z) },
+    seats: [
+      seat("driver", -half.x * 0.35, h(0.5), -half.z * 0.5),
+      // Looks out over the roof, as if through a sight.
+      seat("gunner", middle.x, h(roof) - 0.75, middle.z),
+      ...Array.from({ length: carries / 2 }, (_, i) => seatRow(["back", "middle", "forward"][i], half.x * 0.4, h(0.5), half.z * (0.75 - i * 0.22))).flat(),
+    ],
+  };
+}
+
+/** A tank's main gun. */
+const CANNON = {
+  label: "main gun",
+  interval: 5,
+  pitch: [-0.12, 0.35],
+  gun: { damage: 1500, impact: 5, minSpread: 0.002, maxSpread: 0.012, kick: 0.01, settle: 0.02, aimFov: 28, pierces: true },
+  blast: { radius: 6, power: 1000, damage: 150 },
+} as const satisfies Partial<Turret>;
+
 export const VEHICLES: Record<VehicleKind, VehicleSpec> = {
   jeep: {
+    ...CAR,
     name: "Jeep",
+    called: "jeep",
     mass: 1150,
     hp: 700,
     ride: 0.62,
@@ -104,7 +212,10 @@ export const VEHICLES: Record<VehicleKind, VehicleSpec> = {
     ],
   },
   truck: {
+    ...CAR,
     name: "Truck",
+    called: "truck",
+    type: "truck",
     mass: 3900,
     hp: 1300,
     ride: 1.0,
@@ -119,31 +230,148 @@ export const VEHICLES: Record<VehicleKind, VehicleSpec> = {
     brake: 36_000,
     maxSteer: 0.55,
     axles: [
-      { z: -2.05, x: 0.88, steers: true, handbrake: false },
-      { z: 1.25, x: 0.88, steers: false, handbrake: true },
-      { z: 2.3, x: 0.88, steers: false, handbrake: true },
+      { z: -2.05, x: 0.96, steers: true, handbrake: false },
+      { z: 1.35, x: 0.96, steers: false, handbrake: true },
+      { z: 2.35, x: 0.96, steers: false, handbrake: true },
     ],
-    hull: hull(vec(0, 0.12, 0.2), vec(1.12, 0.6, 3.05)),
-    top: [...corners4(0.9, 1.35, -1.2, -0.2), ...corners4(1.05, 1.0, 0.1, 3.1)],
+    hull: hull(vec(0, 0.12, 0.2), vec(1.25, 0.6, 3.05)),
+    top: [...corners4(0.9, 1.35, -1.2, -0.2), ...corners4(1.2, 1.0, 0.1, 3.1)],
     armour: [
       hull(vec(0, 0.2, -2.05), vec(0.72, 0.5, 0.78)),
       hull(vec(0, 0.02, -0.7), vec(1.02, 0.42, 0.62)),
-      hull(vec(0, 0.2, 1.6), vec(1.1, 0.45, 1.6)),
+      hull(vec(0, 0.2, 1.6), vec(1.24, 0.45, 1.6)),
     ],
     windows: [
       ...[-0.47, 0.47].map((x) => ({ at: vec(x, 0.99, -1.24), width: 0.88, height: 0.62, yaw: 0, tilt: 0.1 })),
       ...[-1, 1].map((x) => ({ at: vec(x, 0.64, -0.78), width: 0.86, height: 0.48, yaw: Math.PI / 2, tilt: 0 })),
     ],
     seats: [
-      { name: "driver", at: vec(-0.5, 0, -0.35), yaw: 0 },
-      { name: "front", at: vec(0.5, 0, -0.35), yaw: 0 },
+      { name: "driver", at: vec(-0.5, 0, -0.8), yaw: 0 },
+      { name: "front", at: vec(0.5, 0, -0.8), yaw: 0 },
       ...(["back", "middle", "forward"] as const).flatMap((row, i): Seat[] => [
         { name: `${row} left`, at: vec(-0.76, 0.12, 2.55 - i * 0.95), yaw: -Math.PI / 2 },
         { name: `${row} right`, at: vec(0.76, 0.12, 2.55 - i * 0.95), yaw: Math.PI / 2 },
       ]),
     ],
   },
+  humvee: {
+    ...CAR,
+    name: "Humvee",
+    called: "Humvee",
+    mass: 2400,
+    hp: 1100,
+    plating: 0.7,
+    ride: 0.75,
+    wheelRadius: 0.41,
+    wheelWidth: 0.36,
+    spring: 1.7,
+    grip: 1.05,
+    force: 14_500,
+    power: 115_000,
+    topSpeed: 17,
+    reverseSpeed: 6,
+    brake: 25_000,
+    maxSteer: 0.55,
+    axles: [
+      { z: -1.63, x: 0.95, steers: true, handbrake: false },
+      { z: 1.6, x: 0.95, steers: false, handbrake: true },
+    ],
+    hull: hull(vec(0, 0, 0.13), vec(1.08, 0.34, 2.28)),
+    top: corners4(0.85, 1.03, -0.6, 0.9),
+    armour: [hull(vec(0, 0.02, -1.45), vec(1.05, 0.33, 0.7)), hull(vec(0, 0.02, 0.82), vec(1.08, 0.36, 1.58))],
+    windows: windscreen(0.5, 0.71, -0.75, 0.94, 0.4, 0.1),
+    seats: [seat("driver", -0.52, -0.3, -0.05), seat("front", 0.52, -0.3, -0.05), ...seatRow("back", 0.52, -0.3, 0.8)],
+  },
+  uaz: {
+    ...CAR,
+    name: "UAZ",
+    called: "UAZ",
+    mass: 1650,
+    hp: 750,
+    ride: 0.68,
+    wheelRadius: 0.41,
+    wheelWidth: 0.2,
+    spring: 1.7,
+    grip: 1.05,
+    force: 10_000,
+    power: 72_000,
+    topSpeed: 17,
+    reverseSpeed: 6,
+    brake: 17_000,
+    maxSteer: 0.58,
+    axles: [
+      { z: -1.1, x: 0.8, steers: true, handbrake: false },
+      { z: 1.1, x: 0.8, steers: false, handbrake: true },
+    ],
+    hull: hull(vec(0, 0.02, 0.15), vec(0.9, 0.33, 1.93)),
+    top: corners4(0.7, 1.3, -0.3, 0.3),
+    armour: [hull(vec(0, 0.08, -1.1), vec(0.86, 0.36, 0.65)), hull(vec(0, 0.02, 0.8), vec(0.9, 0.34, 1.27))],
+    windows: windscreen(0.36, 0.86, -0.32, 0.68, 0.5, 0.2),
+    seats: [seat("driver", -0.4, -0.16, 0.2), seat("front", 0.4, -0.16, 0.2), ...seatRow("back", 0.4, -0.12, 1.15)],
+  },
+  pickup: {
+    ...CAR,
+    name: "Pickup",
+    called: "pickup",
+    mass: 1700,
+    hp: 700,
+    ride: 0.66,
+    wheelRadius: 0.32,
+    wheelWidth: 0.24,
+    spring: 1.7,
+    grip: 1.05,
+    force: 11_000,
+    power: 95_000,
+    topSpeed: 19,
+    reverseSpeed: 6,
+    brake: 18_000,
+    maxSteer: 0.56,
+    axles: [
+      { z: -1.24, x: 0.71, steers: true, handbrake: false },
+      { z: 1.35, x: 0.71, steers: false, handbrake: true },
+    ],
+    hull: hull(vec(0, -0.02, 0.1), vec(0.85, 0.3, 2.35)),
+    top: corners4(0.72, 1, -0.45, 0.35),
+    armour: [hull(vec(0, -0.02, -1.45), vec(0.83, 0.3, 0.75)), hull(vec(0, -0.02, 0.87), vec(0.85, 0.3, 1.57))],
+    windows: windscreen(0.36, 0.66, -0.55, 0.68, 0.46, 0.5),
+    seats: [seat("driver", -0.36, -0.42, -0.05), seat("front", 0.36, -0.42, -0.05), ...seatRow("bed", 0.42, -0.1, 1.45)],
+  },
+  bmp: armoured({
+    name: "BMP", mass: 13_000, hp: 1300, plating: 0.15, topSpeed: 14, half: { x: 1.47, z: 3.36 }, deck: 1.6, roof: 2.2, carries: 6,
+    turret: { ...CANNON, label: "cannon", interval: 4, at: vec(0, 1.83, 0.57), reach: 2.5, gun: { ...CANNON.gun, damage: 700 }, blast: { radius: 4.5, power: 600, damage: 110 } },
+  }),
+  bradley: armoured({
+    name: "Bradley", mass: 22_000, hp: 1600, plating: 0.12, topSpeed: 14, half: { x: 1.6, z: 3.3 }, deck: 2, roof: 2.75, carries: 6,
+    turret: {
+      label: "autocannon", at: vec(-0.16, 2.43, 0.53), reach: 3.2, interval: 0.3, pitch: CANNON.pitch,
+      gun: { damage: 110, impact: 3, minSpread: 0.004, maxSpread: 0.02, kick: 0.003, settle: 0.02, aimFov: 32, pierces: true },
+    },
+  }),
+  t62: armoured({
+    name: "T-62", mass: 36_000, hp: 2100, plating: 0.05, topSpeed: 11, half: { x: 1.62, z: 3.3 }, deck: 1.5, roof: 2.25, carries: 0,
+    turret: { ...CANNON, interval: 5.5, at: vec(0, 1.79, -0.16), reach: 5.8 },
+  }),
+  t72: armoured({
+    name: "T-72", mass: 41_000, hp: 2400, plating: 0.05, topSpeed: 12, half: { x: 1.8, z: 3.5 }, deck: 1.4, roof: 2.15, carries: 0,
+    turret: { ...CANNON, at: vec(0, 1.74, 0.31), reach: 6.2 },
+  }),
+  t80: armoured({
+    name: "T-80", mass: 44_000, hp: 2500, plating: 0.05, topSpeed: 13, half: { x: 1.74, z: 3.58 }, deck: 1.5, roof: 2.2, carries: 0,
+    turret: { ...CANNON, at: vec(0, 1.74, 0.47), reach: 6.6 },
+  }),
+  m1: armoured({
+    name: "M1 Abrams", mass: 57_000, hp: 2800, plating: 0.05, topSpeed: 13, half: { x: 1.84, z: 3.95 }, deck: 1.4, roof: 2.35, carries: 0,
+    turret: { ...CANNON, at: vec(0, 1.77, -0.57), reach: 4.9 },
+  }),
 };
+
+export const dutyOf = (kind: VehicleKind, seat: number): Duty => {
+  const { type, turret } = VEHICLES[kind];
+  return { driving: seat === 0, shut: type === "tracks", turret: turret?.seat === seat ? turret : null };
+};
+
+/** Room a driver keeps to either side of its middle: half its width and some slack. */
+export const roomFor = (kind: VehicleKind) => (VEHICLES[kind].type === "tracks" ? 2.3 : 1.6);
 
 export interface Pose {
   x: number;
@@ -373,6 +601,8 @@ function stepWheels(map: GameMap, s: VehicleState, spec: VehicleSpec, drive: Dri
   // Work out every wheel before moving anything, so wheel order can't nudge a parked vehicle.
   const pushes: [Vec3, Vec3][] = [];
   const wander = s.flats === 0 ? 0 : flatPull(spec, s.flats) * Math.min(1, Math.abs(forwardSpeed) / 3);
+  const tracked = spec.type === "tracks";
+  const turning = tracked ? dot(s.w, up) : 0;
   for (const [i, axle] of spec.axles.entries()) {
     for (const end of [0, 1]) {
       const x = end === 0 ? -axle.x : axle.x;
@@ -381,7 +611,7 @@ function stepWheels(map: GameMap, s: VehicleState, spec: VehicleSpec, drive: Dri
       if (press === 0) continue;
       const r = rotate(s.q, vec(x, -spec.ride - sag(spec) + (flat ? flatDrop(spec) : 0) + press, axle.z));
       const n = groundNormal(map, s.x + r.x, s.y + r.y, s.z + r.z);
-      const v = velocityAt(s, r);
+      let v = velocityAt(s, r);
       const stop = Math.max(0, press - BUMP_STOP) * 5;
       const load = share * (omega * omega * (press + stop) - 2 * DAMPING * omega * dot(v, n));
       if (load <= 0) continue;
@@ -390,6 +620,8 @@ function stepWheels(map: GameMap, s: VehicleState, spec: VehicleSpec, drive: Dri
       let ahead = rotate(s.q, vec(Math.sin(a), 0, -Math.cos(a)));
       ahead = unit(plus(ahead, n, -dot(ahead, n)));
       const side = cross(ahead, n);
+      // Tracks slip sideways as they turn, so only the rest of the motion meets their grip.
+      if (tracked) v = plus(v, cross(up, r), -turning);
       const rolling = dot(v, ahead);
       const locked = drive.handbrake && axle.handbrake;
       const stopping = (share * rolling) / H;
@@ -411,6 +643,8 @@ function stepWheels(map: GameMap, s: VehicleState, spec: VehicleSpec, drive: Dri
     }
   }
   for (const [r, impulse] of pushes) push(s, spec, r, impulse);
+  // The two tracks run at different speeds. Backing up it steers like a car, so the same keys lead the same way.
+  if (tracked && pushes.length > wheels) s.w = plus(s.w, up, ((forwardSpeed < -0.5 ? s.steer : -s.steer) - turning) * Math.min(1, 8 * H));
 }
 
 function hitTerrain(map: GameMap, s: VehicleState, spec: VehicleSpec): number {
@@ -593,7 +827,8 @@ export function rayVehicle(o: Vec3, d: Vec3, p: Pose, kind: VehicleKind, max: nu
 /** First wheel along a ray, or null. */
 export function rayWheels(o: Vec3, d: Vec3, p: Pose, kind: VehicleKind, max: number): { t: number; wheel: number } | null {
   const spec = VEHICLES[kind];
-  if (!reaches(o, d, p, spec, max)) return null;
+  // Tracks are part of the armour.
+  if (spec.type === "tracks" || !reaches(o, d, p, spec, max)) return null;
   const lo = toLocal(p, o);
   const ld = unrotate(p.q, d);
   const { wheelRadius: r, wheelWidth } = spec;
@@ -705,7 +940,7 @@ export function vehicleCover(p: Pose, kind: VehicleKind): CoverSolid {
 
 /** Keep someone on foot outside a vehicle. Returns true when they were touching it. */
 export function pushClear(b: { x: number; y: number; z: number }, p: Pose, kind: VehicleKind): boolean {
-  if (Math.hypot(b.x - p.x, b.z - p.z) > 5 || Math.abs(b.y + 0.9 - p.y) > 2) return false;
+  if (Math.hypot(b.x - p.x, b.z - p.z) > VEHICLES[kind].hull.half.z + 2 || Math.abs(b.y + 0.9 - p.y) > 2) return false;
   const o = outline(p, kind, b.x, b.z, BODY_RADIUS);
   if (o.gap >= 0) return false;
   b.x -= o.nx * o.gap;

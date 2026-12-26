@@ -50,11 +50,11 @@ export function forest(): MapFile {
       { x: 0, z: -72, yaw: 3.142 },
     ],
     vehicles: [
-      { kind: "jeep", x: 9, z: 67, yaw: 0, team: 0 },
+      { kind: "humvee", x: 9, z: 67, yaw: 0, team: 0 },
       { kind: "truck", x: -9, z: 68, yaw: 0, team: 0 },
       { kind: "jeep", x: -9, z: -72, yaw: 3.142, team: 1 },
       { kind: "truck", x: 9.5, z: -72, yaw: 3.142, team: 1 },
-      { kind: "jeep", x: 22, z: -4, yaw: 0.8, team: 1, crew: 3, route: 0 },
+      { kind: "uaz", x: 22, z: -4, yaw: 0.8, team: 1, crew: 3, route: 0 },
     ],
     stands: [{ x: 4, z: -20, yaw: 0 }],
     entries: [

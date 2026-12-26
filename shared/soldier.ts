@@ -5,12 +5,14 @@ import {
 import { Dive, DIVE_SPEED, DIVE_TIME, diveDrag, type DiveKind, divePoints, VAULT_CLIMB } from "./dive";
 import { Grip, type GripId, HOLD, holderInput, keepRoom } from "./hold";
 import { isKnockedDown, land, lyingShare, RISE_TIME, stepImpact } from "./impact";
+import type { Gun } from "./kits";
 import { type Level, LEVEL_STEP } from "./level";
 import { fullLoad, gunIn, type Guns, type Slot, type Weapon } from "./loadout";
 import { type GameMap, MAX_WADE, raycastWorld, standingHeight, STEP_HEIGHT, terrainHeight, waterDepth } from "./map";
 import { aimDirection, clamp, lerp, pointAlong, type Vec3 } from "./math";
 import { solidsAround } from "./solids";
 import { findVault, isOver } from "./vault";
+import type { Duty } from "./vehicle";
 
 export const TICK_RATE = 30;
 export const DT = 1 / TICK_RATE;
@@ -411,14 +413,21 @@ export function stepBody(map: GameMap, b: Body, guns: Guns, raw: Input, vehicles
 }
 
 /** Advance someone in a vehicle seat. They aim and shoot, but the vehicle moves them. */
-export function stepRider(b: Body, guns: Guns, input: Input, speed: number, driving: boolean): boolean {
+export function stepRider(b: Body, guns: Guns, input: Input, speed: number, { driving, shut, turret }: Duty): boolean {
   stepImpact(b);
   b.windup = b.dive = b.diveTime = 0;
-  const turned = Math.abs(b.yaw - input.yaw) + Math.abs(b.pitch - input.pitch);
+  const pitch = turret ? clamp(input.pitch, ...turret.pitch) : input.pitch;
+  const turned = Math.abs(b.yaw - input.yaw) + Math.abs(b.pitch - pitch);
   b.yaw = input.yaw;
-  b.pitch = input.pitch;
+  b.pitch = pitch;
   b.stance = Stance.Crouch;
-  b.buttons = driving ? input.buttons & ~(Button.Fire | Button.Aim) : input.buttons;
+  if (turret) {
+    // The weapon they carry stays as it was.
+    b.buttons = (input.buttons & ~Button.Sidearm) | (b.buttons & Button.Sidearm);
+    b.reloading = 0;
+    return stepMounted(b, turret.gun, turret.interval, turned + speed * 0.002, has(input.buttons, Button.Fire));
+  }
+  b.buttons = driving || shut ? input.buttons & ~(Button.Fire | Button.Aim) : input.buttons;
   stepSlot(b, guns, input);
   // A moving vehicle shakes the aim, less than running does.
   b.vx = speed * 0.25;
@@ -426,6 +435,18 @@ export function stepRider(b: Body, guns: Guns, input: Input, speed: number, driv
   const fired = stepWeapon(b, gunIn(guns, b.slot), { ...input, buttons: b.buttons }, turned);
   b.vx = 0;
   return fired;
+}
+
+/** The trigger and the spread of a gun on a mount. `turned` is how far it moved this tick. */
+export function stepMounted(b: Body, gun: Gun | undefined, interval: number, turned: number, trigger: boolean): boolean {
+  b.cooldown = Math.max(-DT, b.cooldown - DT);
+  if (gun) {
+    const wanted = clamp(gun.minSpread + turned * 0.06, 0, gun.maxSpread);
+    b.spread = Math.min(gun.maxSpread, Math.max(wanted, b.spread - gun.settle * DT));
+  }
+  if (!trigger || b.cooldown > 0) return false;
+  b.cooldown += interval;
+  return true;
 }
 
 function moveAndCollide(map: GameMap, b: Body): void {

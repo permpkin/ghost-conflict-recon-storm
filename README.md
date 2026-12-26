@@ -28,7 +28,7 @@ terminals and open http://localhost:5173.
 
 ## Original Ghost Recon models
 
-If you own Ghost Recon (2001), the game can show its soldiers, weapons, animations, trees and grass, and you can play its levels.
+If you own Ghost Recon (2001), the game can show its soldiers, weapons, animations, vehicles, trees and grass, and you can play its levels.
 
 1. Copy the game's `Data` and `Mods` folders into `TEMP_DATA_AND_MODS`, next to this file. If the expansions Desert Siege
    and Island Thunder are installed, they are in `Mods` as `Mp1` and `Mp2`, and are converted too.
@@ -39,10 +39,12 @@ If you own Ghost Recon (2001), the game can show its soldiers, weapons, animatio
   and `npm run dev` ever ask for them. `npm run build` and `npm run deploy` write `dist/`, which never contains them,
   so the public game keeps its own look.
 - **Which ones are used** is listed in `client/model-list.ts` and `client/motion-list.ts`.
-- **Without them**, or for anything missing, everything keeps its own look. Vehicles always do, and palms do
+- **Without them**, or for anything missing, everything keeps its own look. Palms do
   without Desert Siege.
-- **Looks:** desert maps and Desert Siege levels use the soldiers, weapons, plants and surfaces of Desert Siege. Island Thunder
-  levels use its soldiers and weapons. `LOOKS` in `client/model-list.ts` lists what they replace.
+- **Looks:** desert maps and Desert Siege levels use the soldiers, weapons, truck, T-72, plants and surfaces of Desert Siege. Island Thunder
+  levels use its soldiers, weapons and BMP. `LOOKS` in `client/model-list.ts` lists what they replace.
+- **Vehicles** are scaled and moved to fit the game's wheels: `VEHICLE_MODELS` in `client/model-list.ts`. Only the look
+  changes, never how they drive or where they can be hit.
 - `tools/ghost-recon/` reads the original formats: `.chr`, `.qob`, `.pob` and `.map` models, `.bmf` motions, `.rsb` textures,
   and `.mis` and `.env` missions.
 
@@ -53,7 +55,7 @@ each expansion under "Desert Siege" and "Island Thunder". The training ground is
 
 - **What comes across:** the level's own shapes, textures, baked light, sky, fog and time of day, where the squad starts,
   the enemies and their patrols, plants to hide in, and trees that can be felled.
-- **What doesn't:** objectives and scripts, reinforcements, and vehicles. Doors stand open. Multiplayer maps have no enemies
+- **What doesn't:** objectives and scripts, reinforcements, and where vehicles stood. Doors stand open. Multiplayer maps have no enemies
   of their own, so `levels.ts` spreads some out. Shells leave no craters on these levels.
 - **How they work:** other maps have one height for each spot. A level is a set of triangles (`shared/level.ts`), so there can
   be tunnels, bridges and several storeys. It comes with a list of every place to walk that can be reached from the start
@@ -350,14 +352,19 @@ with the numbers to tune in `HOLD`, and `Holds` keeps who holds whom on the serv
 
 ## Vehicles
 
-The jeep seats 4 and the truck seats 8. `shared/vehicle.ts` holds the driving physics, which the server
+There are a jeep, Humvee, UAZ, pickup and truck, the armoured carriers BMP and Bradley, and the tanks T-62, T-72, T-80 and
+M1. `VEHICLES` in `shared/vehicle.ts` lists their seats, speed and strength. That file also holds the driving physics, which the server
 and the driver's browser both run. `shared/fleet.ts` runs only on the server and decides who sits where,
 crashes, damage and explosions.
 
 - The first player in drives. Passengers can shoot, the driver can't.
+- **Armour** turns on the spot. The second seat aims and fires the turret, which never runs out but needs loading.
+  R moves the driver to the gun, and Space takes the wheel back.
+  Rifle bullets hardly scratch the hull, while grenades, mortars and shells do real damage. The crew inside can't be hit until it blows up.
+- Armour stands on no built-in map and comes in no wave. Place it in the map editor, with an enemy crew if you like.
 - AI squad mates on follow get in with a player and get out with them. They never drive.
 - Vehicles placed for an enemy crew only have one in co-op. The crew stops and gets out when alerted, then drives
-  on. Once a vehicle is empty, players can take it.
+  on. In armour the driver and gunner stay in and fight. Once a vehicle is empty, players can take it.
 - Nobody can board a vehicle that has an enemy in it.
 - A vehicle at zero condition burns for four seconds, then explodes.
 - Tyres pop one at a time. Each flat drops that corner, halves its grip, drags, lowers top speed and pulls the

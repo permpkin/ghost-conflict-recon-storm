@@ -46,9 +46,9 @@ export function desert(): MapFile {
     vehicles: [
       { kind: "jeep", x: 9.5, z: 65, yaw: 0, team: 0 },
       { kind: "truck", x: -8, z: 66, yaw: 0, team: 0 },
-      { kind: "jeep", x: -9.5, z: -70, yaw: 3.142, team: 1 },
+      { kind: "uaz", x: -9.5, z: -70, yaw: 3.142, team: 1 },
       { kind: "truck", x: 10.5, z: -71, yaw: 3.142, team: 1 },
-      { kind: "jeep", x: 28, z: -6, yaw: 0, team: 1, crew: 3, route: 0 },
+      { kind: "pickup", x: 28, z: -6, yaw: 0, team: 1, crew: 3, route: 0 },
     ],
     stands: [{ x: 0, z: -16, yaw: 0 }],
     entries: [

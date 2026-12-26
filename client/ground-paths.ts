@@ -3,6 +3,7 @@ import { closeForDrivers, closeForWalkers, roadsOf, type Traffic } from "../shar
 import { type GameMap, standingHeight, terrainHeight } from "../shared/map";
 import { distance2d, type Vec3 } from "../shared/math";
 import { type Nav, navFor, type Point, type Waypoint } from "../shared/nav";
+import { roomFor, type VehicleKind } from "../shared/vehicle";
 import type { Area } from "../shared/scenery";
 import { VAULT_TOP } from "../shared/vault";
 
@@ -62,7 +63,7 @@ export class GroundPaths {
   private readonly lines = new Map<string, Line>();
   private readonly walkers: Nav;
   /** Built when somebody first drives. */
-  private drivers: Nav | null = null;
+  private readonly drivers = new Map<number, Nav>();
   /** Shared by all lines, so that they drift together. */
   private readonly drift = { value: 0 };
   private readonly pixels = { value: 1 };
@@ -82,7 +83,7 @@ export class GroundPaths {
   /** Something broke, so ways may have opened. */
   mapChanged(area: Area): void {
     this.walkers.refresh(area);
-    this.drivers?.refresh(area);
+    for (const nav of this.drivers.values()) nav.refresh(area);
   }
 
   /** What stands in the way right now. Call once per frame, before drawing. */
@@ -137,8 +138,8 @@ export class GroundPaths {
   }
 
   /** The nearest spot someone could stand on, or a vehicle could stop at. */
-  openSpot(at: Vec3, drive: boolean): Vec3 | null {
-    const spot = drive ? this.roads().nearestOpen(at, SNAP.drive) : this.walkers.nearestOpen(at, SNAP.walk);
+  openSpot(at: Vec3, drive?: number): Vec3 | null {
+    const spot = drive !== undefined ? this.roads(this.kindOf(drive)).nearestOpen(at, SNAP.drive) : this.walkers.nearestOpen(at, SNAP.walk);
     return spot && { x: spot.x, y: spot.y ?? standingHeight(this.map, spot.x, spot.z, at.y), z: spot.z };
   }
 
@@ -160,15 +161,23 @@ export class GroundPaths {
       closeForWalkers(this.walkers, this.cars, this.guns);
       return this.walkers.findPath(from, to);
     }
-    const roads = this.roads();
-    closeForDrivers(roads, this.cars.filter((c) => c.id !== drive));
+    const kind = this.kindOf(drive);
+    const roads = this.roads(kind);
+    closeForDrivers(roads, this.cars.filter((c) => c.id !== drive), kind);
     const route = roads.findPath(from, to);
     const end = route?.at(-1);
     return end && distance2d(end, to) > OFF_TARGET ? null : route;
   }
 
-  private roads(): Nav {
-    return (this.drivers ??= roadsOf(this.map));
+  private kindOf(car: number): VehicleKind {
+    return this.cars.find((c) => c.id === car)?.kind ?? "jeep";
+  }
+
+  private roads(kind: VehicleKind): Nav {
+    const room = roomFor(kind);
+    const roads = this.drivers.get(room) ?? roadsOf(this.map, kind);
+    this.drivers.set(room, roads);
+    return roads;
   }
 
   private add(key: string): Line {

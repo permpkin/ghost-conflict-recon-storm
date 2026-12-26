@@ -31,11 +31,11 @@ export function city(): MapFile {
       { x: 0, z: -76, yaw: 3.142 },
     ],
     vehicles: [
-      { kind: "jeep", x: 24, z: 74, yaw: 0, team: 0 },
+      { kind: "humvee", x: 24, z: 74, yaw: 0, team: 0 },
       { kind: "truck", x: -24, z: 73, yaw: 0, team: 0 },
       { kind: "jeep", x: -24, z: -75, yaw: 3.142, team: 1 },
       { kind: "truck", x: 24, z: -74, yaw: 3.142, team: 1 },
-      { kind: "jeep", x: 24, z: 4, yaw: 0, team: 1, crew: 2, route: 0 },
+      { kind: "uaz", x: 24, z: 4, yaw: 0, team: 1, crew: 2, route: 0 },
       { kind: "truck", x: -24, z: -20, yaw: 3.142, team: 1, crew: 4, route: 1 },
     ],
     stands: [{ x: 0, z: 0, yaw: 0 }],

@@ -5,6 +5,7 @@ import { type Level, settled } from "../../shared/level";
 import { isLevelEdit, LEVEL_LIMITS, type LevelEdit, LIMITS, type MapFile, type MapSize, MAX_ENEMIES, MAX_ITEMS, packSamples, type SavedFile, samplesFor, unpackSamples, WHITE } from "../../shared/map-file";
 import { rimAt, sketch } from "../../shared/maps/sketch";
 import { clamp } from "../../shared/math";
+import { VEHICLES } from "../../shared/vehicle";
 import { reframe, reframeLevels } from "./brush";
 
 export type Lists = "items" | "zones" | "guards" | "spawns" | "vehicles" | "stands" | "entries";
@@ -26,7 +27,6 @@ const HISTORY = 60;
 const NEW_LAND = 40;
 /** Room for a squad between its start and the edge of the map. */
 const EDGE_ROOM = 12;
-const VEHICLE_SIZE = { jeep: [1, 2], truck: [1.4, 3.5] } as const;
 /** What the editor changes of a level. The fields of its ground are only there to be read. */
 function bodyOf({ level: _id, ...contents }: LevelEdit, { info: { hour, size } }: Level): Body {
   return { ...contents, biome: "forest", hour, size, relief: 1, water: null, zones: [] };
@@ -255,7 +255,7 @@ export class MapDocument {
       offer("items", i, o.kind === "road" ? 5000 + w * d : w * d, hit);
     });
     this.body.vehicles.forEach((o, i) => {
-      const [half, long] = VEHICLE_SIZE[o.kind];
+      const { x: half, z: long } = VEHICLES[o.kind].hull.half;
       offer("vehicles", i, half * long, Math.hypot(x - o.x, z - o.z) < long + slack);
     });
     this.body.guards.forEach((o, i) => offer("guards", i, 0.5, Math.hypot(x - o.x, z - o.z) < 1.4 + slack));

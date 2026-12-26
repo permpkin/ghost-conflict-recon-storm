@@ -143,7 +143,7 @@ describe("vehicles on a level", () => {
   });
 
   it("only have roads where they fit, and drive as close as those lead", () => {
-    const roads = roadsOf(map);
+    const roads = roadsOf(map, "truck");
     expect(roads.isOpen(0, 25, 0)).toBe(true);
     expect(roads.isOpen(0, 0, 0)).toBe(false);
     expect(roads.reachable({ x: 0, y: 0, z: 25 })({ x: 0, y: 0, z: -25 })).toBe(false);

@@ -201,7 +201,7 @@ describe("riding", () => {
   });
 });
 
-describe.each(VEHICLE_KINDS)("%s with flat tyres", (kind) => {
+describe.each(VEHICLE_KINDS.filter((k) => VEHICLES[k].type !== "tracks"))("%s with flat tyres", (kind) => {
   const run = (flats: number, ticks: number, drive = go(1)) => {
     const s = createVehicle(flat, kind, 0, 80, 0);
     s.flats = flats;
@@ -481,5 +481,89 @@ describe("AI squad", () => {
     press(1, Button.Ride);
     run(90);
     expect(jeep.seats.every((s) => s === null)).toBe(true);
+  });
+});
+
+describe("armoured vehicles", () => {
+  /** Player 1 at the wheel and player 2 at the gun of a tank, on open ground. */
+  function crew(mode: "coop" | "versus" = "coop") {
+    const open = { ...map, heights: flat.heights, boxes: [], plants: [], vehicles: [{ kind: "t72" as const, x: 0, z: 60, yaw: 0, team: 0 as const }] };
+    const game = setup(2, mode, open);
+    game.stand(1, 0);
+    game.press(1, Button.Ride);
+    return { ...game, tank: game.w.fleet.vehicles[0] };
+  }
+  const board = ({ w, mine, tank }: ReturnType<typeof crew>, id: number) => {
+    tank.seats[1] = mine(id).id;
+    w.step();
+  };
+
+  it("turns on the spot", () => {
+    const s = createVehicle(flat, "t72", 0, 0, 0);
+    for (let i = 0; i < 60; i++) stepVehicle(flat, s, "t72", go(0, 1));
+    expect(headingOf(s.q)).toBeLessThan(-1);
+    expect(Math.hypot(s.x, s.z)).toBeLessThan(0.3);
+  });
+
+  it("fires shells that need loading, whoever is at the gun", () => {
+    const game = crew();
+    const { w, send, mine, tank } = game;
+    board(game, 2);
+    const events: GameEvent[] = [];
+    const fire = (ticks: number) => {
+      for (let i = 0; i < ticks; i++) {
+        send(2, { yaw: 1, pitch: -0.05, buttons: Button.Fire });
+        w.step();
+        events.push(...w.takeEvents());
+      }
+    };
+    fire(30);
+    expect(events.filter((e) => e.k === "shot" && e.id === mine(2).id)).toHaveLength(1);
+    expect(events.filter((e) => e.k === "blast")).toHaveLength(1);
+    // Someone else sits down at the same gun.
+    tank.seats[1] = null;
+    w.step();
+    tank.seats[1] = mine(2).id;
+    mine(2).body.cooldown = 0;
+    fire(30);
+    expect(events.filter((e) => e.k === "blast")).toHaveLength(1);
+    fire(VEHICLES.t72.turret!.interval * 30);
+    expect(events.filter((e) => e.k === "blast")).toHaveLength(2);
+  });
+
+  it("lets one person switch between the wheel and the gun", () => {
+    const { w, press, mine, tank } = crew();
+    press(1, Button.Reload);
+    expect(tank.seats.slice(0, 2)).toEqual([null, mine(1).id]);
+    press(1, Button.Handbrake);
+    expect(tank.seats.slice(0, 2)).toEqual([mine(1).id, null]);
+    // A person at the gun keeps it.
+    tank.seats[1] = mine(2).id;
+    w.step();
+    press(1, Button.Reload);
+    expect(tank.seats.slice(0, 2)).toEqual([mine(1).id, mine(2).id]);
+  });
+
+  it("keeps its crew safe until it blows up", () => {
+    const { w, mine, tank } = crew();
+    const { x, y, z } = tank.state;
+    w.explode({ x: x + 2.4, y, z }, mine(2), { radius: 6, power: 100, damage: 150 });
+    expect(mine(1).hp).toBe(100);
+    expect(tank.hp).toBeLessThan(VEHICLES.t72.hp);
+    expect(tank.state.flats).toBe(0);
+    for (let i = 0; i < 20; i++) w.explode({ x: x + 2.4, y, z }, mine(2), { radius: 6, power: 100, damage: 150 });
+    const driver = mine(1);
+    for (let i = 0; i < 150; i++) w.step();
+    expect(tank.status).toBe(VehicleStatus.Wreck);
+    expect(driver.life).not.toBe(Life.Active);
+  });
+
+  it("shrugs off bullets but not shells", () => {
+    const { w, mine, tank } = crew("versus");
+    const by = mine(2);
+    w.fleet.shot({ t: 1, vehicle: tank, wheel: null }, 34, by);
+    expect(VEHICLES.t72.hp - tank.hp).toBeLessThan(2);
+    w.fleet.shot({ t: 1, vehicle: tank, wheel: null }, 1500, by, true);
+    expect(VEHICLES.t72.hp - tank.hp).toBeGreaterThan(700);
   });
 });

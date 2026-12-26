@@ -53,7 +53,7 @@ export function swamp(): MapFile {
     vehicles: [
       { kind: "jeep", x: 8, z: 69, yaw: 0, team: 0 },
       { kind: "jeep", x: -8, z: -73, yaw: 3.142, team: 1 },
-      { kind: "jeep", x: 34, z: 26, yaw: 0, team: 1, crew: 3, route: 0 },
+      { kind: "uaz", x: 34, z: 26, yaw: 0, team: 1, crew: 3, route: 0 },
     ],
     stands: [{ x: -2, z: -11, yaw: 0 }],
     entries: [

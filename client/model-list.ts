@@ -1,6 +1,7 @@
 import type { Theme } from "../shared/level";
 import type { GunId, ModelId, Role } from "../shared/loadout";
 import type { Surface } from "../shared/surface";
+import type { VehicleKind } from "../shared/vehicle";
 
 /** Original Ghost Recon models and textures the game uses. `npm run convert` packs exactly these, under these names. */
 
@@ -37,6 +38,28 @@ export const WEAPONS = {
   "hostile:pistol": "iw_pistol_m1911",
 } as const;
 export type WeaponModel = keyof typeof WEAPONS;
+
+interface VehicleSource {
+  file: string;
+  /** Some were drawn larger than life. This brings them to the size the game drives. */
+  scale: number;
+  /** How far it moves back, in metres, to sit on the game's wheels. */
+  back?: number;
+}
+
+export const VEHICLE_MODELS: Record<VehicleKind, VehicleSource> = {
+  jeep: { file: "pow_jeep", scale: 0.856 },
+  truck: { file: "truck_m35", scale: 0.87, back: -0.25 },
+  humvee: { file: "humvee", scale: 0.9 },
+  uaz: { file: "v_uaz", scale: 1, back: -0.21 },
+  pickup: { file: "pickup_truck", scale: 0.92, back: 0.1 },
+  bmp: { file: "iv_apc_bmp", scale: 0.84, back: 0.42 },
+  bradley: { file: "iv_apc_bradley", scale: 1, back: 0.27 },
+  t62: { file: "v_t62", scale: 0.88, back: 0.03 },
+  t72: { file: "iv_tank_t72", scale: 1 },
+  t80: { file: "iv_t80u", scale: 0.82, back: -0.05 },
+  m1: { file: "iv_tank_m1", scale: 0.81, back: -0.76 },
+};
 
 /** The originals for each gun a player can pick, the best first. The next is used when one wasn't converted. */
 export const GUN_MODELS: Record<GunId, readonly WeaponModel[]> = {
@@ -103,6 +126,7 @@ interface Look {
   from: readonly [string, string];
   soldiers: Record<SoldierModel, { body: string; face: string }>;
   weapons: Partial<Record<WeaponModel, string>>;
+  vehicles: Partial<Record<VehicleKind, VehicleSource>>;
   trees: Partial<Record<TreeModel | "palm", readonly (readonly [string, string])[]>>;
   cards: Partial<Record<keyof typeof CARDS, Picked>>;
   covers: Partial<Record<Cover, Picked>>;
@@ -132,6 +156,10 @@ export const LOOKS: Record<Theme, Look> = {
       "hostile:assault": "w_ak47",
       "hostile:gunner": "pkm",
       "hostile:medic": "w_bizon9mm",
+    },
+    vehicles: {
+      truck: { ...VEHICLE_MODELS.truck, file: "desert_m35_truck" },
+      t72: { file: "desert_tank_t72", scale: 1 },
     },
     trees: {
       palm: [["d01_beach", "palmtall"]],
@@ -182,6 +210,7 @@ export const LOOKS: Record<Theme, Look> = {
       "hostile:medic": "w_starz84",
       "hostile:pistol": "w_makarov",
     },
+    vehicles: { bmp: { file: "v_bmp", scale: 0.845 } },
     trees: {},
     cards: {},
     covers: {},

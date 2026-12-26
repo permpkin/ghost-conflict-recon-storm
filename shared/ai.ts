@@ -29,7 +29,7 @@ import { joinRoute, type Leg, nextLeg } from "./route";
 import type { Area } from "./scenery";
 import { foliageBetween, isHidden, lightAt, STEALTH, visibility } from "./stealth";
 import { bodyPoints, Button, eyePosition, type Input, Life, moveDirection, rayCapsule, slotOf, Stance, type StanceId } from "./soldier";
-import { isOverturned, outline, type Pose, rayVehicle, VEHICLE_KINDS, vehicleCover, type VehicleKind, VEHICLES } from "./vehicle";
+import { dutyOf, isOverturned, outline, type Pose, rayVehicle, roomFor, toWorld, type Turret, VEHICLE_KINDS, vehicleCover, type VehicleKind, VEHICLES } from "./vehicle";
 
 /** The AI thinks ten times a second. The server repeats the last input in between. */
 export const AI_INTERVAL = 0.1;
@@ -259,7 +259,7 @@ export class AiDirector {
   /** By vehicle id, for squad mates told to drive somewhere. */
   private readonly trips = new Map<number, Trip>();
   /** Same as `nav` with room for a vehicle. Built when somebody first drives. */
-  private driveNav: Nav | null = null;
+  private readonly driveNavs = new Map<number, Nav>();
   private grenades: readonly GrenadeRow[] = [];
   /** Last shot of each soldier, and last time each side was in a fight. */
   private readonly firedAt = new Map<number, number>();
@@ -293,7 +293,7 @@ export class AiDirector {
   /** Something broke: paths may have opened, and cover there may be gone. */
   mapChanged(area: Area): void {
     this.nav.refresh(area);
-    this.driveNav?.refresh(area);
+    for (const nav of this.driveNavs.values()) nav.refresh(area);
     for (const b of this.brains.values()) {
       b.rest = null;
       const c = b.cover;
@@ -748,7 +748,7 @@ export class AiDirector {
     const skill = skillOf(u);
     const enemy = this.spot(u, b, skill);
     let driver = this.drivers.get(car.id);
-    if (!driver) this.drivers.set(car.id, (driver = new Driver(car.kind, this.roads())));
+    if (!driver) this.drivers.set(car.id, (driver = new Driver(car.kind, this.roads(car.kind))));
 
     // A wave comes to fight, so its crews only get out once they are close.
     const near = (p: Point) => distance2d(p, car.pose) < DROP_OFF[car.id % DROP_OFF.length];
@@ -760,19 +760,25 @@ export class AiDirector {
     });
     const yaw = headingOf(car.pose.q);
     const seat = car.seats.indexOf(u.id);
-    if (alarmed || !car.usable || driver.finished || isOverturned(car.pose)) {
+    // The crew of a turret fights from inside, and only those in the back get out.
+    const { turret } = VEHICLES[car.kind];
+    const armed = turret !== null && car.seats[turret.seat] !== null;
+    const trouble = alarmed || driver.finished;
+    if (!car.usable || isOverturned(car.pose) || (trouble && !(armed && seat <= turret.seat))) {
       driver.pause();
       b.post = { x: u.x, z: u.z };
       if (car.moved < 0.15) return input(STILL, u.yaw, 0, Stance.Crouch, this.pressRide(b));
       if (seat === 0) return input(STILL, yaw, 0, Stance.Crouch, Button.Handbrake);
       return enemy ? { ...this.fight(u, b, enemy, skill, NO_ORDER), mx: 0, mz: 0 } : input(STILL, u.yaw, 0, Stance.Crouch, 0);
     }
+    if (turret && seat === turret.seat) return this.layTurret(u, b, car, turret, enemy, skill);
     if (seat !== 0) {
       if (u.wave && enemy) return { ...this.fight(u, b, enemy, skill, NO_ORDER), mx: 0, mz: 0 };
       const takes = car.seats[0] === null && car.seats.find((id) => id !== null) === u.id;
       return input(STILL, yaw + VEHICLES[car.kind].seats[seat].yaw, 0, Stance.Crouch, takes ? this.pressRide(b, Button.Handbrake) : 0);
     }
     const route: Route | null = u.wave && b.lead ? { end: "stay", points: [b.lead] } : this.routeOf(u);
+    if (trouble) return input(STILL, yaw, 0, Stance.Crouch, Button.Handbrake);
     const late = !u.wave && this.units.some(
       (o) => o.crew === car.id && o.life === Life.Active && !car.seats.includes(o.id) && distance2d(o, car.pose) < 25,
     );
@@ -786,8 +792,13 @@ export class AiDirector {
     return input({ mx: steer, mz: throttle }, yaw, 0, Stance.Crouch, handbrake ? Button.Handbrake : 0);
   }
 
-  private roads(): Nav {
-    return (this.driveNav ??= roadsOf(this.map));
+  private roads(kind: VehicleKind): Nav {
+    const room = roomFor(kind);
+    const known = this.driveNavs.get(room);
+    if (known) return known;
+    const made = roadsOf(this.map, kind);
+    this.driveNavs.set(room, made);
+    return made;
   }
 
   /** A squad mate at the wheel: go to the marker and wait there with everyone aboard. */
@@ -799,11 +810,11 @@ export class AiDirector {
     }
     let trip = this.trips.get(car.id);
     if (!trip || trip.to.x !== order.x || trip.to.z !== order.z) {
-      const end = this.roads().nearestOpen(order, 15) ?? order;
+      const end = this.roads(car.kind).nearestOpen(order, 15) ?? order;
       trip = {
         to: order,
         route: { end: "stay", points: [end] },
-        driver: new Driver(car.kind, this.roads(), STOP_WITHIN),
+        driver: new Driver(car.kind, this.roads(car.kind), STOP_WITHIN),
         waitUntil: this.now + 10,
       };
       this.trips.set(car.id, trip);
@@ -837,10 +848,24 @@ export class AiDirector {
     }
     const enemy = this.spot(u, b, skill);
     if (driving) return this.driveTo(car, done ? NO_ORDER : order);
-    if (enemy) return { ...this.fight(u, b, enemy, skill, order), mx: 0, mz: 0 };
     const seat = car.seats.indexOf(u.id);
+    const { shut, turret } = dutyOf(car.kind, seat);
+    if (turret) return this.layTurret(u, b, car, turret, enemy, skill);
+    if (enemy && !shut) return { ...this.fight(u, b, enemy, skill, order), mx: 0, mz: 0 };
     const watch = b.lead ? headingTo(u, b.lead) : headingOf(car.pose.q) + VEHICLES[car.kind].seats[seat].yaw;
     return input(STILL, watch, 0, Stance.Crouch, b.lead ? Button.Aim : 0);
+  }
+
+  /** Aim the gun of a vehicle, and fire it when nobody on their own side is close to where it hits. */
+  private layTurret(u: Unit, b: Brain, car: Car, turret: Turret, enemy: Unit | null, skill: Skill): Input {
+    if (!enemy) return input(STILL, b.lead ? headingTo(car.pose, b.lead) : headingOf(car.pose.q), 0, Stance.Crouch, 0);
+    const from = toWorld(car.pose, turret.at);
+    const aim = this.aimAt(b, skill, from, enemy);
+    const danger = turret.blast ? turret.blast.radius + 1 : 0;
+    const clear = !this.wouldHitHeld(u, from, enemy) &&
+      !this.units.some((o) => o.team === u.team && o.life !== Life.Dead && !car.seats.includes(o.id) && distance2d(o, enemy) < danger);
+    const laid = this.now - b.spottedAt > skill.reaction && Math.abs(angleDelta(u.yaw, aim.yaw)) < 0.05;
+    return input(STILL, aim.yaw, aim.pitch, Stance.Crouch, clear && laid ? Button.Fire : 0);
   }
 
   // -- Mounted guns ------------------------------------------------------------

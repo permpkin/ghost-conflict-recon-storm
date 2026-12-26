@@ -2,6 +2,7 @@ import type { Crate } from "./kits";
 import type { Level } from "./level";
 import { clamp, type Vec3 } from "./math";
 import { solidsAlong, solidsAround } from "./solids";
+import type { VehicleKind } from "./vehicle";
 
 export type BoxKind = "wall" | "roof" | "metal" | "crate" | "sandbag" | "rock" | "trunk" | "brick" | "fence" | "barrel" | "glass" | "supply";
 
@@ -58,7 +59,7 @@ export interface Guard extends Spawn {
 }
 
 export interface VehicleSpawn extends Spawn {
-  kind: "jeep" | "truck";
+  kind: VehicleKind;
   team: 0 | 1;
   /** Enemies who start aboard in co-op and drive the route. Without a crew it waits for players. */
   crew?: number;

@@ -1,10 +1,11 @@
 import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { parseCharacter, parseModel } from "../tools/ghost-recon/model";
+import { parseCharacter, parseModel, parseVehicle } from "../tools/ghost-recon/model";
 import { Library } from "../tools/ghost-recon/library";
 import { parseMotion } from "../tools/ghost-recon/motion";
-import { packCharacters, packShapes } from "../tools/ghost-recon/pack-models";
+import { packCharacters, packShapes, VEHICLE } from "../tools/ghost-recon/pack-models";
 import { packMotions } from "../tools/ghost-recon/pack-motions";
+import { vehicleParts } from "../tools/ghost-recon/vehicle";
 import { bleach, crop, hasHoles, parseTexture, solid, toPng, trim } from "../tools/ghost-recon/texture";
 
 // Files made up here in the original formats. None of the original ones may be in this repository.
@@ -54,6 +55,39 @@ describe("converting original files", () => {
     const muzzle = json.nodes.find((n: { name: string }) => n.name === "gun:MuzzleFlashPoint");
     expect(muzzle.matrix[13]).toBeCloseTo(0.1);
     expect(muzzle.matrix[14]).toBeCloseTo(-0.8);
+  });
+
+  it("puts the parts of a vehicle where they belong", () => {
+    const upright = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const triangle = (name: string) => {
+      const content = shape.subarray(shape.indexOf("gun\0") + 4);
+      return section(35, 8, name, section(3, 8, name, content));
+    };
+    const use = (name: string) => section(46, 1, name, Buffer.alloc(1));
+    const part = (id: number, name: string, at: number[], ...inside: Buffer[]) =>
+      Buffer.concat([section(id, 1, name, text(""), float(...upright, ...at)), int(inside.length), ...inside]);
+    const names = ["<n><leftwheel0>", "<n><rightwheel0>", "<n><body>", "<n><turret>", "humwindow"];
+    const vehicle = Buffer.concat([
+      text("BeginPOB"), Buffer.alloc(8), text("BeginModel"),
+      section(8, 1, "materials", int(0), int(1), section(1, 2, "texture", Buffer.alloc(1), text("Gun.rsb"), Buffer.alloc(12))),
+      section(7, 1, "shapes", int(names.length), ...names.map(triangle)),
+      text("EndModel"),
+      section(10, 5, "ObjectList", int(1), section(47, 1, "car", part(
+        47, "car", [0, 0, -1],
+        part(47, "wheel", [2, 1, 0.5], use(names[0])), part(47, "wheel", [2, -1, 0.5], use(names[1])),
+        part(50, "body", [0, 0, 1], use(names[2]), use(names[4]), part(47, "turret", [-1, 0, 2], use(names[3]))),
+      ))),
+    ]);
+    const parts = vehicleParts(parseVehicle(vehicle), 0.5, 0.25);
+    expect([...parts.keys()].sort()).toEqual(["body", "turret", "wheel0", "wheel1"]);
+    const { json, floats } = contents(packShapes(parts, () => parseTexture(texture(0xffff)), VEHICLE));
+    const at = (name: string) => json.nodes.find((n: { name: string }) => n.name === `${name}:at`).matrix.slice(12, 15);
+    // Ahead was X and left was Y. The wheels stand on the ground, half as far apart, and all of it is a little further back.
+    expect(at("wheel0")).toEqual([-0.5, 0, -0.75]);
+    expect(at("wheel1")).toEqual([0.5, 0, -0.75]);
+    expect(at("turret")).toEqual([-0, 1.25, 0.75].map((v) => expect.closeTo(v)));
+    const body = json.meshes.find((m: { name: string }) => m.name === "body").primitives[0].attributes.POSITION;
+    expect(floats(body).slice(3, 6)).toEqual([-0, 0.25, -0.5].map((v) => expect.closeTo(v)));
   });
 
   it("reads a character with its bones and weights", () => {

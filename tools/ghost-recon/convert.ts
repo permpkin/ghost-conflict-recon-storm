@@ -1,9 +1,9 @@
 /** Turns files from your own copy of Ghost Recon (2001) into ones this game can load. See README.md. */
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { CARDS, LOOKS, SOLDIERS, TREES, WEAPONS } from "../../client/model-list.ts";
+import { CARDS, LOOKS, SOLDIERS, TREES, VEHICLE_MODELS, WEAPONS } from "../../client/model-list.ts";
 import { MOTION_NAMES } from "../../client/motion-list.ts";
-import { type Character, parseCharacter, parseModel, type Shape } from "./model.ts";
+import { type Character, parseCharacter, parseModel, parseVehicle, type Shape } from "./model.ts";
 import { packLevel, type Theme } from "../../shared/level.ts";
 import { convertLevel } from "./levels.ts";
 import { Library } from "./library.ts";
@@ -11,8 +11,9 @@ import { parseMap } from "./map.ts";
 import { parseMission, parseSurroundings } from "./mission.ts";
 import { type Motion, parseMotion } from "./motion.ts";
 import { packLevelModel } from "./pack-level.ts";
-import { packCharacters, packShapes } from "./pack-models.ts";
+import { packCharacters, packShapes, VEHICLE } from "./pack-models.ts";
 import { packMotions } from "./pack-motions.ts";
+import { vehicleParts } from "./vehicle.ts";
 import { bleach, crop, parseTexture, type Picture, toPng, trim } from "./texture.ts";
 
 const root = path.join(import.meta.dirname, "../..");
@@ -96,6 +97,17 @@ async function loadWeapons(list: readonly Named[], near?: string): Promise<Map<s
   return weapons;
 }
 
+/** Every part that moves by itself, such as "jeep:wheel0". */
+async function loadVehicles(list: Partial<typeof VEHICLE_MODELS>, near?: string): Promise<Map<string, Shape>> {
+  const vehicles = new Map<string, Shape>();
+  for (const [kind, { file, scale, back }] of Object.entries(list)) {
+    const parts = await attempt(kind, async () => vehicleParts(parseVehicle(await read(`${file}.pob`, near)), scale, back));
+    for (const [part, shape] of parts ?? []) vehicles.set(`${kind}:${part}`, shape);
+  }
+  await loadPictures(vehicles.values(), near);
+  return vehicles;
+}
+
 const maps = new Map<string, Shape[]>();
 async function loadTrees(kinds: Record<string, readonly Named[]>, near?: string): Promise<Map<string, Shape>> {
   const trees = new Map<string, Shape>();
@@ -121,6 +133,7 @@ for (const name of MOTION_NAMES) motions.set(name, parseMotion(await read(`${nam
 await save("motions.glb", packMotions(motions, characters.values().next().value!.bones));
 
 await save("weapons.glb", packShapes(await loadWeapons(Object.entries(WEAPONS)), picture));
+await save("vehicles.glb", packShapes(await loadVehicles(VEHICLE_MODELS), picture, VEHICLE));
 await save("trees.glb", packShapes(await loadTrees(TREES), picture));
 for (const [name, file] of Object.entries(CARDS)) await save(`${name}.png`, toPng(bleach(trim(await loadPicture(file)))));
 
@@ -137,6 +150,7 @@ for (const [theme, look] of Object.entries(LOOKS)) {
     typeof from === "string" ? loadPicture(from, near) : crop(await loadPicture(from[0], near), from[1]);
   await save(`${theme}/soldiers.glb`, packCharacters(await loadCharacters(look.soldiers, near), picture));
   await save(`${theme}/weapons.glb`, packShapes(await loadWeapons(Object.entries(look.weapons), near), picture));
+  await save(`${theme}/vehicles.glb`, packShapes(await loadVehicles(look.vehicles, near), picture, VEHICLE));
   if (Object.keys(look.trees).length > 0) await save(`${theme}/trees.glb`, packShapes(await loadTrees(look.trees, near), picture));
   for (const [name, from] of Object.entries(look.cards)) await save(`${theme}/${name}.png`, toPng(bleach(trim(await part(from)))));
   for (const [name, from] of Object.entries(look.covers)) await save(`${theme}/covers/${name}.png`, toPng(await part(from)));

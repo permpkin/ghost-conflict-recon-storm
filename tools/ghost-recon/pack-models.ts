@@ -7,6 +7,8 @@ export type FindPicture = (texture: string) => Picture;
 type Matrix = number[][];
 /** From Z up and Y ahead, like weapons and scenery, to Y up and Z back. */
 export const PROP: Matrix = [[1, 0, 0], [0, 0, 1], [0, -1, 0]];
+/** Vehicles have X ahead and Y to the left. */
+export const VEHICLE: Matrix = [[0, -1, 0], [0, 0, 1], [-1, 0, 0]];
 /** Characters face the other way, and are in centimetres. */
 const PERSON: Matrix = [[-0.01, 0, 0], [0, 0, 0.01], [0, 0.01, 0]];
 
@@ -54,13 +56,13 @@ export function primitives(glb: Glb, shape: Shape, axes: Matrix, picture: FindPi
   });
 }
 
-/** Weapons and scenery, one node each. Named places become nodes under it. */
-export function packShapes(shapes: Map<string, Shape>, picture: FindPicture): Uint8Array {
+/** Weapons, scenery and parts of vehicles, one node each. Named places become nodes under it. */
+export function packShapes(shapes: Map<string, Shape>, picture: FindPicture, axes = PROP): Uint8Array {
   const glb = new Glb();
   for (const [name, shape] of shapes) {
-    const node = glb.node({ name, mesh: glb.mesh(name, primitives(glb, shape, PROP, picture)) });
+    const node = glb.node({ name, mesh: glb.mesh(name, primitives(glb, shape, axes, picture)) });
     for (const [joint, [...m]] of shape.joints) {
-      const [x, y, z, at] = [0, 3, 6, 9].map((i) => apply(PROP, m.slice(i, i + 3)));
+      const [x, y, z, at] = [0, 3, 6, 9].map((i) => apply(axes, m.slice(i, i + 3)));
       glb.node({ name: `${name}:${joint}`, matrix: [...unit(x), 0, ...unit(y), 0, ...unit(z), 0, ...at, 1] }, node);
     }
   }

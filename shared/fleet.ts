@@ -5,7 +5,7 @@ import { clamp, distance2d, type Vec3 } from "./math";
 import { followOrder, keepsWheel } from "./orders";
 import { NOBODY, round, type Team, type VehicleRow } from "./protocol";
 import { headingOf, yawQuat } from "./quat";
-import { type Body, BODY_RADIUS, Button, has, type Input, Life, MAX_HP, Stance, stepRider, TICK_RATE } from "./soldier";
+import { type Body, BODY_RADIUS, Button, DT, has, type Input, Life, MAX_HP, Stance, stepRider, TICK_RATE } from "./soldier";
 import { solidsAround } from "./solids";
 import {
   applyImpulse,
@@ -14,6 +14,7 @@ import {
   COVER_SPEED,
   createVehicle,
   type Drive,
+  dutyOf,
   isFlat,
   isOverturned,
   outline,
@@ -44,6 +45,8 @@ const BURN_TICKS = 4 * TICK_RATE;
 const REST_TICKS = TICK_RATE;
 /** A driver whose connection stalls keeps control for this long before the vehicle coasts. */
 const COAST_AFTER_TICKS = 6;
+/** Explosions throw anything heavier than this less far. */
+const HEAVY = 4000;
 /** Two rifle rounds, or one from the sniper. */
 const TYRE_HP = 60;
 /** A crash this hard, in m/s, breaks every window. */
@@ -61,6 +64,9 @@ export interface Vehicle {
   state: VehicleState;
   hp: number;
   status: VehicleStatusId;
+  /** Seconds until its turret can fire again, whoever mans it, and who does. */
+  cooldown: number;
+  gunner: number | null;
   /** Damage each tyre can still take. Popped ones are in `state.flats`. */
   tyres: number[];
   /** Broken windows, one bit per pane. */
@@ -128,6 +134,8 @@ export class Fleet {
       state: createVehicle(this.map, kind, x, z, yaw, y),
       hp: VEHICLES[kind].hp,
       status: VehicleStatus.Fine,
+      cooldown: 0,
+      gunner: null,
       tyres: Array.from({ length: wheelCount(VEHICLES[kind]) }, () => TYRE_HP),
       broken: 0,
       seats: VEHICLES[kind].seats.map(() => null),
@@ -157,6 +165,12 @@ export class Fleet {
       if (seat >= 0) return { vehicle, seat };
     }
     return null;
+  }
+
+  /** Behind the armour of a vehicle, where nothing hits them. */
+  isShut(soldier: number): boolean {
+    const ride = this.rideOf(soldier);
+    return ride !== null && dutyOf(ride.vehicle.kind, ride.seat).shut;
   }
 
   /** Seat an enemy in the vehicle they crew, at the start of a round. */
@@ -295,6 +309,7 @@ export class Fleet {
     b.vz = vehicle.state.v.z;
     b.vy = 0;
     b.stance = Stance.Stand;
+    b.cooldown = Math.min(b.cooldown, 0.3);
     if (Math.hypot(b.vx, b.vz) < TUMBLE_SPEED) return;
     b.knock = LIE_TIME + RISE_TIME;
     b.fall = Math.atan2(-b.vx, -b.vz);
@@ -356,10 +371,18 @@ export class Fleet {
     const { vehicle } = ride;
     const pressed = input.buttons & ~s.body.buttons;
     if (has(pressed, Button.Handbrake)) this.takeWheel(s, ride);
+    const { turret } = VEHICLES[vehicle.kind];
+    if (turret && ride.seat === 0 && has(pressed, Button.Reload)) this.changeSeat(s, vehicle, turret.seat);
     const { v } = vehicle.state;
-    const driving = vehicle.seats[0] === s.id;
-    const fired = stepRider(s.body, s.outfit, input, Math.hypot(v.x, v.z), driving);
-    if (driving) {
+    // The wheel may just have changed hands.
+    const duty = dutyOf(vehicle.kind, vehicle.seats.indexOf(s.id));
+    if (duty.turret && vehicle.gunner !== s.id) {
+      vehicle.gunner = s.id;
+      s.body.cooldown = vehicle.cooldown;
+    }
+    const fired = stepRider(s.body, s.outfit, input, Math.hypot(v.x, v.z), duty);
+    if (duty.turret) vehicle.cooldown = s.body.cooldown;
+    if (duty.driving) {
       vehicle.idle = 0;
       this.advance(vehicle, driveFrom(input));
     }
@@ -390,6 +413,8 @@ export class Fleet {
     this.coverList = null;
     for (const v of this.vehicles) {
       const driven = v.seats[0] !== null;
+      if (v.gunner !== null && VEHICLES[v.kind].turret?.seat !== v.seats.indexOf(v.gunner)) v.gunner = null;
+      if (v.gunner === null) v.cooldown = Math.max(0, v.cooldown - DT);
       if (v.idle++ > (driven ? COAST_AFTER_TICKS : 0) && v.rest < REST_TICKS) this.advance(v, PARKED);
       const { v: speed, w: turn } = v.state;
       const moving = Math.hypot(speed.x, speed.y, speed.z) > 0.2 || Math.hypot(turn.x, turn.y, turn.z) > 0.1;
@@ -479,10 +504,10 @@ export class Fleet {
     return best;
   }
 
-  shot({ vehicle: v, wheel }: VehicleHit, damage: number, by: Soldier): void {
+  shot({ vehicle: v, wheel }: VehicleHit, damage: number, by: Soldier, pierces = false): void {
     const own = v.team === by.team;
     if (wheel === null) {
-      if (!own) this.damage(v, damage * 0.5, by);
+      if (!own) this.damage(v, damage * 0.5 * (pierces ? 1 : VEHICLES[v.kind].plating), by);
     } else if (!own || by.controller !== NOBODY) {
       // Players may shoot out any tyre on purpose. AI only means to hit the other side's.
       v.tyres[wheel] -= damage;
@@ -513,6 +538,7 @@ export class Fleet {
   }
 
   private popTyres(v: Vehicle, wheels: number): void {
+    if (VEHICLES[v.kind].type === "tracks") return;
     v.state.flats |= wheels;
     // Wake it, so it settles onto the rim.
     v.rest = 0;
@@ -525,7 +551,7 @@ export class Fleet {
       const d = Math.hypot(v.state.x - at.x, v.state.y - at.y, v.state.z - at.z);
       if (d > radius + 2) continue;
       const near = 1 - d / (radius + 2);
-      const push = VEHICLES[v.kind].mass * near * 5;
+      const push = Math.min(HEAVY, VEHICLES[v.kind].mass) * near * 5;
       const dir = { x: (v.state.x - at.x) / (d || 1), z: (v.state.z - at.z) / (d || 1) };
       v.rest = 0;
       applyImpulse(v.state, v.kind, { ...v.state, y: v.state.y - 0.3 }, { x: dir.x * push, y: push * 0.6, z: dir.z * push });
@@ -553,7 +579,7 @@ export class Fleet {
     const { state } = v;
     const at = { x: state.x, y: state.y, z: state.z };
     // Thrown from below and off centre, so the wreck jumps and rolls.
-    const lift = VEHICLES[v.kind].mass * 5.5;
+    const lift = Math.min(HEAVY, VEHICLES[v.kind].mass) * 5.5;
     applyImpulse(state, v.kind, { x: at.x + 0.35, y: at.y - 0.4, z: at.z + 0.5 }, { x: 0, y: lift, z: 0 });
     // Nobody aboard gets away with it, however far their seat is from the engine.
     for (const id of v.seats) {
@@ -614,7 +640,7 @@ export function boardable(rows: readonly VehicleRow[], at: { x: number; y: numbe
   let bestGap = BOARD_RANGE;
   for (const row of rows) {
     const p = poseOf(row);
-    if (row[11] !== VehicleStatus.Fine || distance2d(p, at) > 6 || Math.abs(p.y - at.y) > 2.5) continue;
+    if (row[11] !== VehicleStatus.Fine || distance2d(p, at) > 7 || Math.abs(p.y - at.y) > 2.5) continue;
     const { gap } = outline(p, VEHICLE_KINDS[row[1]], at.x, at.z);
     if (gap < bestGap) {
       best = row;

@@ -390,7 +390,7 @@ describe("finding a way", () => {
         const [x, z] = [(i % n) * cell - w.map.size / 2, Math.floor(i / n) * cell - w.map.size / 2];
         return Math.abs(x) < halfWidth ? Math.max(0, 6 - Math.abs(z) * 0.6) : 0;
       });
-      return roadsOf({ ...w.map, boxes: [], heights }).findPath({ x: 0, z: 20 }, { x: 0, z: -20 })!;
+      return roadsOf({ ...w.map, boxes: [], heights }, "truck").findPath({ x: 0, z: 20 }, { x: 0, z: -20 })!;
     };
     expect(Math.max(...ridge(15).map((p) => Math.abs(p.x)))).toBeGreaterThan(12);
     expect(ridge(1000).length).toBeGreaterThan(0);

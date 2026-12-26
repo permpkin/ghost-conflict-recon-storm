@@ -107,9 +107,9 @@ export function instruction(station: Station, { cars, guns, people }: Surroundin
     const row = guns.find((g) => g[0] === station.on);
     return row ? `Man the ${KITS[gunOfRow(row).kind].label}!` : "Man the gun!";
   }
-  const { kind } = cars[station.on];
-  if (station.seat === null) return `Get in the ${kind}!`;
-  return station.seat === 0 ? `Drive the ${kind}!` : `Get in the ${kind}: ${VEHICLES[kind].seats[station.seat].name}`;
+  const { called, seats } = VEHICLES[cars[station.on].kind];
+  if (station.seat === null) return `Get in the ${called}!`;
+  return station.seat === 0 ? `Drive the ${called}!` : `Get in the ${called}: ${seats[station.seat].name}`;
 }
 
 /** Whether this gun is a mortar, which has no direction to watch. */

@@ -41,7 +41,7 @@ import {
   Stance,
 } from "../shared/soldier";
 import { headingOf } from "../shared/quat";
-import { countFlats, COVER_SPEED, isOverturned, seatPoint, vehicleCover, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
+import { countFlats, COVER_SPEED, dutyOf, isOverturned, seatPoint, vehicleCover, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
 import { cellBox, Scenery } from "../shared/scenery";
 import { ArsenalView, gunOfRow } from "./arsenal-view";
 import { Board } from "./board";
@@ -81,7 +81,7 @@ import type { Zones } from "./zones";
 const BASE_FOV = 58;
 /** How far soldiers, lying down or thrown about, and vehicles stick out around their middle. In metres. */
 const SOLDIER_REACH = 8;
-const VEHICLE_REACH = 5;
+const VEHICLE_REACH = 8;
 
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 const menu = document.querySelector<HTMLFormElement>("#menu")!;
@@ -293,6 +293,12 @@ function currentRide(soldier: number | undefined) {
   return { id: row[0], kind: VEHICLE_KINDS[row[1]], seat: row[12].indexOf(soldier!) };
 }
 
+/** The turret a soldier sits in, in the newest snapshot. */
+function currentTurret(soldier: number | null | undefined) {
+  const ride = currentRide(soldier ?? undefined);
+  return ride && dutyOf(ride.kind, ride.seat).turret;
+}
+
 /** The gun a soldier is manning in the newest snapshot. */
 function currentPost(soldier: number | null | undefined) {
   const row = net?.latest?.k.guns.find((g) => g[10] !== null && g[10] === soldier);
@@ -330,7 +336,7 @@ const speedOf = (car: number) => Math.abs(carViews[car]?.speed ?? 0);
 
 function onOwn(state: OwnState | null): void {
   const ride = currentRide(state?.id);
-  predictor.ride = ride && { driving: ride.seat === 0, speed: speedOf(ride.id) };
+  predictor.ride = ride && { duty: dutyOf(ride.kind, ride.seat), speed: speedOf(ride.id) };
   predictor.obstacles = (net?.latest?.v ?? []).map((v) => ({ pose: poseOf(v), kind: VEHICLE_KINDS[v[1]] }));
   driver.reconcile(ride?.seat === 0 ? ride.id : null, ride?.kind ?? "jeep", net?.latest?.car ?? null, state?.ack ?? 0);
   const post = currentPost(state?.id);
@@ -376,7 +382,10 @@ function onEvents(events: GameEvent[]): void {
         effects.shot(from, to, e.hit, e.hit === "ground" ? surfaceAt(map, to.x, to.z, to.y) : null);
         leaves.shot(from, to, camera.position, roster(e.id)?.team !== myTeam());
         for (const v of carViews) v?.passed(from, to);
-        sceneryView.shot(from, to, e.hit, e.mounted ? (KITS[currentPost(e.id)?.gun.kind ?? "turret"].fires.gun?.damage ?? 0) : gunOf(e.id).damage);
+        const turret = currentTurret(e.id);
+        if (turret?.blast) effects.smoke(from, 0.8);
+        const mounted = turret?.gun ?? KITS[currentPost(e.id)?.gun.kind ?? "turret"].fires.gun;
+        sceneryView.shot(from, to, e.hit, e.mounted ? (mounted?.damage ?? 0) : gunOf(e.id).damage);
         break;
       }
       case "launch": {
@@ -470,6 +479,8 @@ const gunOf = (id: number) => gunIn(outfitOf(id), slotOf(states[id]?.buttons ?? 
 
 function playShot(id: number, at: THREE.Vector3, mounted = false): void {
   const { distance, pan } = heardAt(at);
+  const turret = currentTurret(id);
+  if (turret) return sound.shot(turret.blast ? "cannon" : "autocannon", distance, pan);
   if (mounted) return sound.shot(currentPost(id)?.gun.kind ?? "turret", distance, pan);
   const { primary, secondary } = outfitOf(id);
   sound.shot(slotOf(states[id]?.buttons ?? 0) === 1 ? secondary : primary, distance, pan);
@@ -520,7 +531,7 @@ function placeCamera(body: Body, aimFov: number, dt: number): void {
   cam.side = damp(cam.side, sideOf(body.buttons), 12, dt);
   // Ease stance changes. Leaning and falling are already smooth in the simulation.
   cam.eye = damp(cam.eye, eyeHeight(body.stance), 9, dt);
-  cam.back = damp(cam.back, aiming ? 1.5 : predictor.ride ? 3.4 : 2.5, 11, dt);
+  cam.back = damp(cam.back, predictor.ride?.duty.turret ? 5 : aiming ? 1.5 : predictor.ride ? 3.4 : 2.5, 11, dt);
   cam.fov = damp(cam.fov, aiming ? aimFov : BASE_FOV, 12, dt);
   const yaw = controls.yaw + body.twist * VIEW_TWIST;
   const pitch = controls.pitch + body.tilt * VIEW_TWIST;
@@ -528,8 +539,10 @@ function placeCamera(body: Body, aimFov: number, dt: number): void {
   start.y += cam.eye - eyeHeight(body.stance);
   const forward = aimDirection(yaw, pitch);
   const back = { x: -forward.x, y: -forward.y, z: -forward.z };
-  const wall = raycastWorld(map, start, back, cam.back + 0.25);
-  const p = pointAlong(start, back, wall ? Math.max(0, wall.t - 0.25) : cam.back);
+  // Looking up from a turret, come closer instead of sinking into the hull.
+  const far = predictor.ride?.duty.turret && pitch > 0 ? Math.min(cam.back, 0.4 / Math.sin(pitch)) : cam.back;
+  const wall = raycastWorld(map, start, back, far + 0.25);
+  const p = pointAlong(start, back, wall ? Math.max(0, wall.t - 0.25) : far);
   camera.position.set(p.x, p.y, p.z);
   camera.rotation.set(pitch, yaw, -body.lean * 0.05, "YXZ");
   camera.updateMatrixWorld();
@@ -669,7 +682,9 @@ function frame(now: number): void {
     c.seats.forEach((id, seat) => {
       if (id === null || !states[id]) return;
       const { yaw } = VEHICLES[c.kind].seats[seat];
-      states[id] = { ...states[id], ...seatPoint(c, c.kind, seat), ride: { q: quat(c), yaw, driving: seat === 0 } };
+      const { driving, shut, turret } = dutyOf(c.kind, seat);
+      if (turret && !states[id].hidden) view.aim(dt, c, states[id].yaw, states[id].pitch);
+      states[id] = { ...states[id], ...seatPoint(c, c.kind, seat), ride: { q: quat(c), yaw, driving, shut } };
     });
   });
   const ride = own && currentRide(mine ?? undefined);
@@ -695,7 +710,7 @@ function frame(now: number): void {
   } else if (alive && car && ride.seat === 0) {
     placeChaseCamera(car, dt);
   } else if (alive) {
-    placeCamera(own, gunIn(outfitOf(mine), own.slot).aimFov, dt);
+    placeCamera(own, (predictor.ride?.duty.turret?.gun ?? gunIn(outfitOf(mine), own.slot)).aimFov, dt);
   } else {
     const mate = states.find((s, i) => roster(i)?.team === myTeam() && s.life !== Life.Dead);
     const focus = mine === null ? mate : (states[mine] ?? mate);
@@ -757,7 +772,7 @@ function placePrisoners(own: Body | null): void {
 /** Leave out the zones of the map, soldiers and vehicles that this view can't show. */
 function hideFarAway(): void {
   zones.look(camera);
-  views.forEach((v, i) => (v.group.visible &&= zones.shows(states[i] ?? v.group.position, SOLDIER_REACH)));
+  views.forEach((v, i) => (v.group.visible &&= !states[i]?.ride?.shut && zones.shows(states[i] ?? v.group.position, SOLDIER_REACH)));
   for (const v of carViews) if (v) v.group.visible = zones.shows(v.group.position, VEHICLE_REACH);
 }
 
@@ -778,7 +793,7 @@ function updateEngine(): void {
     const { distance, pan } = heardAt(view.group.position);
     const effort = Math.min(1, Math.abs(view.speed) / VEHICLES[c.kind].topSpeed);
     const volume = (0.55 + effort * 0.45) / (1 + distance / 12);
-    if (volume > best.volume) best = { volume, effort, deep: c.kind === "truck", pan };
+    if (volume > best.volume) best = { volume, effort, deep: VEHICLES[c.kind].type !== "car", pan };
   });
   sound.engine(best.volume, best.effort, best.deep, best.pan);
 }
@@ -792,9 +807,10 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   hud.updateSquad(mySquad(), rows, net.players, mine, (id) => orders.isPicked(id), (id) => net?.orderOf(id) ?? "follow");
   const ride = own && currentRide(mine ?? undefined);
   const driving = ride?.seat === 0;
-  const armed = driving ? null : own;
-  hud.updateWeapon(own && mine !== null ? outfitOf(mine) : null, armed, cam.fov, armed ? reticleOffset(armed) : null, armed && mountedPanel());
-  if (driving) hud.updateDriving(VEHICLES[ride.kind].name, carViews[ride.id]?.speed ?? 0, net.latest.v[ride.id][10], countFlats(net.latest.v[ride.id][13]));
+  const duty = ride && dutyOf(ride.kind, ride.seat);
+  const armed = duty && !duty.turret && (driving || duty.shut) ? null : own;
+  hud.updateWeapon(own && mine !== null ? outfitOf(mine) : null, armed, cam.fov, armed ? reticleOffset(armed) : null, armed && mountedPanel(armed));
+  if (ride && !armed) hud.updateDriving(VEHICLES[ride.kind].name, carViews[ride.id]?.speed ?? 0, net.latest.v[ride.id][10], countFlats(net.latest.v[ride.id][13]));
   const foes = states.filter((s, i) => roster(i)?.team !== team && !s.hidden);
   const heard = own ? net.heard.map(([turn, d]) => heardSpot(own, turn, d)) : [];
   hud.drawThreat(own && { ...own, yaw: controls.yaw }, [...foes, ...heard]);
@@ -806,11 +822,17 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   hud.setPrompt(danger ? "Grenade!" : promptFor(own, mine));
 }
 
-function mountedPanel() {
+function mountedPanel(own: Body) {
+  const turret = predictor.ride?.duty.turret;
+  if (turret) {
+    const { kind, id } = currentRide(predictor.soldier ?? undefined)!;
+    const ammo = turret.blast && own.cooldown > 0 ? `Loading ${Math.ceil(own.cooldown)}` : "Ready";
+    return { name: `${VEHICLES[kind].name} ${turret.label}`, ammo, hp: net!.latest!.v[id][10], reticle: true, packs: false };
+  }
   const post = predictor.post && currentPost(predictor.soldier);
   if (!post) return null;
   const { label, fires } = KITS[post.gun.kind];
-  return { name: `Mounted ${label}`, rounds: post.rounds, hp: post.row[8], reticle: fires.gun !== undefined };
+  return { name: `Mounted ${label}`, ammo: post.rounds ? String(post.rounds) : "Empty", hp: post.row[8], reticle: fires.gun !== undefined, packs: true };
 }
 
 const meter = { sinceShot: Infinity, next: 0, noise: 0 };
@@ -907,7 +929,10 @@ function promptFor(own: Body | null, mine: number | null): string {
     if (isOverturned(poseOf(row))) return "G to get out";
     const atWheel = row[12][0];
     const free = atWheel === null || net.latest.s[atWheel]?.[10] === 0;
-    return ride.seat > 0 && free ? "Space to take the wheel" : "";
+    if (ride.seat > 0) return free ? "Space to take the wheel" : "";
+    const { turret } = VEHICLES[ride.kind];
+    const gunner = turret && row[12][turret.seat];
+    return turret && (gunner === null || net.latest.s[gunner!]?.[10] === 0) ? `R to man the ${turret.label}` : "";
   }
   if (own.knock > 0) return "Knocked down";
   const progress = net.latest.s[mine]?.[12] ?? 0;
@@ -971,7 +996,7 @@ function vehiclePrompt(own: Body): string {
   const row = net?.latest && boardable(net.latest.v, own);
   if (!row) return "";
   const { s } = net!.latest!;
-  const name = VEHICLE_KINDS[row[1]];
+  const name = VEHICLES[VEHICLE_KINDS[row[1]]].called;
   const riders = row[12].filter((id) => id !== null);
   if (riders.some((id) => roster(id)?.team !== myTeam())) return "";
   if (isOverturned(poseOf(row))) return riders.length ? "" : `G to turn the ${name} back over`;

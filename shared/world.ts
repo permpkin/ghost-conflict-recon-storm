@@ -89,7 +89,7 @@ import {
   ZONE_DAMAGE,
 } from "./soldier";
 import { solidsAround } from "./solids";
-import { type Pose, seatPoint, type VehicleState } from "./vehicle";
+import { dutyOf, type Pose, seatPoint, toWorld, type VehicleState } from "./vehicle";
 import { type Entries, findEntries, mostAlive, WAVE_VEHICLES, WaveDirector, waveStart } from "./waves";
 
 const BLEED_OUT_TICKS = 60 * TICK_RATE;
@@ -1486,14 +1486,17 @@ export class World {
     return true;
   }
 
-  /** Fire the soldier's own weapon, or the gun they are manning. */
-  private shoot(s: Soldier, view: number, mounted?: { gun: Gun; muzzle: Vec3 }): void {
+  /** Fire the soldier's own weapon, the gun they are manning, or the turret they sit in. */
+  private shoot(s: Soldier, view: number, manned?: { gun: Gun; muzzle: Vec3 }): void {
     const { targets, vehicles } = this.rewind(view, s.controller);
     const b = s.body;
     // Riders see their vehicle where it was drawn, so shoot from there too.
     const ride = this.fleet.rideOf(s.id);
     const seat = ride && vehicles[ride.vehicle.id];
     if (seat) Object.assign(b, seatPoint(seat, ride.vehicle.kind, ride.seat));
+    const turret = ride && dutyOf(ride.vehicle.kind, ride.seat).turret;
+    // A long barrel may reach through a wall, so shots start where it turns.
+    const mounted = turret ? { gun: turret.gun, muzzle: toWorld(seat ?? ride.vehicle.state, turret.at) } : manned;
     const muzzle = mounted?.muzzle ?? muzzlePosition(b);
     let dir = gunDirection(b);
     if (s.controller !== NOBODY) {
@@ -1511,10 +1514,11 @@ export class World {
 
     const hit = this.trace(muzzle, dir, s, targets, vehicles);
     const end = pointAlong(muzzle, dir, hit.t);
+    const from = turret ? pointAlong(muzzle, dir, Math.min(turret.reach, hit.t)) : muzzle;
     this.events.push({
       k: "shot",
       id: s.id,
-      from: [round(muzzle.x, 2), round(muzzle.y, 2), round(muzzle.z, 2)],
+      from: [round(from.x, 2), round(from.y, 2), round(from.z, 2)],
       to: [round(end.x, 2), round(end.y, 2), round(end.z, 2)],
       hit: hit.soldier ? "flesh" : hit.gun ? "metal" : hit.vehicle ? (hit.vehicle.wheel === null ? "metal" : "tyre") : (hit.world?.kind ?? "none"),
       ...(mounted && { mounted: true as const }),
@@ -1532,11 +1536,12 @@ export class World {
     } else if (hit.gun) {
       this.arsenal.hurt(hit.gun, weapon.damage * 0.5);
     } else if (hit.vehicle) {
-      this.fleet.shot(hit.vehicle, weapon.damage, s);
+      this.fleet.shot(hit.vehicle, weapon.damage, s, mounted?.gun.pierces);
     } else if (hit.world?.box) {
       this.report(this.scenery.hit(hit.world.box, end, dir, weapon.damage), s);
       this.arsenal.settle();
     }
+    if (turret?.blast && hit.t < WEAPON_RANGE) this.explode(pointAlong(muzzle, dir, Math.max(0, hit.t - 0.2)), s, turret.blast);
   }
 
   // -- Scenery ---------------------------------------------------------------
@@ -1576,7 +1581,7 @@ export class World {
     this.events.push({ k: "blast", at: roundVec(at), radius: blast.radius, by: by.id });
     const caught: [Soldier, number][] = [];
     for (const s of this.soldiers) {
-      if (s.life !== Life.Active) continue;
+      if (s.life !== Life.Active || this.fleet.isShut(s.id)) continue;
       const chest = { x: s.body.x, y: s.body.y + 0.6, z: s.body.z };
       const d = Math.hypot(chest.x - at.x, chest.y - at.y, chest.z - at.z);
       if (d >= blast.radius) continue;
@@ -1650,7 +1655,7 @@ export class World {
       if (other === own || other === shooter || other.life !== Life.Active) continue;
       if (other.team === shooter.team && !this.holds.byPrisoner(other.id)) continue;
       const hit = raySoldier(o, d, targets.get(other.id) ?? targetOf(other));
-      if (hit && hit.t < t) {
+      if (hit && hit.t < t && !this.fleet.isShut(other.id)) {
         t = hit.t;
         soldier = other;
         zone = hit.zone;

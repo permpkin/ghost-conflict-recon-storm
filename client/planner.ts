@@ -206,7 +206,7 @@ export class Planner {
   private spotFor(id: number, e: PointerEvent): Vec3 | null {
     const { x, z } = this.window.toMap(e);
     const y = this.floors ? this.floors.floorAt(x, z) : terrainHeight(this.map, x, z);
-    return y === null ? null : this.links.paths().openSpot({ x, y, z }, this.links.orders().planOf(id).drive !== undefined);
+    return y === null ? null : this.links.paths().openSpot({ x, y, z }, this.links.orders().planOf(id).drive);
   }
 
   /** Change someone's path by putting a place under the pointer into it. */

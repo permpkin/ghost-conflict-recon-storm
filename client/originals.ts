@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Theme } from "../shared/level";
 import type { CamoId } from "../shared/loadout";
 import type { GameMap, TreeKind } from "../shared/map";
+import { VEHICLE_KINDS, type VehicleKind, VEHICLES } from "../shared/vehicle";
 import { loadLocalModel, loadLocalPicture } from "./local-files";
 import { CARDS, type Cover, LOOKS, type SoldierModel, SOLDIERS, type TreeModel, type WeaponModel } from "./model-list";
 
@@ -30,9 +31,26 @@ export interface OriginalTree {
   material: THREE.Material | THREE.Material[];
 }
 
+export interface OriginalPiece {
+  geometry: THREE.BufferGeometry;
+  materials: THREE.Material[];
+  /** Where its middle goes. */
+  at: THREE.Vector3;
+}
+
+/** In vehicle space, but for the wheels, whose height is above the ground. */
+export interface OriginalVehicle {
+  body: OriginalPiece;
+  /** Axle by axle from the front, left then right. */
+  wheels: OriginalPiece[];
+  turret?: OriginalPiece;
+  gun?: OriginalPiece;
+}
+
 class Collection {
   readonly soldiers = new Map<string, OriginalSoldier>();
   readonly weapons = new Map<string, OriginalWeapon>();
+  readonly vehicles = new Map<string, OriginalVehicle>();
   readonly trees = new Map<string, OriginalTree[]>();
   readonly cards = new Map<string, THREE.Texture>();
   readonly covers = new Map<string, ImageBitmap>();
@@ -68,6 +86,8 @@ export function originalWeapon(names: readonly WeaponModel[]): OriginalWeapon | 
     if (found) return found;
   }
 }
+
+export const originalVehicle = (kind: VehicleKind) => pick((c) => c.vehicles.get(kind));
 
 const FACES = new Set([SOLDIERS, ...Object.values(LOOKS).map((l) => l.soldiers)].flatMap((list) => Object.values(list).map((s) => s.face as string)));
 const dyes = new Map<string, THREE.Material>();
@@ -163,6 +183,25 @@ async function loadWeapons({ weapons }: Collection, folder: string): Promise<voi
   }
 }
 
+async function loadVehicles({ vehicles }: Collection, folder: string): Promise<void> {
+  const file = await loadLocalModel(`${folder}vehicles`);
+  const pieces = new Map<string, OriginalPiece>();
+  for (const root of file?.scene.children ?? []) {
+    const { geometry, materials } = joinModel(root);
+    pieces.set(root.userData.name as string, { geometry, materials, at: root.children.find((c) => !(c instanceof THREE.Mesh))!.position.clone() });
+  }
+  for (const kind of VEHICLE_KINDS) {
+    const [body, turret, gun] = ["body", "turret", "gun"].map((part) => pieces.get(`${kind}:${part}`));
+    if (!body) continue;
+    const { ride, axles, type } = VEHICLES[kind];
+    body.geometry.translate(body.at.x, body.at.y - ride, body.at.z);
+    for (const part of [turret, gun]) if (part) part.at.y -= ride;
+    const wheels = type === "tracks" ? [] : Array.from({ length: axles.length * 2 }, (_, i) => pieces.get(`${kind}:wheel${i}`)!);
+    if (wheels.some((w) => !w)) throw new Error(`${kind} lacks a wheel`);
+    vehicles.set(kind, { body, wheels, turret, gun });
+  }
+}
+
 async function loadTrees({ trees }: Collection, folder: string): Promise<void> {
   const file = await loadLocalModel(`${folder}trees`);
   for (const root of file?.scene.children ?? []) {
@@ -206,6 +245,7 @@ export async function loadOriginals(): Promise<void> {
     ...[{ into: usual, folder: "", look: { cards: CARDS, covers: {} } }, ...looks].flatMap(({ into, folder, look }) => [
       loadSoldiers(into, folder),
       loadWeapons(into, folder),
+      loadVehicles(into, folder),
       loadCards(into, folder, Object.keys(look.cards)),
       loadCovers(into, folder, Object.keys(look.covers)),
       loadTrees(into, folder),

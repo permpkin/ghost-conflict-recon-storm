@@ -1,7 +1,7 @@
 import { stepImpact } from "./impact";
 import { type Box, type GameMap, raycastWorld, rayBox, standingHeight, terrainHeight, waterDepth } from "./map";
 import { aimDirection, angleDelta, clamp, distance2d, headingTo, lerp, pointAlong, type Vec3 } from "./math";
-import { type Body, BODY_RADIUS, Button, DT, has, type Input, rayCapsule, Stance, type StanceId } from "./soldier";
+import { type Body, BODY_RADIUS, Button, DT, has, type Input, rayCapsule, Stance, stepMounted, type StanceId } from "./soldier";
 import { solidsAround } from "./solids";
 import { outline, type Pose, type VehicleKind } from "./vehicle";
 
@@ -19,6 +19,8 @@ export interface Gun {
   kick: number;
   settle: number;
   aimFov: number;
+  /** Goes through the plates of armoured vehicles. */
+  pierces?: boolean;
 }
 
 /** Drops shells on a distant spot. Looking up and down sets the distance. */
@@ -199,7 +201,7 @@ export function limitAim(e: Emplacement, yaw: number, pitch: number): { yaw: num
 
 /** Advance someone manning a gun by one tick. Runs on the server and in client prediction. Returns true when it fires. */
 export function stepGunner(map: GameMap, b: Body, e: Emplacement, rounds: number, input: Input): boolean {
-  const { gun } = KITS[e.kind].fires;
+  const { interval, fires } = KITS[e.kind];
   stepImpact(b);
   const aim = limitAim(e, input.yaw, input.pitch);
   const turned = Math.abs(aim.yaw - b.yaw) + Math.abs(aim.pitch - b.pitch);
@@ -211,14 +213,7 @@ export function stepGunner(map: GameMap, b: Body, e: Emplacement, rounds: number
     // The weapon they carry stays as it was.
     buttons: (input.buttons & ~Button.Sidearm) | (b.buttons & Button.Sidearm),
   });
-  b.cooldown = Math.max(-DT, b.cooldown - DT);
-  if (gun) {
-    const wanted = clamp(gun.minSpread + turned * 0.06, 0, gun.maxSpread);
-    b.spread = Math.min(gun.maxSpread, Math.max(wanted, b.spread - gun.settle * DT));
-  }
-  if (!has(input.buttons, Button.Fire) || b.cooldown > 0 || rounds <= 0) return false;
-  b.cooldown += KITS[e.kind].interval;
-  return true;
+  return stepMounted(b, fires.gun, interval, turned, has(input.buttons, Button.Fire) && rounds > 0);
 }
 
 export function gunMuzzle(e: Emplacement, yaw: number, pitch: number): Vec3 {

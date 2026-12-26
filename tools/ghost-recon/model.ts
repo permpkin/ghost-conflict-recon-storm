@@ -41,7 +41,7 @@ export interface Character extends Shape {
 
 /** The newest version of the format, which nearly every file uses. */
 export const SHAPE_VERSION = 8;
-export const Section = { Shape: 3, Room: 4, Shapes: 7, Materials: 8 };
+export const Section = { Shape: 3, Room: 4, Shapes: 7, Materials: 8, Objects: 10, Use: 46, Object: 47, Pivot: 50 };
 
 /** What the materials and textures of a file look like. */
 export interface Looks {
@@ -115,6 +115,34 @@ function readJoints(file: Reader): Shape["joints"] {
   return joints;
 }
 
+/** Where each shape of a vehicle belongs, in the model's own space. Wheels, tracks and turrets are kept around their own middle. */
+function readPlaces(file: Reader): Map<string, number[]> {
+  const places = new Map<string, number[]>();
+  const readNode = (on: number[], depth: number): void => {
+    if (depth > 16) throw new Error("Too many parts inside each other");
+    const { id, name, end } = file.section();
+    if (id === Section.Use) {
+      places.set(name, on);
+      file.at = end;
+      return;
+    }
+    if (id !== Section.Object && id !== Section.Pivot) throw new Error(`Expected a part of the vehicle, not ${id}`);
+    file.text();
+    const turn = file.floats(9);
+    if (turn.some((v, i) => Math.abs(v - (i % 4 === 0 ? 1 : 0)) > 0.01)) throw new Error(`${name} is turned`);
+    const at = file.floats(3).map((v, i) => v + on[i]);
+    file.at = end;
+    for (let n = file.count(24); n > 0; n--) readNode(at, depth + 1);
+  };
+  if (file.text() !== "EndModel") throw new Error("Expected the end of the model");
+  if (file.section().id !== Section.Objects) throw new Error("Expected the list of objects");
+  for (let n = file.count(24); n > 0; n--) {
+    file.section();
+    readNode([0, 0, 0], 0);
+  }
+  return places;
+}
+
 function readModel(file: Reader): Shape[] {
   let kind = file.text();
   if (kind === "BeginPOB") {
@@ -146,6 +174,17 @@ function readModel(file: Reader): Shape[] {
 
 /** Every shape in a .qob or .pob file, or the scenery of a .map file, in metres with Z up. */
 export const parseModel = (bytes: Uint8Array): Shape[] => readModel(new Reader(bytes));
+
+/** The shapes of a vehicle in a .pob file, and where each one belongs. */
+export function parseVehicle(bytes: Uint8Array): { shape: Shape; at: number[] }[] {
+  const file = new Reader(bytes);
+  const shapes = readModel(file);
+  const places = readPlaces(file);
+  return shapes.flatMap((shape) => {
+    const at = places.get(shape.name);
+    return at ? [{ shape, at }] : [];
+  });
+}
 
 /** A soldier in a .chr file, in centimetres with Z up, arms out to the sides. */
 export function parseCharacter(bytes: Uint8Array): Character {

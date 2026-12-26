@@ -6,7 +6,7 @@ import type { GameMap } from "../shared/map";
 import { lerp } from "../shared/math";
 import type { OwnState } from "../shared/protocol";
 import { applyKick, type Body, DT, type Input, stepBody, stepRider } from "../shared/soldier";
-import { type Pose, pushClear, type VehicleKind } from "../shared/vehicle";
+import { type Duty, type Pose, pushClear, type VehicleKind } from "../shared/vehicle";
 
 /** Values that are smoothed between ticks and after corrections. */
 const EASED = ["x", "y", "z", "lean", "twist", "tilt", "rise", "coverX", "coverZ"] as const;
@@ -16,7 +16,7 @@ export class Predictor {
   soldier: number | null = null;
   body: Body | null = null;
   /** Set while in a vehicle seat, where the vehicle moves us. */
-  ride: { driving: boolean; speed: number } | null = null;
+  ride: { duty: Duty; speed: number } | null = null;
   /** Vehicles to walk around. */
   obstacles: { pose: Pose; kind: VehicleKind }[] = [];
   /** The same ones as something to take cover behind. */
@@ -52,13 +52,15 @@ export class Predictor {
       return fired;
     }
     const fired = ride
-      ? stepRider(body, guns, input, ride.speed, ride.driving)
+      ? stepRider(body, guns, input, ride.speed, ride.duty)
       : stepBody(this.map, body, guns, input, this.covers).fired;
     if (!ride) {
       for (const o of this.obstacles) pushClear(body, o.pose, o.kind);
       for (const g of this.guns) stepAside(body, g);
     }
-    if (fired) applyKick(body, guns);
+    const turret = ride?.duty.turret;
+    if (fired && turret) body.spread += turret.gun.kick;
+    else if (fired) applyKick(body, guns);
     return fired;
   }
 

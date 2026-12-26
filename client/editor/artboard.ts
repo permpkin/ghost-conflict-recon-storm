@@ -4,6 +4,7 @@ import { headingTo } from "../../shared/math";
 import { SQUAD_SPACING } from "../../shared/soldier";
 import { joinRoute } from "../../shared/route";
 import type { Area } from "../../shared/scenery";
+import { type VehicleKind, VEHICLES } from "../../shared/vehicle";
 import { drawFacing, drawVehicle, ring, text } from "../map-marks";
 import { MapWindow } from "../map-window";
 import type { MapDocument, Ref } from "./document";
@@ -186,7 +187,7 @@ export class Artboard {
       else if ("radius" in o) w = d = o.radius * 2;
       else if (selected.list === "spawns" || selected.list === "stands") w = 8;
       else if (selected.list === "routes") w = d = 2;
-      else if ("kind" in o) w = d = o.kind === "truck" ? 8 : 5;
+      else if ("kind" in o) w = d = VEHICLES[o.kind].hull.half.z * 2 + 1.5;
       g.strokeRect(o.x - w / 2 - 3 * px, o.z - d / 2 - 3 * px, w + 6 * px, d + 6 * px);
     }
     if (!cursor) return;
@@ -203,7 +204,7 @@ export class Artboard {
     }
   }
 
-  ghostOf(o: MapItem | { kind: "jeep" | "truck"; x: number; z: number; yaw: number; team: 0 | 1; crew?: number }) {
+  ghostOf(o: MapItem | { kind: VehicleKind; x: number; z: number; yaw: number; team: 0 | 1; crew?: number }) {
     return (g: CanvasRenderingContext2D) => {
       const px = this.window.px;
       if ("turn" in o) drawItem(g, o, px);

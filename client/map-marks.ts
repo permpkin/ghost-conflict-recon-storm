@@ -1,3 +1,5 @@
+import { type VehicleKind, VEHICLES } from "../shared/vehicle";
+
 /** Drawing on maps seen from above, where one unit is a metre and `px` metres are a screen pixel. */
 
 export function ring(g: CanvasRenderingContext2D, x: number, z: number, r: number): void {
@@ -33,9 +35,10 @@ export function drawFacing(g: CanvasRenderingContext2D, x: number, z: number, ya
 }
 
 export function drawVehicle(
-  g: CanvasRenderingContext2D, kind: "jeep" | "truck", x: number, z: number, yaw: number, color: string, px: number,
+  g: CanvasRenderingContext2D, kind: VehicleKind, x: number, z: number, yaw: number, color: string, px: number,
 ): void {
-  const [w, d] = kind === "jeep" ? [1.8, 3.8] : [2.5, 7];
+  const { half } = VEHICLES[kind].hull;
+  const [w, d] = [half.x * 2 + 0.2, half.z * 2 + 0.3];
   g.save();
   g.translate(x, z);
   g.rotate(-yaw);
@@ -45,6 +48,9 @@ export function drawVehicle(
   g.fillRect(-w / 2, -d / 2, w, d);
   g.strokeRect(-w / 2, -d / 2, w, d);
   g.fillStyle = "#14212a";
-  g.fillRect(-w / 2, -d / 2 + d * 0.2, w, d * 0.12);
+  if (VEHICLES[kind].turret) {
+    g.fillRect(-w * 0.05, -d / 2, w * 0.1, d / 2);
+    g.fillRect(-w * 0.28, -d * 0.12, w * 0.56, d * 0.3);
+  } else g.fillRect(-w / 2, -d / 2 + d * 0.2, w, d * 0.12);
   g.restore();
 }

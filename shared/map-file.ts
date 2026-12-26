@@ -4,7 +4,7 @@ import { type Biome, BIOMES, type EnemyZone, type Guard, type Route, type Spawn,
 import { isLevelId } from "./level";
 import { clamp } from "./math";
 import { isMix } from "./surface";
-import { VEHICLES } from "./vehicle";
+import { VEHICLE_KINDS, VEHICLES } from "./vehicle";
 
 /** What is placed on a map, whatever its ground is made of. */
 export interface Contents {
@@ -167,7 +167,7 @@ function parseContents(m: Record<string, unknown>, place: Place, most: { items: 
     guards: list(m.guards, most.enemies, "enemy spawn points", (o) => ({ ...spawn(o), ...parseRoute(o, routes) })),
     spawns: spawns as [Spawn, Spawn],
     vehicles: list(m.vehicles, LIMITS.vehicles, "vehicles", (o) => {
-      const kind = choice(o.kind, ["jeep", "truck"] as const, "Bad vehicle");
+      const kind = choice(o.kind, VEHICLE_KINDS, "Bad vehicle");
       return {
         ...spawn(o),
         kind,

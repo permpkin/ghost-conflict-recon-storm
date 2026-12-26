@@ -6,9 +6,10 @@ import { countEnemies, type MapFile, parseMapFile } from "../shared/map-file";
 import { BUILT_IN, BUILT_IN_IDS } from "../shared/maps";
 import { item, sketch } from "../shared/maps/sketch";
 import { distance2d, seededRandom } from "../shared/math";
+import type { GameEvent } from "../shared/protocol";
 import { joinRoute, nextLeg } from "../shared/route";
 import { Button, type Input, Life } from "../shared/soldier";
-import { VEHICLE_KINDS } from "../shared/vehicle";
+import { VEHICLE_KINDS, type VehicleKind, VEHICLES } from "../shared/vehicle";
 import { World } from "../shared/world";
 
 const line: Route["points"] = [{ x: -30, z: 0 }, { x: 0, z: 0 }, { x: 30, z: 0 }];
@@ -34,12 +35,13 @@ function play(map: GameMap, hidden = false, seed = 5) {
     if (hidden && w.soldiers[r[0]].team === 0) r[21] = 0;
     return r;
   });
-  const run = (seconds: number, each?: () => void) => {
+  const run = (seconds: number, each?: (events: GameEvent[]) => void) => {
     for (let i = 0; i < seconds * 30; i++) {
       if (tick++ % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), rows(), [], w.fleet.rows(), [], undefined, w.awareness.rows()).filter((o) => w.soldiers[o.id].team === 1));
       w.step();
-      ai.hear(w.takeEvents());
-      each?.();
+      const events = w.takeEvents();
+      ai.hear(events);
+      each?.(events);
     }
   };
   return { w, run, enemies: w.soldiers.filter((s) => s.team === 1) };
@@ -129,15 +131,15 @@ describe("enemies on a route", () => {
 });
 
 describe("enemy crews", () => {
-  const convoy = (kind: "jeep" | "truck", end: Route["end"], more: Partial<MapFile> = {}) =>
+  const convoy = (kind: VehicleKind, end: Route["end"], more: Partial<MapFile> = {}) =>
     play(buildMap(field({
-      routes: [{ end, points: line }], vehicles: [{ kind, x: -34, z: 8, yaw: 0, team: 1, crew: 3, route: 0 }], ...more,
+      routes: [{ end, points: line }], vehicles: [{ kind, x: -34, z: 8, yaw: 0, team: 1, crew: Math.min(3, VEHICLES[kind].seats.length), route: 0 }], ...more,
     })));
 
   it.each(VEHICLE_KINDS)("drive a %s back and forth around obstacles", (kind) => {
     const { w, run } = convoy(kind, "return", { items: [item("rock", 14, 0, { w: 4, d: 4 }), item("block", -15, 2)] });
     const [car] = w.fleet.vehicles;
-    expect(car.seats.filter((s) => s !== null)).toHaveLength(3);
+    expect(car.seats.filter((s) => s !== null)).toHaveLength(Math.min(3, car.seats.length));
     const l = log(line, () => car.state, 7);
     run(100, l.note);
     expect(l.seen.slice(0, 5)).toEqual([0, 1, 2, 1, 0]);
@@ -184,6 +186,23 @@ describe("enemy crews", () => {
     const at = { ...car.state };
     run(4);
     expect(distance2d(at, car.state)).toBeGreaterThan(3);
+  }, 30_000);
+
+  it("fight from inside an armoured carrier, while the one in the back gets out", () => {
+    const { w, run } = convoy("bmp", "return");
+    const [car] = w.fleet.vehicles;
+    const [driver, gunner] = car.seats;
+    const player = w.soldiers[w.players.get(1)!.soldier!];
+    run(2);
+    const shots = new Set<number>();
+    Object.assign(player.body, { x: car.state.x + 25, z: car.state.z, y: 4 });
+    run(12, (events) => {
+      player.hp = 1000;
+      for (const e of events) if (e.k === "shot" && e.mounted) shots.add(e.id);
+    });
+    expect(car.seats.slice(0, 2)).toEqual([driver, gunner]);
+    expect(car.seats[2]).toBeNull();
+    expect([...shots]).toEqual([gunner]);
   }, 30_000);
 
   it("pass the wheel on, and leave the vehicle to players once they are dead", () => {
