@@ -92,9 +92,12 @@ export const ONE_ARM = { spread: 0.35, kick: 1.6, reload: 1.5 };
 /** Walking on a bad leg, without sprinting. */
 export const LIMP = { pace: 0.5, spread: 0.15 };
 
-/** Lose the use of an arm or leg, for 5 s after a pistol round, 6 after a rifle's and up to 10 after a .50 cal. */
+/** Seconds that a limb is out of use for each unit of force, and at most. A pistol round gives 8, a rifle's 15, a .50 cal 30. */
+const INJURY = { seconds: 15, most: 30 };
+
+/** Lose the use of an arm or leg for a while. */
 export function injure(b: Body, limb: Limb, { at, force }: Push): void {
-  const seconds = Math.min(10, 4 + 2 * force);
+  const seconds = Math.min(INJURY.most, INJURY.seconds * force);
   if (limb === "arm") {
     b.badArm = Math.max(b.badArm, seconds);
     return;

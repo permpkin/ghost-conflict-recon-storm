@@ -1,4 +1,6 @@
-import { beforeAll, expect, it } from "vitest";
+import * as THREE from "three";
+import { beforeAll, describe, expect, it } from "vitest";
+import { Dangle } from "../client/dangle";
 import { Physics } from "../client/physics";
 import { ARM, type BoneName, LEG } from "../client/rig";
 import { SoldierView } from "../client/soldier-view";
@@ -70,4 +72,40 @@ it("a limp shows as a dip of the body in every other step", () => {
   };
   const [well, right, left] = [dip(0), dip(2), dip(4)];
   for (const bad of [right, left]) expect(bad).toBeGreaterThan(well + 0.05);
+});
+
+describe("limbs that hang", () => {
+  const swing = (bends: 1 | -1, seconds: number, rootAt: (t: number) => THREE.Vector3, floor = -10) => {
+    const limb = new Dangle(0.28, 0.26, bends);
+    const root = rootAt(0);
+    limb.start(root, root.clone().add(new THREE.Vector3(0, 0, -0.28)), root.clone().add(new THREE.Vector3(0, 0, -0.54)));
+    const ends: THREE.Vector3[] = [];
+    for (let t = 1 / 60; t <= seconds; t += 1 / 60) {
+      const at = rootAt(t);
+      limb.update(1 / 60, { root: at, front: new THREE.Vector3(0, 0, -1), out: new THREE.Vector3(1, 0, 0), floor });
+      expect(limb.mid.distanceTo(at)).toBeLessThan(0.3);
+      expect(limb.end.distanceTo(limb.mid)).toBeLessThan(0.3);
+      expect(limb.end.y).toBeGreaterThan(floor - 0.03);
+      ends.push(limb.end.clone().sub(at));
+    }
+    return ends;
+  };
+
+  it("swing for a while, then come to rest straight down", () => {
+    const ends = swing(-1, 8, () => new THREE.Vector3(0, 1.4, 0));
+    const reach = (from: number, to: number) => Math.max(...ends.slice(from, to).map((e) => Math.abs(e.z)));
+    expect(reach(30, 120)).toBeGreaterThan(0.1);
+    expect(reach(420, 480)).toBeLessThan(0.05);
+    expect(ends.at(-1)!.y).toBeLessThan(-0.5);
+  });
+
+  it("don't stream behind a steady run, and survive a jump across the map", () => {
+    const ends = swing(-1, 8, (t) => new THREE.Vector3(t > 7 ? 100 : 0, 1.4, -5 * t));
+    expect(Math.abs(ends.at(-1)!.z)).toBeLessThan(0.08);
+  });
+
+  it("drag behind when they touch the ground", () => {
+    const ends = swing(1, 6, (t) => new THREE.Vector3(0, 0.46, -2 * t), 0);
+    expect(ends.at(-1)!.z).toBeGreaterThan(0.1);
+  });
 });

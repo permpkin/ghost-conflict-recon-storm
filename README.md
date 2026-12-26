@@ -351,8 +351,9 @@ draws it. Work in progress is kept in the browser until you save.
   leg or head. Push, damage and lost limbs follow from the energy left at that distance, with no chance involved.
   Bullets slow down over a third of the real distance. Only those who can't be revived lose limbs
   or die from a single .50 cal to the chest.
-- **Injured limbs:** a bullet in an arm or leg also puts that out of use for 5 to 10 seconds, longer for bigger rounds
+- **Injured limbs:** a bullet in an arm or leg also puts that out of use for up to 30 seconds, longer for bigger rounds
   (`injure()` in `shared/impact.ts`). `ONE_ARM` and `LIMP` hold what it costs. The time only runs while on their feet.
+  Being healed to full health ends it. `client/dangle.ts` swings the limb from the body, and it drips blood meanwhile.
 - **Guns:** everyone carries a sidearm besides their main weapon. `gunIn()` gives the one in hand, and
   `Button.Sidearm` stays on while that is the sidearm. AI draws it when caught close up with an empty weapon.
 - **Dives:** going down while sprinting starts a slide into prone or a roll into a crouch. `shared/dive.ts` gives
@@ -369,7 +370,7 @@ draws it. Work in progress is kept in the browser until you save.
   says when a bullet takes a limb or head. `client/wounds.ts` picks what blasts do, from numbers in the hit, so
   everyone sees the same. `client/tear.ts` cuts the
   model there, closes the cut where the skin was one piece, and the ragdoll lets go of that joint. Only the dead lose limbs, because
-  the wounded can be revived. `client/blood.ts` flies the drops and keeps at most 360 stains, which vanish with the wall
+  the wounded can be revived. `client/blood.ts` flies the drops and keeps at most 540 stains, which vanish with the wall
   or ground they are on. `client/entry-wounds.ts` sticks a wound to the skin where each bullet went in.
   "Blood and gore" under Settings, Game turns the looks off for that browser.
 - **Grenades:** `shared/grenade.ts` holds the fuse, blast, throw strength and bounces. The server flies each

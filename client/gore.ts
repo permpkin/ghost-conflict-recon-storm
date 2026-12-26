@@ -18,6 +18,9 @@ const FAR = 70;
 /** Seconds that a torn joint keeps spurting. */
 const SPURT = 1.6;
 const EVERY = 0.07;
+/** Seconds between drops from an injured arm or leg, on average, and how many of them leave a mark. */
+const DRIP = 0.28;
+const MARKS = 0.35;
 
 type Hit = Extract<GameEvent, { k: "hit" }>;
 type Blast = Extract<GameEvent, { k: "blast" }>;
@@ -35,6 +38,7 @@ export class Gore {
   readonly wounds: EntryWounds;
   private readonly spurts: Spurt[] = [];
   private readonly hits = new Map<number, { hit: Hit; blast: boolean }>();
+  private readonly drips = new WeakMap<SoldierView, number>();
   private readonly pooled = new WeakSet<SoldierView>();
   private blasts: Blast[] = [];
 
@@ -99,6 +103,7 @@ export class Gore {
 
   update(dt: number, views: readonly SoldierView[]): void {
     for (const view of views) {
+      this.drip(dt, view);
       const toll = view.takeTorn();
       if (toll) this.torn(view, toll);
       const rest = view.restingPlace;
@@ -117,6 +122,19 @@ export class Gore {
     }
     this.blood.update(dt);
     this.wounds.update(dt);
+  }
+
+  /** Injured limbs drip for as long as they are out of use, and leave a trail. */
+  private drip(dt: number, view: SoldierView): void {
+    const from = goreIsOn() ? view.bleeding.filter((at) => !this.isFar(at)) : [];
+    if (from.length === 0) {
+      this.drips.delete(view);
+      return;
+    }
+    const left = (this.drips.get(view) ?? 0) - dt;
+    this.drips.set(view, left > 0 ? left : DRIP * (0.5 + Math.random()));
+    if (left > 0) return;
+    for (const at of from) this.blood.spray(at, view.drift, 0.25, 2, Math.random() < MARKS ? 1 : 0, 0.13);
   }
 
   private spurt(s: Spurt): void {

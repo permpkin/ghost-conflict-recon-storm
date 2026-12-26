@@ -9,6 +9,7 @@ import type { KitKind } from "../shared/kits";
 import type { RosterEntry } from "../shared/protocol";
 import { gunIn, type ModelId, type Slot } from "../shared/loadout";
 import { Button, has, Life, type LifeId, sideOf, slotOf, Stance, type StanceId } from "../shared/soldier";
+import { Dangle } from "./dangle";
 import { pointBone, solveLimb } from "./limb";
 import type { Physics } from "./physics";
 import type { PartName } from "./skeleton";
@@ -138,7 +139,14 @@ export class SoldierView {
   private phase = 0;
   /** How far the arm that supports the gun hangs down useless, and how much each leg is spared, from 0 to 1. */
   private slack = 0;
+  private injured = 0;
   private readonly limp = { R: 0, L: 0 };
+  private readonly dangling = {
+    armR: new Dangle(ARM.upper, ARM.lower, -1),
+    armL: new Dangle(ARM.upper, ARM.lower, -1),
+    legR: new Dangle(LEG.upper, LEG.lower, 1),
+    legL: new Dangle(LEG.upper, LEG.lower, 1),
+  };
   private side = 1;
   private raised = 0;
   private raisedFor = 0;
@@ -225,6 +233,9 @@ export class SoldierView {
 
   fired(): void {
     this.recoil = Math.min(1.4, this.recoil + 0.7);
+    // The shot shakes an arm that hangs loose.
+    const jolt = new THREE.Vector3((Math.random() - 0.5) * 0.8, 0.2, 0.9).transformDirection(this.group.matrixWorld).multiplyScalar(0.9);
+    for (const k of ["armR", "armL"] as const) this.dangling[k].jolt(jolt);
     this.raisedFor = 1.3;
   }
 
@@ -303,6 +314,21 @@ export class SoldierView {
     return this.group.visible ? this.ragdoll.rest : null;
   }
 
+  /** Where an injured limb drips from, in the world. */
+  get bleeding(): THREE.Vector3[] {
+    if (!this.group.visible || this.ride || this.dead) return [];
+    const from: BoneName[] = [];
+    if (this.injured & 1) from.push(this.side > 0 ? "handL" : "handR");
+    if (this.injured & 2) from.push("shinR");
+    if (this.injured & 4) from.push("shinL");
+    return from.map((n) => this.group.localToWorld(this.pose[n].p.clone()));
+  }
+
+  /** How the body moves over the ground, in metres per second. */
+  get drift(): THREE.Vector3 {
+    return this.velocity.clone();
+  }
+
   /** A torn joint on the body's side, and the way it points. In the world. */
   stump(joint: Tear): { at: THREE.Vector3; out: THREE.Vector3 } {
     const from = this.pose[parentBone(joint)!];
@@ -374,6 +400,7 @@ export class SoldierView {
     this.reload = damp(this.reload, s.reloading ? 1 : 0, 9, dt);
     this.recoil = damp(this.recoil, 0, 16, dt);
     this.holding = damp(this.holding, up && s.grip > 0 ? 1 : 0, 10, dt);
+    this.injured = s.injured;
     this.slack = damp(this.slack, up && s.injured & 1 ? 1 : 0, 8, dt);
     this.limp.R = damp(this.limp.R, up && s.injured & 2 ? 1 : 0, 8, dt);
     this.limp.L = damp(this.limp.L, up && s.injured & 4 ? 1 : 0, 8, dt);
@@ -391,9 +418,9 @@ export class SoldierView {
     this.actTorso(dt, s);
     this.sinkToFeet(dt);
     this.poseDive();
-    this.poseLegs(s);
+    this.poseLegs(dt, s);
     this.poseWeapon(s);
-    this.poseArms(s);
+    this.poseArms(dt, s);
     if (s.ride) {
       this.ragdoll.sit(dt, this.pose, this.weapon, this.group);
       return;
@@ -649,7 +676,8 @@ export class SoldierView {
     const root = boneOffset(`leg${k}`).applyQuaternion(hips.q).add(hips.p);
     const ankle = this.ankleAt(k);
     const aside = Math.hypot(root.x - ankle.x, root.z - ankle.z);
-    return root.y - ankle.y - Math.sqrt(Math.max(0, REACH * REACH - aside * aside));
+    // One that hangs has nowhere to reach.
+    return root.y - ankle.y - Math.sqrt(Math.max(0, REACH * REACH - aside * aside)) - this.limp[k];
   }
 
   /** The head may be this much lower than the server has it, which keeps it well inside its hit area. */
@@ -769,7 +797,7 @@ export class SoldierView {
     head.q.slerp(turned(nod), share);
   }
 
-  private poseLegs(s: SoldierState): void {
+  private poseLegs(dt: number, s: SoldierState): void {
     const { hips } = this.pose;
     const flat = THREE.MathUtils.clamp(Math.abs(this.shape.lie) / 1.4, 0, 1);
     for (const k of ["R", "L"] as const) {
@@ -804,14 +832,42 @@ export class SoldierView {
         this.liftHeel(root, target, ankle.q, 1 - flat);
         shortenStep(root, target);
       }
+      // Only standing up is there room for it to hang. The toes scrape along.
+      const hang = share > 0 || this.ride ? 0 : this.limp[k] * THREE.MathUtils.smoothstep(hips.p.y, 0.62, 0.8) * (1 - flat);
+      const loose = this.dangle(dt, `leg${k}`, hang, root, this.groundUnder(target) + LEG.ankle + 0.05);
+      if (loose) {
+        target.lerp(loose.end, hang);
+        pole.normalize().lerp(loose.pole, hang);
+      }
       const leg = solveLimb(root, target, LEG.upper, LEG.lower, pole);
       thigh.p.copy(root);
       shin.p.copy(leg.mid);
       ankle.p.copy(leg.end);
       pointBone(root, leg.mid, leg.bend, thigh.q);
       pointBone(leg.mid, leg.end, leg.bend, shin.q);
+      if (loose) ankle.q.slerp(shin.q.clone().multiply(new THREE.Quaternion().setFromAxisAngle(X, -0.45)), hang);
       if (share > 0) ankle.q.slerp(shin.q.clone().multiply(new THREE.Quaternion().setFromAxisAngle(X, -0.7)), share);
     }
+  }
+
+  /** Let an arm or leg swing from the body by its own weight. In body space, or null while it has its strength. */
+  private dangle(dt: number, name: "armR" | "armL" | "legR" | "legL", share: number, root: THREE.Vector3, floor: number): { end: THREE.Vector3; pole: THREE.Vector3 } | null {
+    const limb = this.dangling[name];
+    if (share < 0.01) {
+      limb.stop();
+      return null;
+    }
+    const g = this.group;
+    const world = (p: THREE.Vector3) => g.localToWorld(p.clone());
+    const way = (x: number, z: number) => new THREE.Vector3(x, 0, z).transformDirection(g.matrixWorld);
+    const [mid, end] = ({ armR: ["foreR", "handR"], armL: ["foreL", "handL"], legR: ["shinR", "footR"], legL: ["shinL", "footL"] } as const)[name];
+    const at = world(root);
+    limb.start(at, world(this.pose[mid].p), world(this.pose[end].p));
+    limb.update(dt, { root: at, front: way(0, -1), out: way(name.endsWith("R") ? 1 : -1, 0), floor: g.position.y + floor });
+    const [joint, tip] = [g.worldToLocal(limb.mid.clone()), g.worldToLocal(limb.end.clone())];
+    const bend = joint.sub(root.clone().lerp(tip, 0.5));
+    // Stretched out straight there is no telling which way it bends.
+    return { end: tip, pole: bend.lengthSq() > 1e-4 ? bend.normalize() : new THREE.Vector3(0, 0, name.startsWith("leg") ? -1 : 1) };
   }
 
   /** Roll a foot that trails too far behind over its ball, as far as the leg needs. */
@@ -990,7 +1046,7 @@ export class SoldierView {
     }
   }
 
-  private poseArms(s: SoldierState): void {
+  private poseArms(dt: number, s: SoldierState): void {
     const { chest } = this.pose;
     const w = this.weapon;
     const onWeapon = (x: number, y: number, z: number) =>
@@ -1020,12 +1076,12 @@ export class SoldierView {
       support.lerp(onWeapon(0, -0.1, this.gun.feed).lerp(pouch, cycle), this.reload);
     }
 
-    if (this.slack > 0.01) {
-      // Out of use, it hangs from the shoulder, except to reload.
-      const upright = 1 - Math.min(1, Math.abs(this.shape.lie));
-      const hanging = boneOffset(this.side > 0 ? "armL" : "armR").applyQuaternion(chest.q).add(chest.p).add(new THREE.Vector3(-this.side * 0.08, -0.5, 0.02));
-      support.lerp(hanging, this.slack * (1 - this.reload) * upright);
-    }
+    // Out of use, it hangs from the shoulder, except to reload.
+    const free = this.side > 0 ? "armL" : "armR";
+    const hang = this.slack * (1 - this.reload) * (1 - Math.min(1, Math.abs(this.shape.lie)));
+    const loose = this.dangle(dt, free, hang, boneOffset(free).applyQuaternion(chest.q).add(chest.p), this.groundUnder(chest.p) + 0.06);
+    this.dangling[free === "armL" ? "armR" : "armL"].stop();
+    if (loose) support.lerp(loose.end, hang);
 
     if (this.holding > 0.01) {
       // The free arm goes round the prisoner's neck.
@@ -1062,6 +1118,7 @@ export class SoldierView {
       const pole = new THREE.Vector3(out * (0.45 + 0.35 * isTrigger), -1, 0.25);
       if (this.holding > 0.01) pole.lerp(new THREE.Vector3(out, -0.15, isTrigger ? 0.6 : 0), this.holding * (1 - this.raised * isTrigger));
       if (this.held === 0 && this.acted >= 0.001) pole.normalize().lerp(this.act.place(`elbow${k}`).applyQuaternion(chest.q), this.acted * (1 - this.raised));
+      if (loose && free.endsWith(k)) pole.normalize().lerp(loose.pole, hang);
       const arm = solveLimb(root, target, ARM.upper, ARM.lower, pole);
       const upper = this.pose[`arm${k}`];
       const fore = this.pose[`fore${k}`];

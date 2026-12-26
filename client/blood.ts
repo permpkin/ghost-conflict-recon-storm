@@ -17,7 +17,10 @@ const X = new THREE.Vector3(1, 0, 0);
 const UP = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
 
-type Kind = "wall" | "floor";
+/** Drips have a sheet of their own, or a long trail would push out the larger stains. */
+type Kind = "wall" | "floor" | "drip";
+/** Smaller than this it is a drip. */
+const DRIP = 0.22;
 
 interface Drop {
   p: THREE.Vector3;
@@ -113,12 +116,12 @@ export class Blood {
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
     const sheets = (kind: Kind) => Array.from({ length: SHAPES }, (_, i) => new Sheet(stainTexture(kind, i)));
-    this.sheets = { wall: sheets("wall"), floor: sheets("floor") };
+    this.sheets = { wall: sheets("wall"), floor: sheets("floor"), drip: sheets("drip") };
     scene.add(this.mesh, ...this.all.map((s) => s.mesh));
   }
 
   private get all(): Sheet[] {
-    return [...this.sheets.wall, ...this.sheets.floor];
+    return [...this.sheets.wall, ...this.sheets.floor, ...this.sheets.drip];
   }
 
   get stainCount(): number {
@@ -158,7 +161,7 @@ export class Blood {
 
   private stain({ at, normal }: { at: THREE.Vector3; normal: THREE.Vector3 }, wanted: number, speed: number): void {
     if (this.map.water !== null && at.y < this.map.water) return;
-    const kind: Kind = Math.abs(normal.y) < 0.6 ? "wall" : "floor";
+    const kind: Kind = Math.abs(normal.y) < 0.6 ? "wall" : wanted < DRIP ? "drip" : "floor";
     const across = kind === "wall" ? UP.clone().cross(normal).normalize() : X.clone().addScaledVector(normal, -normal.x).normalize();
     const turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(across, normal.clone().cross(across), normal));
     // Blood runs down a wall, but lies any way round on the ground.

@@ -239,20 +239,20 @@ describe("injured limbs", () => {
     return b;
   };
 
-  it("slow a soldier down and stop them sprinting, for six seconds after a rifle round", () => {
+  it("slow a soldier down and stop them sprinting, for fifteen seconds after a rifle round", () => {
     const go = { mz: 1, buttons: Button.Sprint };
     const pace = (b: ReturnType<typeof createBody>) => Math.hypot(b.vx, b.vz);
     const b = run(hit("leg"), 30, go);
     expect(pace(b)).toBeGreaterThan(1.8);
     expect(pace(b)).toBeLessThan(2.3);
-    expect(pace(run(b, 160, go))).toBeGreaterThan(5);
+    expect(pace(run(b, 440, go))).toBeGreaterThan(5);
   });
 
   it("start to heal once back on their feet", () => {
     const b = hit("leg");
     b.knock = 2;
     run(b, 55);
-    expect(b.badLeg).toBe(6);
+    expect(b.badLeg).toBe(15);
   });
 
   it("make a gun in one hand wide, jumpy and slow to load, until the arm is back", () => {
@@ -269,7 +269,18 @@ describe("injured limbs", () => {
     for (const b of [bad, well]) Object.assign(b, { reloading: 1 });
     for (const b of [bad, well]) run(b, 31);
     expect([bad.reloading > 0, well.reloading]).toEqual([true, 0]);
-    expect(run(bad, 180, aim).spread).toBeCloseTo(steady, 3);
+    expect(run(bad, 440, aim).spread).toBeCloseTo(steady, 3);
+  });
+
+  it("last longer the harder the hit, but never over 30 seconds", () => {
+    const lasts = (force: number) => {
+      const b = createBody(STANDARD.assault, 0, 0, 64, 0);
+      injure(b, "arm", { at: { x: 0, y: 1, z: 64 }, dir: { x: 0, y: 0, z: 1 }, force });
+      return b.badArm;
+    };
+    expect(lasts(forceAt("9mm", 10))).toBeLessThan(9);
+    expect(lasts(forceAt("7.62x51", 10))).toBeGreaterThan(18);
+    expect(lasts(forceAt("50", 0))).toBe(30);
   });
 
   it("tell others which leg it is", () => {

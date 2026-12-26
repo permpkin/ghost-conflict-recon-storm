@@ -1577,6 +1577,8 @@ export class World {
     if (!patient) return false;
     if (patient.life === Life.Active) {
       patient.hp = Math.min(MAX_HP, patient.hp + HEAL_PER_SECOND * DT);
+      // Patched up, so the limbs work again too.
+      if (patient.hp === MAX_HP) patient.body.badArm = patient.body.badLeg = 0;
       s.useProgress = patient.hp / MAX_HP;
       return true;
     }
