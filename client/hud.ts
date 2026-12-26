@@ -153,7 +153,8 @@ export class Hud {
     setText(this.weaponName, gunIn(guns, body.slot).name);
     setText(this.stowed, `X: ${gunIn(guns, body.slot === 0 ? 1 : 0).name}`);
     setText(this.ammo, body.reloading > 0 ? "Reloading" : `${body.ammo} / ${body.reserve}`);
-    setText(this.stance, body.cover ? "In cover" : STANCE[body.stance]);
+    const injured = [body.badArm > 0 && "arm hit", body.badLeg > 0 && "leg hit"].filter((t) => t !== false);
+    setText(this.stance, [body.cover ? "In cover" : STANCE[body.stance], ...injured].join(", "));
     setText(this.grenades, `Grenades: ${body.grenades}`);
     this.drawReticle(body, fov, aim);
   }

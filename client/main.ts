@@ -3,6 +3,7 @@ import { boardable, poseOf, VehicleStatus } from "../shared/fleet";
 import { DIFFICULTIES, DIFFICULTY_NAMES, difficultyOf, HARDNESS } from "../shared/difficulty";
 import { GRENADE_BLAST } from "../shared/grenade";
 import { Grip, isBehind, prisonerSpot } from "../shared/hold";
+import { injuries } from "../shared/impact";
 import { crateInReach, gunInReach, KIT_KINDS, KITS, limitAim, setupSpot } from "../shared/kits";
 import { isLevelId, levelMap } from "../shared/level";
 import { isLevelEdit, type LevelEdit, type MapFile } from "../shared/map-file";
@@ -826,6 +827,7 @@ function frame(now: number): void {
       tilt: own.tilt,
       rise: own.rise,
       stagger: own.stagger,
+      injured: injuries(own),
       knock: own.knock,
       coverX: own.coverX,
       coverZ: own.coverZ,

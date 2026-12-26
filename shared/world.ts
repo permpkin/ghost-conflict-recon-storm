@@ -6,7 +6,7 @@ import { Fleet } from "./fleet";
 import { type Grenade, GRENADE_BLAST, stepGrenade, throwGrenade } from "./grenade";
 import { Holds, HOLD, isBehind, type Pair } from "./hold";
 import { damageLeft, DEADLY, energyAt, forceAt, partHit, tearsOff, type Torn } from "./ballistics";
-import { applyImpact, isKnockedDown, type Push, RISE_TIME } from "./impact";
+import { applyImpact, injure, injuries, isKnockedDown, type Push, RISE_TIME } from "./impact";
 import { Feed, MAX_LAG, type Subject, type Viewpoint } from "./interest";
 import {
   type Box,
@@ -1792,9 +1792,11 @@ export class World {
   private damage(s: Soldier, amount: number, zone: HitZone, by: Soldier, push: Push, bullet?: { part: Torn | null; joules: number }): void {
     if (this.phase !== "playing") return;
     // Those who can be revived keep their limbs, and are hurt no more than by any other hit there.
-    const { part = null, joules = 0 } = (s.zone !== undefined && bullet) || {};
-    const tears = (dying: boolean) => part !== null && tearsOff(part, joules, dying);
-    const dmg = Math.max(Math.round(amount), joules >= DEADLY || tears(false) ? s.hp : 0);
+    const { part, joules } = bullet ?? { part: null, joules: 0 };
+    const outright = s.zone !== undefined;
+    const hurt = Math.round(amount);
+    const torn = outright && part !== null && tearsOff(part, joules, hurt >= s.hp) ? part : undefined;
+    const dmg = outright && joules >= DEADLY ? Math.max(hurt, s.hp) : hurt;
     const { at, dir, force } = push;
     s.hp = Math.max(0, s.hp - dmg);
     this.events.push({
@@ -1806,10 +1808,12 @@ export class World {
       at: [round(at.x, 2), round(at.y, 2), round(at.z, 2)],
       dir: [round(dir.x, 2), round(dir.y, 2), round(dir.z, 2)],
       force: round(force, 2),
-      ...(part && s.hp === 0 && tears(true) && { torn: part }),
+      ...(torn && { torn }),
     });
     // In a seat there is nowhere to fall.
-    applyImpact(s.body, zone === "legs" && this.fleet.rideOf(s.id) ? "body" : zone, push, gunIn(s.outfit, s.body.slot).maxSpread);
+    const riding = this.fleet.rideOf(s.id) !== null;
+    applyImpact(s.body, zone === "legs" && riding ? "body" : zone, push, gunIn(s.outfit, s.body.slot).maxSpread);
+    if (part === "arm" || (part === "leg" && !riding)) injure(s.body, part, push);
     if (s.hp > 0) return;
     this.fall(s, by, zone);
   }
@@ -1825,7 +1829,7 @@ export class World {
     this.holds.drop(s.id);
     this.fleet.eject(s);
     this.awareness.drop(s.id);
-    Object.assign(s.body, { vx: 0, vz: 0, buttons: s.body.buttons & Button.Sidearm, lean: 0, twist: 0, tilt: 0, stagger: 0, knock: 0, dive: 0, diveTime: 0, windup: 0, cover: 0, peek: 0, rise: 0, coverX: 0, coverZ: 0 });
+    Object.assign(s.body, { vx: 0, vz: 0, buttons: s.body.buttons & Button.Sidearm, lean: 0, twist: 0, tilt: 0, stagger: 0, badArm: 0, badLeg: 0, knock: 0, dive: 0, diveTime: 0, windup: 0, cover: 0, peek: 0, rise: 0, coverX: 0, coverZ: 0 });
     this.events.push({ k: "down", id: s.id, by: by.id, dead, zone });
     this.count(s, "downs");
     if (by.team !== s.team) this.count(by, "kills");
@@ -1977,7 +1981,7 @@ export class World {
     return this.soldiers.map((s) =>
       !s.gone && (view === null || s.team === view || s.life !== Life.Active || this.sightings.sees(view, s.id, this.tick))
         ? this.fullRow(s)
-        : [s.id, 0, 0, 0, 0, 0, 0, s.life, 0, 0, s.controller, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        : [s.id, 0, 0, 0, 0, 0, 0, s.life, 0, 0, s.controller, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     );
   }
 
@@ -2034,6 +2038,7 @@ export class World {
       round(s.body.diveTime, 2),
       round(s.body.rise, 2),
       this.holds.row(s.id),
+      injuries(s.body),
     ];
   }
 

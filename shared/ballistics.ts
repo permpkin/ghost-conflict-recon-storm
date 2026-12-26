@@ -31,12 +31,12 @@ export type Limb = "arm" | "leg";
 /** What a bullet can tear off. */
 export type Torn = Limb | "head";
 
-/** Energy in joules that takes a part off. A limb lost like this kills by itself. */
-const TEARS: Record<Torn, number> = { arm: 1900, leg: 2600, head: 1000 };
-/** Share of that energy which is enough on someone whom the hit kills anyway. */
-const WHEN_DYING = 0.5;
 /** Energy that kills wherever it hits, unless the target can be revived. Only a .50 cal and up has it. */
 export const DEADLY = 5000;
+/** Energy in joules that takes a part off. All of these are deadly. */
+const TEARS: Record<Torn, number> = { arm: 13_000, leg: 14_500, head: 10_000 };
+/** Share of that energy which is enough on someone whom the damage kills anyway. */
+const WHEN_DYING = 0.2;
 
 /** Energy of a round with a force of 1, that of a 5.56 mm at the muzzle. */
 const UNIT = 1693;
@@ -62,5 +62,5 @@ const SHOULDER = 0.14;
 export const partHit = (zone: HitZone, aside: number): Torn | null =>
   zone === "head" ? "head" : zone === "legs" ? "leg" : aside > SHOULDER ? "arm" : null;
 
-/** Whether a round takes this part off, on someone it kills anyway or on anyone. */
+/** Whether a round takes this part off, on someone its damage kills anyway or on anyone. */
 export const tearsOff = (part: Torn, joules: number, dying: boolean): boolean => joules >= TEARS[part] * (dying ? WHEN_DYING : 1);

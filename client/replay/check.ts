@@ -43,10 +43,13 @@ const triple = tuple(any, any, any);
 /** Ticks since the row was last right, and between updates. */
 const pace = [int(0, 1e9), int(1, 64)];
 
-const soldierRow = tuple(
+const soldierFields = [
   soldier, any, any, any, any, any, one(0, 1, 2), one(0, 1, 2), int(0, ALL_BUTTONS), any, count, bit, any,
-  any, any, any, any, any, any, any, any, bit, one(0, 1, 2, 3), any, any, int(-MOST_SOLDIERS, MOST_SOLDIERS), ...pace,
-);
+  any, any, any, any, any, any, any, any, bit, one(0, 1, 2, 3), any, any, int(-MOST_SOLDIERS, MOST_SOLDIERS),
+];
+const soldierRow = tuple(...soldierFields, int(0, 7), ...pace);
+/** From before anyone could have an injured limb. */
+const olderRow = tuple(...soldierFields, ...pace);
 const vehicleRow = tuple(
   vehicle, int(0, VEHICLE_KINDS.length - 1), any, any, any, any, any, any, any, any, any, one(0, 1, 2, 3),
   list(orNull(soldier), 16), int(0, 255), int(0, 65535), ...pace,
@@ -91,7 +94,7 @@ const recruit = object({
 });
 const recruits = list(recruit, MOST_SOLDIERS);
 const snap = {
-  tick: count, s: list(soldierRow, MOST_SOLDIERS), v: list(vehicleRow, MOST_VEHICLES),
+  tick: count, s: list((v) => soldierRow(v) || olderRow(v), MOST_SOLDIERS), v: list(vehicleRow, MOST_VEHICLES),
   g: maybe(list(tuple(count, any, any, any), 512)), k: maybe(arms), e: maybe(list(tagged("k", EVENTS), 20_000)),
 };
 const message = tagged("t", {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type CalibreId, CALIBRES, damageLeft, energyAt, forceAt, partHit, tearsOff } from "../shared/ballistics";
+import { type CalibreId, CALIBRES, damageLeft, DEADLY, energyAt, forceAt, partHit, tearsOff } from "../shared/ballistics";
 
 const ids = Object.keys(CALIBRES) as CalibreId[];
 
@@ -20,8 +20,12 @@ describe("ballistics", () => {
 
   it("takes limbs by calibre and distance", () => {
     const leg = (id: CalibreId, distance: number, dying = false) => tearsOff("leg", energyAt(id, distance), dying);
-    expect([leg("50", 220), leg("7.62x51", 40), leg("7.62x51", 60), leg("5.56", 0)]).toEqual([true, true, false, false]);
-    expect([leg("5.56", 25, true), leg("5.56", 40, true), leg("9mm", 0, true)]).toEqual([true, false, false]);
+    expect([leg("50", 50), leg("50", 60), leg("7.62x51", 0)]).toEqual([true, false, false]);
+    expect([leg("50", 220, true), leg("7.62x51", 25, true), leg("7.62x51", 35, true), leg("5.56", 0, true)]).toEqual([true, true, false, false]);
+  });
+
+  it("takes nothing off that isn't deadly", () => {
+    for (const part of ["arm", "leg", "head"] as const) expect(tearsOff(part, DEADLY, false)).toBe(false);
   });
 
   it("tells shoulders from the chest", () => {

@@ -3,13 +3,14 @@ import { Dive } from "../shared/dive";
 import { describe, expect, it } from "vitest";
 import { AiDirector } from "../shared/ai";
 import { forceAt } from "../shared/ballistics";
-import { applyImpact, stepImpact } from "../shared/impact";
+import { applyImpact, injure, injuries, stepImpact } from "../shared/impact";
 import { terrainHeight } from "../shared/map";
 import { createDesertMap } from "../shared/maps";
 import { aimAngles, aimDirection, seededRandom } from "../shared/math";
 import { NavGrid } from "../shared/nav";
 import { type GameEvent, MAX_ROUNDS, packInput, parseClientMessage, ROUND_SECONDS } from "../shared/protocol";
 import {
+  applyKick,
   Button,
   bodyPoints,
   createBody,
@@ -195,7 +196,7 @@ describe("powerful hits", () => {
         const hit = w.takeEvents().find((e) => e.k === "hit" && e.id === foe.id);
         if (hit?.k !== "hit") continue;
         expect(hit.zone).toBe(lower > 0.5 ? "legs" : "body");
-        ends.push({ torn: hit.torn, life: foe.life });
+        ends.push({ torn: hit.torn, life: foe.life, injured: w.rows()[foe.id][26] });
         break;
       }
     }
@@ -205,12 +206,13 @@ describe("powerful hits", () => {
 
   it.each([
     ["sniper", 100, "leg", Life.Dead],
-    ["marksman", 100, "leg", Life.Dead],
+    ["marksman", 100, undefined, Life.Active],
+    ["marksman", 5, "leg", Life.Dead],
     ["rifle", 100, undefined, Life.Active],
-    ["rifle", 5, "leg", Life.Dead],
+    ["rifle", 5, undefined, Life.Dead],
     ["smg", 5, undefined, Life.Dead],
   ] as const)("with a %s at 12 m on %i health always end the same way", (gun, hp, torn, life) => {
-    for (const end of shoot("coop", gun, hp)) expect(end).toEqual({ torn, life });
+    for (const end of shoot("coop", gun, hp)) expect(end).toMatchObject({ torn, life });
   });
 
   it("kill with a .50 cal to the chest, but not those who can be revived", () => {
@@ -218,8 +220,60 @@ describe("powerful hits", () => {
     for (const { life } of shoot("versus", "sniper", 100, 0)) expect(life).toBe(Life.Active);
   });
 
-  it("leave those who can be revived whole", () => {
-    for (const end of shoot("versus", "sniper")) expect(end).toEqual({ torn: undefined, life: Life.Active });
+  it("leave those who can be revived whole, but limping", () => {
+    for (const { torn, life, injured } of shoot("versus", "sniper")) {
+      expect({ torn, life }).toEqual({ torn: undefined, life: Life.Active });
+      expect(injured).toBeGreaterThan(1);
+    }
+  });
+});
+
+describe("injured limbs", () => {
+  const hit = (limb: "arm" | "leg", x = 0) => {
+    const b = createBody(STANDARD.assault, 0, 0, 64, 0);
+    injure(b, limb, { at: { x, y: 1, z: 64 }, dir: { x: 0, y: 0, z: 1 }, force: 1 });
+    return b;
+  };
+  const run = (b: ReturnType<typeof createBody>, ticks: number, input: Partial<Input> = {}) => {
+    for (let i = 0; i < ticks; i++) stepBody(map, b, STANDARD.assault, still(i, input));
+    return b;
+  };
+
+  it("slow a soldier down and stop them sprinting, for six seconds after a rifle round", () => {
+    const go = { mz: 1, buttons: Button.Sprint };
+    const pace = (b: ReturnType<typeof createBody>) => Math.hypot(b.vx, b.vz);
+    const b = run(hit("leg"), 30, go);
+    expect(pace(b)).toBeGreaterThan(1.8);
+    expect(pace(b)).toBeLessThan(2.3);
+    expect(pace(run(b, 160, go))).toBeGreaterThan(5);
+  });
+
+  it("start to heal once back on their feet", () => {
+    const b = hit("leg");
+    b.knock = 2;
+    run(b, 55);
+    expect(b.badLeg).toBe(6);
+  });
+
+  it("make a gun in one hand wide, jumpy and slow to load, until the arm is back", () => {
+    const aim = { buttons: Button.Aim };
+    const [bad, well] = [run(hit("arm"), 60, aim), run(createBody(STANDARD.assault, 0, 0, 64, 0), 60, aim)];
+    const steady = well.spread;
+    expect(bad.spread).toBeGreaterThan(steady * 5);
+    const kick = (b: typeof bad) => {
+      const before = b.spread;
+      applyKick(b, STANDARD.assault);
+      return b.spread - before;
+    };
+    expect(kick(bad)).toBeGreaterThan(kick(well) * 1.5);
+    for (const b of [bad, well]) Object.assign(b, { reloading: 1 });
+    for (const b of [bad, well]) run(b, 31);
+    expect([bad.reloading > 0, well.reloading]).toEqual([true, 0]);
+    expect(run(bad, 180, aim).spread).toBeCloseTo(steady, 3);
+  });
+
+  it("tell others which leg it is", () => {
+    expect([injuries(hit("arm")), injuries(hit("leg", 0.1)), injuries(hit("leg", -0.1))]).toEqual([1, 2, 4]);
   });
 });
 

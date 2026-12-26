@@ -17,8 +17,8 @@ const LIMBS = TEARABLE.filter((n) => n !== "head" && n !== "belly");
 /** Force of a blast at its very centre. */
 const FULL_BLAST = 6;
 /** Closer to the centre than this, in shares of that force, nothing holds together. */
-const BURST = 0.78;
-const MAIM = 0.35;
+const BURST = 0.86;
+const MAIM = 0.5;
 
 export const isBurst = (toll: Toll): boolean => toll.off.includes("belly");
 

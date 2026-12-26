@@ -4,7 +4,7 @@ import {
 } from "./cover";
 import { Dive, DIVE_SPEED, DIVE_TIME, diveDrag, type DiveKind, divePoints, VAULT_CLIMB } from "./dive";
 import { Grip, type GripId, HOLD, holderInput, keepRoom } from "./hold";
-import { isKnockedDown, land, lyingShare, RISE_TIME, stepImpact } from "./impact";
+import { isKnockedDown, land, LIMP, lyingShare, ONE_ARM, RISE_TIME, stepImpact } from "./impact";
 import type { Gun } from "./kits";
 import { type Level, LEVEL_STEP } from "./level";
 import { fullLoad, gunIn, type Guns, type Slot, type Weapon } from "./loadout";
@@ -100,6 +100,11 @@ export interface Body {
   tiltSpeed: number;
   /** Seconds of stumbling left. */
   stagger: number;
+  /** Seconds that an arm is of no use, and a leg. They count down while on their feet. */
+  badArm: number;
+  badLeg: number;
+  /** Which leg: 1 for the right, -1 for the left. */
+  badSide: 1 | -1;
   /** Falls to zero as hits land. At zero the soldier goes down. */
   poise: number;
   /** Seconds until back on their feet, or 0 when standing. */
@@ -152,6 +157,9 @@ export function createBody(guns: Guns, x: number, y: number, z: number, yaw: num
     tilt: 0,
     tiltSpeed: 0,
     stagger: 0,
+    badArm: 0,
+    badLeg: 0,
+    badSide: 1,
     poise: 1,
     knock: 0,
     fall: 0,
@@ -341,7 +349,7 @@ export function stepBody(map: GameMap, b: Body, guns: Guns, raw: Input, vehicles
   if (b.hold === Grip.Held) return { fired: false, thrown: null };
   let input = raw;
   if (isKnockedDown(b)) input = { ...raw, mx: 0, mz: 0, buttons: raw.buttons & NO_CONTROL };
-  else if (b.stagger > 0 || b.load === 1) input = { ...raw, buttons: raw.buttons & ~Button.Sprint };
+  else if (b.stagger > 0 || b.badLeg > 0 || b.load === 1) input = { ...raw, buttons: raw.buttons & ~Button.Sprint };
   if (b.hold === Grip.Holding) input = holderInput(input);
   const depth = waterDepth(map, b.x, b.z);
   startVault(map, b, input, vehicles);
@@ -374,6 +382,7 @@ export function stepBody(map: GameMap, b: Body, guns: Guns, raw: Input, vehicles
   else if (has(input.buttons, Button.Aim)) speed *= 0.5;
   if (has(input.buttons, Button.Lean)) speed *= 0.6;
   if (b.stagger > 0) speed *= 0.45;
+  if (b.badLeg > 0) speed *= LIMP.pace;
   if (b.hold === Grip.Holding) speed *= HOLD.pace;
   speed *= 1 - 0.55 * Math.min(1, depth / MAX_WADE);
   // Stumbling feet can't stop the push of a hit straight away.
@@ -547,14 +556,15 @@ function stepWeapon(b: Body, w: Weapon, input: Input, turned: number): boolean {
   // The reticle opens when moving, turning or shooting and closes when steady.
   const speed = Math.hypot(b.vx, b.vz);
   const aiming = has(input.buttons, Button.Aim);
-  const floor = w.minSpread + w.maxSpread * (aiming ? 0 : 0.18) * SPREAD_SCALE[b.stance];
+  const unsteady = (b.badArm > 0 ? ONE_ARM.spread : 0) + (b.badLeg > 0 && b.stance !== Stance.Prone ? LIMP.spread : 0);
+  const floor = w.minSpread + w.maxSpread * ((aiming ? 0 : 0.18) * SPREAD_SCALE[b.stance] + unsteady);
   const wanted = clamp(floor + speed * 0.011 + turned * 0.12, 0, w.maxSpread);
   if (b.spread < wanted) b.spread = wanted;
   else b.spread = Math.max(wanted, b.spread - (w.settle * DT) / SPREAD_SCALE[b.stance]);
 
   if (b.swap > 0) return false;
   if (b.reloading > 0) {
-    b.reloading = Math.max(0, b.reloading - DT);
+    b.reloading = Math.max(0, b.reloading - (b.badArm > 0 ? DT / ONE_ARM.reload : DT));
     if (b.reloading === 0) {
       const load = Math.min(w.magazine - b.ammo, b.reserve);
       b.ammo += load;
@@ -576,7 +586,7 @@ function stepWeapon(b: Body, w: Weapon, input: Input, turned: number): boolean {
 /** After the shot leaves with the current spread, widen the cone for the next one. */
 export function applyKick(b: Body, guns: Guns): void {
   const w = gunIn(guns, b.slot);
-  b.spread = Math.min(w.maxSpread, b.spread + w.kick * SPREAD_SCALE[b.stance]);
+  b.spread = Math.min(w.maxSpread, b.spread + w.kick * SPREAD_SCALE[b.stance] * (b.badArm > 0 ? ONE_ARM.kick : 1));
 }
 
 export const sideOf = (buttons: number) => (has(buttons, Button.LeftShoulder) ? -1 : 1);

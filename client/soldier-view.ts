@@ -49,6 +49,8 @@ export interface SoldierState {
   coverZ: number;
   /** One more than the id of who they hold, or the same below zero for who holds them. */
   grip: number;
+  /** Limbs that are of no use for now, as `injuries()` gives them. */
+  injured: number;
   /** Set in a vehicle seat. Position is then the floor under the seat. */
   /** World positions of the right and left hand on a gun this soldier is manning. */
   hands?: [THREE.Vector3, THREE.Vector3];
@@ -134,6 +136,9 @@ export class SoldierView {
   /** Turn away from the seat while shooting. */
   private seatTurn = 0;
   private phase = 0;
+  /** How far the arm that supports the gun hangs down useless, and how much each leg is spared, from 0 to 1. */
+  private slack = 0;
+  private readonly limp = { R: 0, L: 0 };
   private side = 1;
   private raised = 0;
   private raisedFor = 0;
@@ -369,6 +374,9 @@ export class SoldierView {
     this.reload = damp(this.reload, s.reloading ? 1 : 0, 9, dt);
     this.recoil = damp(this.recoil, 0, 16, dt);
     this.holding = damp(this.holding, up && s.grip > 0 ? 1 : 0, 10, dt);
+    this.slack = damp(this.slack, up && s.injured & 1 ? 1 : 0, 8, dt);
+    this.limp.R = damp(this.limp.R, up && s.injured & 2 ? 1 : 0, 8, dt);
+    this.limp.L = damp(this.limp.L, up && s.injured & 4 ? 1 : 0, 8, dt);
     this.captive = damp(this.captive, up && s.grip < 0 ? 1 : 0, 10, dt);
     this.windup = damp(this.windup, up && has(s.buttons, Button.Throw) ? 1 : 0, 14, dt);
     this.tossedFor += dt;
@@ -708,6 +716,8 @@ export class SoldierView {
         home.lerp(rest.setY(flat ? rest.y : 0), this.acted);
         walk.lerp(step, this.acted);
       }
+      // A bad leg is dragged along.
+      if (!flat) walk.y *= 1 - 0.75 * this.limp[k];
       const still = this.holdFoot(dt, foot, home, k === "R" ? this.feet.L : this.feet.R, stride > 0.5 || flat);
       foot.now.lerpVectors(still, walk, flat ? 1 : stride);
     }
@@ -835,6 +845,9 @@ export class SoldierView {
     this.low = damp(this.low, Math.min(0, this.groundUnder(this.feet.R.now), this.groundUnder(this.feet.L.now)), 5, dt);
     const bob = Math.cos(this.phase * Math.PI * 4) * 0.028 * run * upright * (1 - this.acted);
     const sway = Math.sin(this.phase * Math.PI * 2) * 0.09 * run * upright;
+    // The body drops over a bad leg whenever that has to carry it.
+    const load = Math.max(0, Math.sin(this.phase * Math.PI * 2)) * this.limp.R - Math.max(0, -Math.sin(this.phase * Math.PI * 2)) * this.limp.L;
+    const sag = load * Math.min(1, run * 2) * upright;
     const breathe = Math.sin(this.breath * 1.7) * 0.012;
 
     // The lean starts at the hips and ends with the head at the offset the server uses.
@@ -849,7 +862,7 @@ export class SoldierView {
     // Down behind the cover: sink at the hips as far as the legs allow, then bend over. Up over it: straighten.
     const sink = s.rise < 0 ? Math.max(-0.18, s.rise * 0.5) : s.rise * 0.92;
     const stoop = s.rise < 0 ? (sink - s.rise) * 2.1 : 0;
-    hips.p.set(bent * 0.12 + step + coverX * 0.04, hipY + sink + this.low * upright + bob, hipZ + coverZ * 0.04 - this.holding * 0.1);
+    hips.p.set(bent * 0.12 + step + coverX * 0.04, hipY + sink + this.low * upright + bob - Math.abs(sag) * 0.09, hipZ + coverZ * 0.04 - this.holding * 0.1);
     hips.q.setFromAxisAngle(X, -lie).premultiply(new THREE.Quaternion().setFromAxisAngle(Y, sway));
 
     const pitch = s.pitch + s.tilt;
@@ -859,7 +872,7 @@ export class SoldierView {
         new THREE.Euler(
           -lie - (lean + stoop) * share + pitch * share * 0.55 + coverZ * 0.2 * share + breathe,
           (twist + s.twist) * share,
-          -(bent * 0.62 + coverX * 0.26) * share,
+          -(bent * 0.62 + coverX * 0.26 + sag * 0.22) * share,
           "YXZ",
         ),
       );
@@ -1005,6 +1018,13 @@ export class SoldierView {
       const cycle = 0.5 - 0.5 * Math.cos(this.breath * 5.2);
       const pouch = new THREE.Vector3(-this.side * 0.12, -0.1, -0.2).applyQuaternion(chest.q).add(chest.p);
       support.lerp(onWeapon(0, -0.1, this.gun.feed).lerp(pouch, cycle), this.reload);
+    }
+
+    if (this.slack > 0.01) {
+      // Out of use, it hangs from the shoulder, except to reload.
+      const upright = 1 - Math.min(1, Math.abs(this.shape.lie));
+      const hanging = boneOffset(this.side > 0 ? "armL" : "armR").applyQuaternion(chest.q).add(chest.p).add(new THREE.Vector3(-this.side * 0.08, -0.5, 0.02));
+      support.lerp(hanging, this.slack * (1 - this.reload) * upright);
     }
 
     if (this.holding > 0.01) {

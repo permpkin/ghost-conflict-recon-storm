@@ -351,6 +351,8 @@ draws it. Work in progress is kept in the browser until you save.
   leg or head. Push, damage and lost limbs follow from the energy left at that distance, with no chance involved.
   Bullets slow down over a third of the real distance. Only those who can't be revived lose limbs
   or die from a single .50 cal to the chest.
+- **Injured limbs:** a bullet in an arm or leg also puts that out of use for 5 to 10 seconds, longer for bigger rounds
+  (`injure()` in `shared/impact.ts`). `ONE_ARM` and `LIMP` hold what it costs. The time only runs while on their feet.
 - **Guns:** everyone carries a sidearm besides their main weapon. `gunIn()` gives the one in hand, and
   `Button.Sidearm` stays on while that is the sidearm. AI draws it when caught close up with an empty weapon.
 - **Dives:** going down while sprinting starts a slide into prone or a roll into a crouch. `shared/dive.ts` gives

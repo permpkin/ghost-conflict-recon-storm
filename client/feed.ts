@@ -171,6 +171,8 @@ function blend(a: SoldierRow, b: SoldierRow, t: number): SoldierState {
     knock: a[17] > b[17] ? lerp(a[17], b[17], t) : b[17],
     rise: lerp(a[24], b[24], t),
     grip: b[25],
+    // Older replays don't have it.
+    injured: b[26] ?? 0,
     fall: b[22] === 0 && a[22] !== 0 ? a[18] : b[18],
     ...blendDive(a, b, t),
   };

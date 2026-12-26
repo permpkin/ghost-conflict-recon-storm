@@ -25,7 +25,7 @@ function stretches(input: Partial<Input>) {
   const between = (a: BoneName, b: BoneName) => view.bone(a).distanceTo(view.bone(b));
   for (let i = 0; i < 180; i++) {
     if (i % 2 === 0) stepBody(map, body, STANDARD.assault, { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, stance: Stance.Stand, ...input });
-    view.update(1 / 60, { ...body, life: Life.Active, hp: 1, hidden: false, reloading: false, grip: 0 });
+    view.update(1 / 60, { ...body, life: Life.Active, hp: 1, hidden: false, reloading: false, grip: 0, injured: 0 });
     if (i < 90) continue;
     for (const k of ["R", "L"] as const) {
       arms.push(between(`arm${k}`, `hand${k}`) / (ARM.upper + ARM.lower));
@@ -51,4 +51,23 @@ it("knees never lock on the move", () => {
     expect(stretches(way).legs).toBe(0);
     expect(stretches({ ...way, buttons: Button.Aim }).legs).toBe(0);
   }
+});
+
+it("a limp shows as a dip of the body in every other step", () => {
+  /** How far the hips go up and down on level ground while walking, in metres. */
+  const dip = (injured: number) => {
+    const level = { ...map, heights: new Float32Array(map.heights.length), boxes: [] as typeof map.boxes };
+    const view = new SoldierView({ id: 0, role: "assault", outfit: STANDARD.assault, team: 0, name: "A" }, level, new Physics(level), false);
+    const body = createBody(STANDARD.assault, 0, 0, 64, 0);
+    const heights: number[] = [];
+    for (let i = 0; i < 180; i++) {
+      body.z -= 2 / 60;
+      view.update(1 / 60, { ...body, life: Life.Active, hp: 1, hidden: false, reloading: false, grip: 0, injured });
+      if (i >= 60) heights.push(view.bone("hips").y);
+    }
+    view.dispose();
+    return Math.max(...heights) - Math.min(...heights);
+  };
+  const [well, right, left] = [dip(0), dip(2), dip(4)];
+  for (const bad of [right, left]) expect(bad).toBeGreaterThan(well + 0.05);
 });

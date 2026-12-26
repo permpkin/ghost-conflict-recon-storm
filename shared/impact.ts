@@ -1,3 +1,4 @@
+import type { Limb } from "./ballistics";
 import { Dive } from "./dive";
 import { clamp, type Vec3 } from "./math";
 import { type Body, DT, type HitZone, Stance } from "./soldier";
@@ -86,6 +87,26 @@ export function applyImpact(b: Body, zone: HitZone, { at: point, dir, force }: P
   else knockDown(b, fx, fz);
 }
 
+/** Shooting with one arm. Spread is a share of the widest the weapon gets, the others multiply. */
+export const ONE_ARM = { spread: 0.35, kick: 1.6, reload: 1.5 };
+/** Walking on a bad leg, without sprinting. */
+export const LIMP = { pace: 0.5, spread: 0.15 };
+
+/** Lose the use of an arm or leg, for 5 s after a pistol round, 6 after a rifle's and up to 10 after a .50 cal. */
+export function injure(b: Body, limb: Limb, { at, force }: Push): void {
+  const seconds = Math.min(10, 4 + 2 * force);
+  if (limb === "arm") {
+    b.badArm = Math.max(b.badArm, seconds);
+    return;
+  }
+  b.badLeg = Math.max(b.badLeg, seconds);
+  b.badSide = (at.x - b.x) * Math.cos(b.yaw) - (at.z - b.z) * Math.sin(b.yaw) < 0 ? -1 : 1;
+}
+
+/** What others need to know of it: 1 for an arm, plus 2 for the right leg or 4 for the left. */
+export const injuries = (b: Pick<Body, "badArm" | "badLeg" | "badSide">): number =>
+  (b.badArm > 0 ? 1 : 0) + (b.badLeg > 0 ? (b.badSide > 0 ? 2 : 4) : 0);
+
 /** Off their feet, with the head toward the given direction. */
 export function knockDown(b: Body, x: number, z: number): void {
   b.knock = LIE_TIME + RISE_TIME;
@@ -115,6 +136,10 @@ export function stepImpact(b: Body): void {
   if (Math.abs(b.twist) + Math.abs(b.twistSpeed) < 1e-3) b.twist = b.twistSpeed = 0;
   if (Math.abs(b.tilt) + Math.abs(b.tiltSpeed) < 1e-3) b.tilt = b.tiltSpeed = 0;
   b.stagger = Math.max(0, b.stagger - DT);
+  if (!isKnockedDown(b)) {
+    b.badArm = Math.max(0, b.badArm - DT);
+    b.badLeg = Math.max(0, b.badLeg - DT);
+  }
   b.knock = Math.max(0, b.knock - DT);
   b.poise = Math.min(1, b.poise + RECOVERY * DT);
 }
