@@ -7,9 +7,10 @@ import { TICK_RATE } from "./soldier";
  * In a fight: `order` waves someone forward, and `up` leaves cover for the enemy. After it: `look` goes to where the
  * enemy was last known to be, `sweep` checks a place around that, and `report` radios in that nobody was found.
  * With nothing going on: `tell` points out an errand to `other`, who listens (`heed`), and `relieve`, `fetch`, `drive`,
- * `drag` are errands. `rage` shouts at a driver.
+ * `drag` are errands. `rage` shouts at a driver. `chat`, `smoke` and `doze` pass the time, and `wake` ends a nap.
+ * When something is wrong: `inspect` looks at a body, `call` asks every post to answer the radio, and `check` goes to one that doesn't.
  */
-export const JOBS = ["order", "up", "look", "sweep", "report", "tell", "heed", "relieve", "fetch", "drive", "drag", "rage"] as const;
+export const JOBS = ["order", "up", "look", "sweep", "report", "tell", "heed", "relieve", "fetch", "drive", "drag", "rage", "chat", "smoke", "doze", "wake", "inspect", "check", "call"] as const;
 export type JobKind = (typeof JOBS)[number];
 
 export interface Place {

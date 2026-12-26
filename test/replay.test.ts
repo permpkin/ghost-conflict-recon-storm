@@ -73,7 +73,7 @@ function play(mode: Mode, map: MapFile, seconds: number, dies: number) {
     ai.hear(e);
     live.hear({
       t: "snap", tick: w.tick, s: JSON.parse(s), v: JSON.parse(v), e, g: w.grenadeRows(), k: w.arms(null), me: w.ownState(1), phase: w.phase,
-      hosts: w.hosts, score: w.score, over: w.over, left: null, wave: w.waveRow(), a: w.awareness.rows(), j: w.jobRows(), c: w.cargoRows(), car: null, orders: [], heard: [], marks: [],
+      hosts: w.hosts, score: w.score, over: w.over, left: null, wave: w.waveRow(), a: w.awareness.rows(), j: w.jobRows(), w: w.edgeRow(), c: w.cargoRows(), car: null, orders: [], heard: [], marks: [],
     });
     if (w.tick % 300 === 0) states.set(w.tick, live.state);
   }

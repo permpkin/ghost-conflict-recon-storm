@@ -447,7 +447,7 @@ server, so it survives a change of host, and the numbers to tune are in `ALERT` 
 - **Noises:** running, hard landings, engines, breaking things, gunfire and explosions each carry a set distance. Whoever
   hears one goes to check roughly where it came from, if that is close enough to their post. A shot that lands within
   7 m counts as an attack instead: they hunt the shooter and may radio it in.
-- **Signs:** `client/enemy-signs.ts` shows "!", "Hunting", "Heard something" and "Back to patrol" over enemies the player can see.
+- **Signs:** `client/enemy-signs.ts` shows "!", "Hunting", "What was that?" and "Back to patrol" over enemies the player can see.
 - `world.awareness.inform()` sends an enemy to a place without anyone having seen or heard anything.
 - The host's AI only reports who sees whom. `patrol()` in `shared/ai.ts` runs calm behaviour while `lead` is null.
 - Versus squads keep their simpler way of sharing sightings, which runs in the host's browser.
@@ -471,6 +471,22 @@ The server gives enemies jobs (`shared/jobs.ts`) and sends them to everyone. The
   All of it stops as soon as they notice something.
 - **Bodies:** after a search, the leader has the dead within 45 m dragged to the nearest place for bodies, or to
   the edge of the leader's own post if there is none.
+
+### Suspicion
+
+`shared/vigil.ts` has what tells co-op guards that something is wrong before they see anyone, with the numbers in `VIGIL`.
+
+- **Bodies:** a guard who sees a dead comrade within 28 m runs over and checks them ("Man down!"). A few seconds later everyone
+  in earshot searches around the place. Stop the finder first and nobody else knows. Bushes and tall grass hide a body
+  from anyone further than 3 m away.
+- **Missing:** a radio carrier calls all posts every 70 to 110 s. When a dead guard nobody has found doesn't answer, someone goes to
+  look at their post. Without a living carrier in reach, nobody is missed.
+- **Glimpses and noises:** a guard who nearly recognises somebody goes to look, as they do for a noise. The two closest
+  go, and the others keep watch from where they are.
+- **On edge:** for 90 s after a search or a missing guard, everyone in reach notices people faster, looks back more often, and takes
+  no breaks. The line with the number of enemies left says "Alert", "Searching" or "On edge".
+- **Breaks** (`CHORES`): guards chat in pairs, smoke, and nod off when alone, mostly in the dark. They notice less meanwhile, and a
+  sleeper only wakes to a noise or a comrade walking by. Walkers look over their shoulder now and then (`BACKWARD` in `shared/ai.ts`).
 
 ## Hiding
 

@@ -406,6 +406,7 @@ export class Match extends DurableObject<Env> {
       g: world.grenadeRows(),
       a: world.awareness.rows(),
       j: world.jobRows(),
+      w: world.edgeRow(),
       c: world.cargoRows(),
     });
     const events = world.takeEvents().map((event) => ({ event, text: JSON.stringify(event) }));

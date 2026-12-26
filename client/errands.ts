@@ -3,8 +3,8 @@ import { JOBS } from "../shared/jobs";
 import type { CargoRow, JobRow } from "../shared/protocol";
 import type { SoldierState, SoldierView } from "./soldier-view";
 
-/** What the free hand does: point somewhere, wave at someone, hold the radio, hang down with a box, or pull at a body. */
-export type Gesture = "point" | "wave" | "radio" | "carry" | "drag" | "relieve";
+/** What the free hand does: point somewhere, wave at someone, hold the radio, hang down with a box, pull at a body, hold a cigarette, or go with what they say. */
+export type Gesture = "point" | "wave" | "radio" | "carry" | "drag" | "relieve" | "smoke" | "talk";
 
 /** What someone says, short enough to read over their head. */
 const WORDS: readonly (readonly [kind: (typeof JOBS)[number], stage: 0 | 1, text: string])[] = [
@@ -12,6 +12,13 @@ const WORDS: readonly (readonly [kind: (typeof JOBS)[number], stage: 0 | 1, text
   ["order", 1, "Search there"],
   ["report", 0, "Reporting in"],
   ["rage", 0, "Watch it!"],
+  ["doze", 1, "Zzz"],
+  ["wake", 0, "Wake up!"],
+  ["inspect", 0, "Man down!"],
+  ["inspect", 1, "Man down!"],
+  ["call", 0, "All posts, report"],
+  ["check", 0, "Going to check"],
+  ["check", 1, "Where is he?"],
 ];
 
 export const wordsOf = ([, kind, stage]: JobRow): string | null => WORDS.find(([k, s]) => k === JOBS[kind] && s === stage)?.[2] ?? null;
@@ -20,16 +27,23 @@ function gestureOf(kind: (typeof JOBS)[number], stage: 0 | 1): Gesture | null {
   switch (kind) {
     case "order":
     case "tell":
+    case "wake":
       return "point";
     case "rage":
       return "wave";
     case "report":
+    case "call":
       return "radio";
+    case "smoke":
+      return "smoke";
+    case "chat":
+      return stage === 1 ? "talk" : null;
     case "relieve":
       return stage === 1 ? "relieve" : null;
     case "fetch":
       return stage === 1 ? "carry" : null;
     case "drag":
+    case "inspect":
       return stage === 1 ? "drag" : null;
     default:
       return null;
@@ -42,6 +56,8 @@ export function addGestures(states: readonly SoldierState[], jobs: readonly JobR
     const s = states[id];
     const gesture = gestureOf(JOBS[kind], stage);
     if (s && gesture) s.gesture = { kind: gesture, x, z };
+    // Asleep on their feet, chin on the chest.
+    if (s && JOBS[kind] === "doze") s.pitch = -0.75;
   }
 }
 

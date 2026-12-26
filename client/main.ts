@@ -1182,7 +1182,7 @@ function updateHud(own: Body | null, thrown: GrenadeRow[], scoped: boolean): voi
   const foes = states.filter((s, i) => roster(i)?.team !== team && !s.hidden);
   const heard = own ? net.heard.map(([turn, d]) => heardSpot(own, turn, d)) : [];
   hud.drawThreat(own && { ...own, yaw: controls.yaw }, [...foes, ...heard]);
-  hud.setStatus(waveLine() ?? `Enemies left: ${enemies}`, scoreLine(), net.size === ALONE ? "" : `Room ${net.room}, ${net.players.length} online`);
+  hud.setStatus(waveLine() ?? `Enemies left: ${enemies}${enemyMood()}`, scoreLine(), net.size === ALONE ? "" : `Room ${net.room}, ${net.players.length} online`);
   hud.setBanner(phase !== "playing" ? roundBanner(team) : own || commander.open ? waveBanner() : "");
   hud.setDeath(phase === "playing" && isDown() ? deathNotes() : null);
   hud.offerReplay(replayOffered());
@@ -1239,6 +1239,14 @@ function waveLine(): string | null {
   if (!wave) return null;
   if (wave.next !== null) return `Wave ${wave.n + 1} in ${wave.next} s`;
   return `Wave ${wave.n}. Enemies left: ${wave.left}`;
+}
+
+/** How much the enemies in a mission know, in a word. */
+function enemyMood(): string {
+  const moods = net?.latest?.a.map((a) => MOODS[a[4]]) ?? [];
+  if (moods.includes("watching")) return ". Alert";
+  if (moods.includes("hunting")) return ". Searching";
+  return net?.latest?.w.length ? ". On edge" : "";
 }
 
 /** The last wave announced, and until when its banner stays. */

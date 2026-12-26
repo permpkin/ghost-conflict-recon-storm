@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AiDirector } from "../shared/ai";
+import { ALERT } from "../shared/awareness";
 import { CHAIN } from "../shared/chain";
 import { CHORES } from "../shared/chores";
 import { Dive } from "../shared/dive";
@@ -9,6 +10,9 @@ import { createDesertMap } from "../shared/maps";
 import { distance2d, seededRandom } from "../shared/math";
 import { isRash, reminders, temperOf } from "../shared/temper";
 import { Button, Life } from "../shared/soldier";
+import { STEALTH } from "../shared/stealth";
+import { VIGIL } from "../shared/vigil";
+import { packAi, parseClientMessage } from "../shared/protocol";
 import { type Soldier, World } from "../shared/world";
 
 const desert = createDesertMap();
@@ -35,7 +39,7 @@ function field(more: Partial<GameMap> & { guards: GameMap["guards"] }, mode: "co
   const run = (seconds: number, done: () => boolean = () => false): number => {
     for (let i = 0; i < seconds * 30; i++) {
       me.hp = 100;
-      if (ticks++ % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], [1], w.awareness.rows(), [], [], [], w.jobRows()));
+      if (ticks++ % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], [1], w.awareness.rows(), [], [], [], w.jobRows(), w.edgeRow()));
       w.step();
       const events = w.takeEvents();
       ai.hear(events);
@@ -53,7 +57,12 @@ function field(more: Partial<GameMap> & { guards: GameMap["guards"] }, mode: "co
       ai.hear([{ k: "shot", id: me.id, from: [from.x, 1.4, from.z], to: [x, 0, z], hit: "ground" }]);
     }
   };
-  return { w, me, foes, run, jobs, jobOf, shootFrom, cleared };
+  /** Without a sound, as with a knife. */
+  const kill = (s: Soldier) => {
+    Object.assign(s, { life: Life.Dead, hp: 0 });
+    w.awareness.drop(s.id);
+  };
+  return { w, me, foes, run, jobs, jobOf, shootFrom, cleared, kill };
 }
 
 const at = (x: number, z: number) => ({ x, z, yaw: 0 });
@@ -268,5 +277,143 @@ describe("enemies with nothing to do", () => {
     run(5);
     expect(w.cargoRows()).toEqual([]);
     expect(jobs()).toEqual([]);
+  });
+});
+
+describe("guards who suspect something", () => {
+  const inBush = { kind: "bush" as const, x: 0, z: -12, rx: 2, rz: 2, h: 1.2 };
+
+  it("find a body in the open, check it, and then have everyone nearby search and stay on edge", () => {
+    const { w, foes, run, jobOf, kill, cleared } = field({ guards: [at(0, 0), at(4, 6), at(0, -12)] });
+    order(foes);
+    kill(foes[2]);
+    let finder: Soldier | undefined;
+    expect(run(60, () => (finder = foes.find((s) => jobOf(s)?.kind === "inspect")) !== undefined)).toBeLessThan(60);
+    // Nobody else knows yet, so there is time to stop them.
+    expect(w.awareness.rows()).toEqual([]);
+    expect(run(15, () => jobOf(finder!)?.stage === 1)).toBeLessThan(15);
+    expect(distance2d(finder!.body, foes[2].body)).toBeLessThan(1.5);
+    expect(run(VIGIL.inspect + 1, () => w.awareness.rows().length === 2)).toBeLessThan(VIGIL.inspect + 1);
+    expect(w.edgeRow()).toEqual([foes[0].id, foes[1].id]);
+    expect(run(90, () => cleared.length > 0)).toBeLessThan(90);
+    // Nobody looks at the same body twice.
+    let again = false;
+    run(VIGIL.edge + 1, () => (again ||= foes.some((s) => jobOf(s)?.kind === "inspect")));
+    expect(again).toBe(false);
+    expect(w.edgeRow()).toEqual([]);
+  });
+
+  it("raise no alarm when whoever found the body dies first", () => {
+    const { w, foes, run, jobOf, kill } = field({ guards: [at(0, 0), at(60, 60), at(0, -12)] });
+    kill(foes[2]);
+    expect(run(60, () => jobOf(foes[0])?.kind === "inspect")).toBeLessThan(60);
+    kill(foes[0]);
+    run(10);
+    expect(w.awareness.rows()).toEqual([]);
+    expect(w.edgeRow()).toEqual([]);
+  });
+
+  it("miss a body in tall leaves, unless they nearly step on it", () => {
+    const { w, foes, run, jobOf, kill } = field({ guards: [at(0, 0), at(0, -12)], foliage: [inBush] });
+    foes[0].radio = false;
+    kill(foes[1]);
+    expect(run(60, () => jobOf(foes[0])?.kind === "inspect")).toBe(Infinity);
+    Object.assign(foes[0].body, { x: 0, z: -10.8 });
+    expect(run(2, () => jobOf(foes[0])?.kind === "inspect")).toBeLessThan(2);
+    expect(w.edgeRow()).toEqual([]);
+  });
+
+  it("call every post, and send someone to one that doesn't answer", () => {
+    const { w, foes, run, jobOf, jobs, kill } = field({ guards: [at(0, 0), at(5, 0), at(40, 0)], foliage: [{ ...inBush, x: 40, z: 0 }] });
+    order(foes);
+    for (const s of foes) s.radio = s === foes[0];
+    kill(foes[2]);
+    expect(run(VIGIL.every[1] + 1, () => jobOf(foes[0])?.kind === "call")).toBeLessThan(Infinity);
+    expect(jobOf(foes[1])).toMatchObject({ kind: "check", other: foes[2].id });
+    // The missing one lies at their post, so that is where they are found.
+    expect(run(60, () => jobs().some((j) => j.kind === "inspect"))).toBeLessThan(60);
+    expect(distance2d(foes[1].body, foes[2].body)).toBeLessThan(STEALTH.reveal + 0.5);
+    expect(run(10, () => w.awareness.rows().length > 0)).toBeLessThan(10);
+  });
+
+  it("are only on edge when the missing one isn't where they should be, and nobody misses them without a radio", () => {
+    for (const radio of [true, false]) {
+      const { w, foes, run, kill } = field({ guards: [at(0, 0), at(5, 0), at(40, 0)], foliage: [{ ...inBush, x: 70, z: 30 }] });
+      order(foes);
+      for (const s of foes) s.radio = radio && s === foes[0];
+      Object.assign(foes[2].body, { x: 70, z: 30 });
+      kill(foes[2]);
+      expect(run(VIGIL.every[1] + 60, () => w.edgeRow().length === 2) < Infinity).toBe(radio);
+      expect(w.awareness.rows()).toEqual([]);
+    }
+  });
+
+  it("go and look after a glimpse, two at most, and call it off by themselves", () => {
+    const { w, me, foes, run } = field({ guards: [at(0, 0), at(3, 0), at(-3, 0), at(0, 3)] });
+    const seen = { x: 0, z: -14 };
+    Object.assign(me.body, seen);
+    w.setAiInputs(1, [{ id: foes[0].id, input: { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, stance: 0 }, sees: me.id, unsure: true }]);
+    expect(w.awareness.rows()).toEqual([[foes[0].id, expect.any(Number), expect.any(Number), 0, 0, null, null]]);
+    expect(distance2d({ x: w.awareness.rows()[0][1], z: w.awareness.rows()[0][2] }, seen)).toBeLessThanOrEqual(ALERT.shoutError + 0.1);
+    Object.assign(me.body, { x: 85, z: 85 });
+    w.awareness.heard(0, { x: seen.x, y: 0, z: seen.z }, 30);
+    const near = new Set<number>();
+    run(18, () => {
+      for (const s of foes) if (distance2d(s.body, seen) < 8) near.add(s.id);
+      return false;
+    });
+    expect(near.size).toBe(2);
+    run(20);
+    expect(w.awareness.rows()).toEqual([]);
+  });
+
+  it("report a glimpse of someone they nearly recognised", () => {
+    const { w, me, foes } = field({ guards: [at(0, 0)] });
+    let ai = new AiDirector(w.map, seededRandom(2));
+    const think = () => ai.think(0.1, w.roster(), w.rows(), [], [], [], [1])[0];
+    Object.assign(foes[0].body, { yaw: 0 });
+    Object.assign(me.body, { x: 0, z: -22 });
+    let sure = 0;
+    while (think().sees === null && sure < 100) sure++;
+    expect(sure).toBeLessThan(100);
+    ai = new AiDirector(w.map, seededRandom(2));
+    for (let i = 0; i < sure * 0.8; i++) expect(think().sees).toBeNull();
+    Object.assign(me.body, { x: 85, z: 85 });
+    const after = Array.from({ length: 40 }, think).filter((o) => o.sees !== null);
+    expect(after).toEqual([expect.objectContaining({ sees: me.id, unsure: true })]);
+    const wire = JSON.stringify({ t: "ai", i: [packAi(after[0])] });
+    expect(parseClientMessage(wire)).toMatchObject({ inputs: [{ sees: me.id, unsure: true }] });
+    expect(parseClientMessage(wire.replace(/,1\]\]\}$/, ",2]]}"))).toBeNull();
+  });
+});
+
+describe("guards with time on their hands", () => {
+  it("stand together to chat, but not on edge", () => {
+    const { foes, run, jobOf, jobs } = field({ guards: [at(0, 0), at(5, 0)] });
+    expect(run(400, () => foes.every((s) => jobOf(s)?.kind === "chat" && jobOf(s)?.stage === 1))).toBeLessThan(Infinity);
+    expect(distance2d(foes[0].body, foes[1].body)).toBeLessThan(2);
+    expect(run(CHORES.chat[1] + 1, () => !jobs().some((j) => j.kind === "chat"))).toBeLessThan(Infinity);
+  });
+
+  it("nod off alone, miss who walks past, and wake to a noise or to a comrade", () => {
+    const { w, me, foes, run, jobOf } = field({ guards: [at(0, 0), at(60, 0)], hour: 1 });
+    order(foes);
+    const nods = () => run(1500, () => jobOf(foes[0])?.kind === "doze" && jobOf(foes[1]) === undefined);
+    expect(nods()).toBeLessThan(Infinity);
+    const { x, z, yaw } = foes[0].body;
+    const ahead = (d: number) => ({ x: x - Math.sin(yaw) * d, z: z - Math.cos(yaw) * d });
+    Object.assign(me.body, ahead(9));
+    run(4);
+    expect(w.awareness.rows()).toEqual([]);
+    w.awareness.heard(0, { ...ahead(9), y: 0 }, 20);
+    run(0.2);
+    expect(jobOf(foes[0])).toBeUndefined();
+    expect(w.awareness.rows()).toHaveLength(1);
+    Object.assign(me.body, { x: 85, z: 85 });
+    expect(nods()).toBeLessThan(Infinity);
+    Object.assign(foes[1].body, { x: foes[0].body.x - 1.5, z: foes[0].body.z });
+    run(1);
+    expect(jobOf(foes[1])).toMatchObject({ kind: "wake", other: foes[0].id });
+    expect(jobOf(foes[0])).toMatchObject({ kind: "heed", other: foes[1].id });
   });
 });

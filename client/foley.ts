@@ -216,7 +216,8 @@ export class Foley {
       const calm = `talk:${1 + Math.floor(Math.random() * TALKS)}` as const;
       const job = JOBS[kind];
       if (job === "order") this.speak(id, stage === 0 ? "spotted" : calm, "voice", stage === 0 ? undefined : 0);
-      else if (job === "tell" || job === "report") this.speak(id, calm, "voice", 0);
+      else if (job === "inspect") { if (stage === 0) this.speak(id, "spotted", "voice"); }
+      else if (job === "tell" || job === "report" || job === "wake") this.speak(id, calm, "voice", 0);
       else if (job === "rage") this.speak(id, "grenade", "voice");
     }
     this.doing = doing;

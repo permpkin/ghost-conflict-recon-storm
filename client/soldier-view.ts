@@ -1099,6 +1099,16 @@ export class SoldierView {
         return shoulder.add(new THREE.Vector3(out * (0.14 + 0.17 * Math.sin(this.breath * 11)), 0.5, -0.12));
       case "radio":
         return head.p.clone().add(new THREE.Vector3(out * 0.13, 0.06, -0.06).applyQuaternion(head.q));
+      case "smoke": {
+        // Up to the mouth for a pull every few seconds, and down at the side in between.
+        const pull = THREE.MathUtils.smoothstep(Math.sin(this.breath * 1.1), 0.55, 0.8);
+        const mouth = head.p.clone().add(new THREE.Vector3(out * 0.03, 0.02, -0.15).applyQuaternion(head.q));
+        return shoulder.add(new THREE.Vector3(out * 0.1, -0.42, -0.16)).lerp(mouth, pull);
+      }
+      case "talk": {
+        const beat = this.breath * 2.3;
+        return shoulder.add(new THREE.Vector3(out * (0.06 + 0.08 * Math.sin(beat)), -0.24 + 0.09 * Math.sin(beat * 1.7), -0.34));
+      }
       case "carry":
         return shoulder.add(new THREE.Vector3(out * 0.1, -0.54, -0.02));
       case "drag":

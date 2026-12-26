@@ -336,6 +336,8 @@ export interface Snapshot {
   g: GrenadeRow[];
   a: AlertRow[];
   j: JobRow[];
+  /** Enemies who are on edge after an alarm. */
+  w: number[];
   c: CargoRow[];
   e: GameEvent[];
   /** By vehicle id. */
@@ -388,6 +390,8 @@ export interface AiInput {
   id: number;
   input: Input;
   sees: number | null;
+  /** They only had a glimpse of that opponent, and lost sight before they were sure. */
+  unsure?: boolean;
 }
 
 /** What soldiers are told. */
@@ -477,8 +481,8 @@ export const packInput = (i: Input): number[] => [
   i.stance,
 ];
 
-/** Wire form: [soldier, input, soldier it sees] */
-export const packAi = ({ id, input, sees }: AiInput) => [id, packInput(input), sees];
+/** Wire form: [soldier, input, soldier it sees], and a 1 after that for a glimpse. */
+export const packAi = ({ id, input, sees, unsure }: AiInput) => [id, packInput(input), sees, ...(unsure ? [1] : [])];
 
 function parseInput(v: unknown): Input | null {
   if (!Array.isArray(v) || v.length !== 7) return null;
@@ -547,10 +551,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (!Array.isArray(m.i) || m.i.length > MAX_AI) return null;
       const inputs: AiInput[] = [];
       for (const row of m.i as unknown[]) {
-        if (!Array.isArray(row) || !isId(row[0]) || !isRecipient(row[2])) return null;
+        if (!Array.isArray(row) || !isId(row[0]) || !isRecipient(row[2]) || (row[3] !== undefined && row[3] !== 1)) return null;
         const input = parseInput(row[1]);
         if (!input) return null;
-        inputs.push({ id: row[0], input, sees: row[2] });
+        inputs.push({ id: row[0], input, sees: row[2], ...(row[3] === 1 && { unsure: true }) });
       }
       return { t: "ai", inputs };
     }

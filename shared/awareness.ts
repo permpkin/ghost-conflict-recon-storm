@@ -97,6 +97,12 @@ export class Awareness {
     this.startCall(s);
   }
 
+  /** The AI host says `s` had a glimpse of `target`, too short to be sure. They go and look, unless they know of something already. */
+  glimpsed(s: Member, target: Member | undefined): void {
+    if (!canKnow(s) || !target || target.team === s.team || target.life !== Life.Active || this.alerts.has(s.id)) return;
+    this.learn(s, this.guess(target.body, ALERT.shoutError), this.tick, false);
+  }
+
   /**
    * A noise that carries `loud` metres on a calm day tells everyone in earshot roughly where it came from, and they go and check. With `impact`, it was
    * a shot: whoever it lands near is under attack, so they hunt the shooter and may radio it in.

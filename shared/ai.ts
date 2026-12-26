@@ -6,7 +6,7 @@ import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
 import { type Difficulty, HARDNESS } from "./difficulty";
 import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } from "./grenade";
 import { HOLD, isBehind } from "./hold";
-import { type Job, JOBS } from "./jobs";
+import { type Job, type JobKind, JOBS } from "./jobs";
 import { type Emplacement, KIT_KINDS, KITS, lobAim, REACH } from "./kits";
 import { PRIMARIES } from "./loadout";
 import { type GameMap, hasLineOfSight, type Route, standingHeight } from "./map";
@@ -133,6 +133,8 @@ interface Brain {
   /** How sure they are of having seen someone, up to 1, and who it is. */
   notice: number;
   suspect: number | null;
+  /** Someone they were nearly sure of a moment ago. */
+  glimpse: number | null;
   /** When the target was last in view. */
   seenAt: number;
   spottedAt: number;
@@ -261,6 +263,15 @@ const COVER_PATIENCE = 6;
 /** Placed enemies who come under fire run this far for cover, and those told of a fight elsewhere come this close by themselves. */
 const COVER_REACH = 16;
 const APPROACH = 25;
+/** How sure they have to be of someone to go and look, once this little is left of it. */
+const GLIMPSE = { sure: 0.55, gone: 0.35 };
+/** How well enemies notice things while doing something else, and on edge. A sleeper only wakes to noises, or to someone right in front of them. */
+const NOTICE: Partial<Record<JobKind, number>> = { chat: 0.55, smoke: 0.65, relieve: 0.4, fetch: 0.7, doze: 0.05 };
+const ON_EDGE = 1.6;
+/** Only so many go to look where a noise came from. The others keep watch behind them, if they heard it within this distance. */
+const CURIOUS = { go: 2, together: 25 };
+/** Seconds between two looks over the shoulder on a walk, usually and on edge, and how long one takes. */
+const BACKWARD = { every: 23, onEdge: 9, lasts: 1.4 };
 /** They fire at where a shooter they can't see must be for this long. */
 const SUPPRESS = 4;
 const FORMATION: readonly Point[] = [
@@ -284,6 +295,8 @@ export class AiDirector {
   private given = new Map<number, Command>();
   /** What the server has enemies do, by soldier. */
   private jobs = new Map<number, Omit<Job, "until">>();
+  /** Placed enemies who are on edge after an alarm. */
+  private edgy: ReadonlySet<number> = new Set();
   private cars: Car[] = [];
   private posts: Post[] = [];
   /** By vehicle id, for vehicles with an enemy crew. */
@@ -391,7 +404,9 @@ export class AiDirector {
     players: readonly Pick<PlayerInfo, "team" | "leads">[] = [],
     smoke: readonly Puff[] = [],
     jobs: readonly JobRow[] = [],
+    edgy: readonly number[] = [],
   ): AiInput[] {
+    this.edgy = new Set(edgy);
     this.smoke = smoke;
     this.jobs = new Map(jobs.map(([id, kind, stage, x, z, y, other]) => [id, { kind: JOBS[kind], stage, x, y: y ?? undefined, z, other }]));
     this.commanders = players;
@@ -456,9 +471,22 @@ export class AiDirector {
       if (b.sidearm || u.holding) input.buttons |= Button.Sidearm;
       if (this.wantsTorch(u, b)) input.buttons |= Button.Torch;
       b.ranSince = input.buttons & Button.Sprint ? (b.ranSince ?? this.now) : null;
-      out.push({ id: u.id, input, sees: b.seenAt === this.now ? b.target : null });
+      const glimpse = this.glimpseOf(u, b);
+      out.push(glimpse === null ? { id: u.id, input, sees: b.seenAt === this.now ? b.target : null } : { id: u.id, input, sees: glimpse, unsure: true });
     }
     return out;
+  }
+
+  /** Whom a placed enemy nearly recognised and then lost sight of, once. That is worth a look. */
+  private glimpseOf(u: Unit, b: Brain): number | null {
+    if (!isPlaced(u) || b.lead || b.target !== null) b.glimpse = null;
+    else if (b.suspect !== null && b.notice > GLIMPSE.sure) b.glimpse = b.suspect;
+    else if (b.glimpse !== null && b.suspect === null && b.notice < GLIMPSE.gone) {
+      const who = b.glimpse;
+      b.glimpse = null;
+      return who;
+    }
+    return null;
   }
 
   /** Some guards patrol the dark with a torch, and all of them search with one. Squad mates do as their leader does. */
@@ -498,6 +526,7 @@ export class AiDirector {
         lastTarget: null,
         notice: 0,
         suspect: null,
+        glimpse: null,
         seenAt: -Infinity,
         spottedAt: 0,
         lead: null,
@@ -1063,6 +1092,8 @@ export class AiDirector {
     // Someone in view who isn't recognised yet, and how much surer of them this moment makes us.
     let glimpse: Unit | null = null;
     let surer = 0;
+    const doing = b.lead ? undefined : this.jobs.get(u.id)?.kind;
+    const heed = ((doing && NOTICE[doing]) ?? 1) * (this.edgy.has(u.id) ? ON_EDGE : 1);
     for (const o of this.units) {
       if (o.team === u.team || o.life !== Life.Active || !o.seen || o.held || this.prey.has(o.id)) continue;
       const d = distance2d(u, o);
@@ -1087,7 +1118,7 @@ export class AiDirector {
         bestD = d;
         continue;
       }
-      const rate = (0.35 + 4.5 * (1 - d / range) ** 2) * (off > FOCUS ? 0.5 : 1) * (wary ? 2.2 : 1) * skill.alertness;
+      const rate = (0.35 + 4.5 * (1 - d / range) ** 2) * (off > FOCUS ? 0.5 : 1) * (wary ? 2.2 : 1) * skill.alertness * heed;
       if (rate <= surer) continue;
       surer = rate;
       glimpse = o;
@@ -1559,7 +1590,7 @@ export class AiDirector {
     if (b.lead) {
       if (b.leg !== "done") b.leg = null;
       // Investigate, but don't abandon the post for a distant noise. Finish a radio call before moving off.
-      const go = b.chase || distance2d(b.lead, zone) < zone.radius + 24;
+      const go = b.chase || (distance2d(b.lead, zone) < zone.radius + 24 && this.goesToLook(u, b.lead));
       if (go && !b.calling) return this.search(u, b, b.lead);
       return input(STILL, headingTo(u, b.lead), 0, Stance.Crouch, Button.Aim);
     }
@@ -1577,17 +1608,37 @@ export class AiDirector {
     const car = this.ownCar(u);
     if (car) return this.climbIn(u, b, car, true);
     const route = this.routeOf(u);
-    if (route && b.leg !== "done") return this.followRoute(u, b, route);
+    if (route && b.leg !== "done") return this.lookBack(u, this.followRoute(u, b, route));
     const away = distance2d(u, zone) > zone.radius + 2;
     if (this.now > b.wanderAt) {
       b.wanderAt = this.now + 6 + this.random() * 9;
+      if (this.edgy.has(u.id)) b.wanderAt -= 3;
       b.lookYaw = this.random() * Math.PI * 2;
       b.goal = away || this.random() < 0.7 ? this.pointIn(zone) : null;
       b.path = [];
       b.replanAt = 0;
     }
-    if (b.goal && distance2d(u, b.goal) > 1) return this.advance(u, b, b.goal, { slow: !away });
+    if (b.goal && distance2d(u, b.goal) > 1) return this.lookBack(u, this.advance(u, b, b.goal, { slow: !away }));
     return input(STILL, b.lookYaw ?? u.yaw, 0, Stance.Stand, 0);
+  }
+
+  /** The closest of those who heard the same thing. */
+  private goesToLook(u: Unit, lead: Point): boolean {
+    const d = distance2d(u, lead);
+    const closer = this.units.filter((o) => {
+      const their = this.brains.get(o.id)?.lead;
+      return o !== u && o.team === u.team && o.life === Life.Active && their && distance2d(o, u) < CURIOUS.together && distance2d(their, lead) < CURIOUS.together / 2
+        && (distance2d(o, lead) < d - 0.5 || (distance2d(o, lead) < d + 0.5 && o.id < u.id));
+    });
+    return closer.length < CURIOUS.go;
+  }
+
+  /** Now and then a walker stops and turns round, more often on edge. Each has their own rhythm. */
+  private lookBack(u: Unit, walk: Input): Input {
+    const every = this.edgy.has(u.id) ? BACKWARD.onEdge : BACKWARD.every + (u.id % 5) * 2;
+    const beat = (this.now + u.id * 3.7) % every;
+    if (this.now < every || beat > BACKWARD.lasts || (walk.mx === 0 && walk.mz === 0)) return walk;
+    return input(STILL, walk.yaw + Math.PI, 0, Stance.Stand, 0);
   }
 
   /** Something to do while all is quiet. The server says when each part of it is done. */
@@ -1601,6 +1652,15 @@ export class AiDirector {
         return this.advance(u, b, job, { slow: job.stage === 1 });
       case "drive":
         return this.advance(u, b, job, { sprint: true });
+      case "inspect":
+        if (job.stage === 1) return input(STILL, headingTo(u, job), -0.6, Stance.Crouch, 0);
+        return this.advance(u, b, job, {});
+      case "check":
+        // Turns about slowly once there.
+        return job.stage === 1 ? stand(u.yaw + 0.12) : this.advance(u, b, job, { slow: distance2d(u, job) < 10 });
+      case "chat":
+        // The one with the lower number waits for the other.
+        return job.stage === 1 || u.id < job.other! ? stand(headingTo(u, job)) : this.advance(u, b, job, { slow: true });
       case "drag": {
         if (job.stage === 0) return this.advance(u, b, job, {});
         // Backwards, bent over what they pull.

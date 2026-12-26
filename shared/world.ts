@@ -2,6 +2,7 @@ import { Arsenal, type Placed } from "./arsenal";
 import { ALERT, Awareness } from "./awareness";
 import { Chain } from "./chain";
 import { Chores } from "./chores";
+import { Vigil } from "./vigil";
 import { type Difficulty, GrenadeIssue, HARDNESS } from "./difficulty";
 import { Dive } from "./dive";
 import { Fleet } from "./fleet";
@@ -270,6 +271,7 @@ export class World {
   awareness!: Awareness;
   private chain: Chain | null = null;
   private chores: Chores | null = null;
+  private vigil: Vigil | null = null;
   holds!: Holds<Soldier>;
   private waves: WaveDirector | null = null;
   /** Worked out once, because the ways in don't depend on the round. */
@@ -684,12 +686,14 @@ export class World {
     this.hosts.forEach((host, team) => {
       if (host === playerId) this.hostHeardAt[team] = this.tick;
     });
-    for (const { id, input, sees } of inputs) {
+    for (const { id, input, sees, unsure } of inputs) {
       const s = this.soldiers[id];
       if (!s || s.controller !== NOBODY || this.hosts[s.team] !== playerId) continue;
       s.aiInput = input;
       s.aiInputTick = this.tick;
-      if (sees !== null) this.awareness.saw(s, this.soldiers[sees]);
+      if (sees === null) continue;
+      if (unsure) this.awareness.glimpsed(s, this.soldiers[sees]);
+      else this.awareness.saw(s, this.soldiers[sees]);
     }
   }
 
@@ -1119,7 +1123,7 @@ export class World {
     });
     this.marks = [];
     this.waves = null;
-    this.chain = this.chores = null;
+    this.chain = this.chores = this.vigil = null;
     // Sides swap ends every round, because maps aren't symmetrical.
     const end = (team: Team) => this.map.spawns[(team + this.matchRound - 1) % 2];
     this.starts = [this.entries ? waveStart(this.map) : end(0), end(1)];
@@ -1130,12 +1134,21 @@ export class World {
       if (this.entries) this.waves = this.prepareWaves(this.entries);
       else this.addEnemies();
       const isOpen = (x: number, z: number) => this.isOpen(x, z);
-      const chores = this.entries ? null : new Chores(this.soldiers, this.fleet, this.awareness, this.map, isOpen, this.tick);
-      this.chores = chores;
+      const isBusy = (id: number) => this.fleet.rideOf(id) !== null || this.arsenal.gunOf(id) !== null || this.holds.involves(id);
+      if (!this.entries) {
+        this.vigil = new Vigil(this.soldiers, this.awareness, this.map, {
+          isBusy: (id) => isBusy(id) || isKnockedDown(this.soldiers[id].body),
+          isAsleep: (id) => this.chores?.jobs.get(id)?.kind === "doze",
+        }, this.tick);
+        this.chores = new Chores(this.soldiers, this.fleet, this.awareness, this.map, isOpen, this.vigil, this.tick);
+      }
       this.chain = new Chain(this.soldiers, this.awareness, this.map, isOpen, {
         emit: (e) => this.events.push(e),
-        isBusy: (id) => this.fleet.rideOf(id) !== null || this.arsenal.gunOf(id) !== null || this.holds.involves(id),
-        cleared: (by) => chores?.cleared(by),
+        isBusy,
+        cleared: (by) => {
+          this.vigil?.cleared(by);
+          this.chores?.cleared(by);
+        },
       });
     }
     for (const p of this.players.values()) {
@@ -1345,7 +1358,12 @@ export class World {
 
   /** What enemies are busy with. */
   jobRows(): JobRow[] {
-    return [...(this.chain?.jobs ?? []), ...(this.chores?.jobs ?? [])].map(([id, job]) => jobRow(this.map, id, job));
+    return [...(this.chain?.jobs ?? []), ...(this.vigil?.jobs ?? []), ...(this.chores?.jobs ?? [])].map(([id, job]) => jobRow(this.map, id, job));
+  }
+
+  /** Enemies who are on edge after an alarm. */
+  edgeRow(): number[] {
+    return this.vigil?.onEdge() ?? [];
   }
 
   cargoRows(): CargoRow[] {
@@ -1426,6 +1444,7 @@ export class World {
       this.stepNoise();
       this.awareness.step(this.tick);
       this.chain?.step(this.tick);
+      this.vigil?.step(this.tick);
       this.chores?.step(this.tick);
       this.waves?.step();
       if (this.waves) this.score[0] = this.waves.number;

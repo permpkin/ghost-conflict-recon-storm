@@ -89,6 +89,8 @@ describe("what enemies say", () => {
     expect(during(job("order", 1))).toEqual([expect.stringMatching(/^0 talk:\d+ 0$/)]);
     expect(during(job("report"))).toEqual([expect.stringMatching(/^0 talk:\d+ 0$/)]);
     expect(during(job("rage"))).toEqual(["0 grenade"]);
+    expect(during(job("inspect"))).toEqual(["0 spotted"]);
+    expect(during(job("call"))).toEqual([]);
     for (const kind of ["up", "look", "sweep"] as const) expect(during(job(kind))).toEqual([]);
   });
 });

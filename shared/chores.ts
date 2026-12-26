@@ -8,6 +8,7 @@ import { type GameMap, type Site, standingHeight, terrainHeight } from "./map";
 import { distance2d, seededRandom } from "./math";
 import { type CargoRow, round } from "./protocol";
 import { DT, Life, Stance } from "./soldier";
+import { isDark } from "./sun";
 import { outranks } from "./temper";
 import { outline, VEHICLES } from "./vehicle";
 import type { Soldier } from "./world";
@@ -27,6 +28,19 @@ export const CHORES = {
   /** Boxes in each place with enemies, and how far one is carried. */
   boxes: 2,
   haul: 35,
+  /** Between two ways to pass the time, for each of them, and how long a chat, a cigarette and a nap take. */
+  idle: [40, 150],
+  chat: [14, 26],
+  smoke: 15,
+  doze: [35, 70],
+  /** People this close have a chat, standing this far apart. Nobody nods off with others around, and a nap ends when somebody comes by. */
+  company: 9,
+  apart: 1.3,
+  nudge: 3.5,
+  scold: 1.6,
+  /** Share of quiet moments that end in a nap, by day and in the dark. */
+  sleepy: 0.15,
+  sleepyInTheDark: 0.45,
   /** To a vehicle, and at least this far with it. */
   vehicle: 60,
   drive: 40,
@@ -62,6 +76,7 @@ export class Chores {
   /** What each errand ends with, by soldier: the way to bring something. */
   private readonly goals = new Map<number, Place>();
   private readonly nextRelief = new Map<number, number>();
+  private readonly nextIdle = new Map<number, number>();
   /** Bodies to clear away, and where to. */
   private readonly bodies = new Map<number, Place>();
   private readonly placed = new Map<Place, number>();
@@ -75,6 +90,8 @@ export class Chores {
     private readonly awareness: Awareness,
     private readonly map: GameMap,
     private readonly isOpen: (x: number, z: number) => boolean,
+    /** Something is wrong, or they were told to look into it. */
+    private readonly vigil: { isOnEdge(id: number): boolean; readonly jobs: ReadonlyMap<number, Job> },
     start: number,
   ) {
     // Their own dice, so that nothing else in a round depends on what goes on here.
@@ -89,6 +106,7 @@ export class Chores {
         if (at) this.boxes.push({ x: at.x, y: terrainHeight(map, at.x, at.z, at.y), z: at.z, carrier: null });
       }
     }
+    for (const s of soldiers) if (s.temper) this.nextIdle.set(s.id, start + this.within(CHORES.idle));
   }
 
   private within([least, most]: readonly [number, number]): number {
@@ -113,6 +131,8 @@ export class Chores {
     if (tick % 15 !== 0) return;
     this.clearBodies();
     this.visitToilets();
+    this.passTime();
+    this.wakeUp();
     if (tick < this.nextErrand) return;
     this.nextErrand = tick + this.within(CHORES.every);
     if ([...this.jobs.values()].filter((j) => ERRANDS.includes(j.kind)).length < CHORES.most) this.sendSomeone();
@@ -124,12 +144,17 @@ export class Chores {
 
   /** On their feet with nothing to worry about. */
   private isCalm(s: Soldier): boolean {
-    return s.temper !== undefined && s.life === Life.Active && s.body.hold === Grip.None && !isKnockedDown(s.body) && !this.awareness.about(s.id);
+    return s.temper !== undefined && s.life === Life.Active && s.body.hold === Grip.None && !isKnockedDown(s.body) && !this.awareness.about(s.id) && !this.vigil.jobs.has(s.id);
   }
 
   /** Free to be sent somewhere. Crews and patrols have a job already. */
-  private isIdle(s: Soldier): boolean {
+  private isFree(s: Soldier): boolean {
     return this.isCalm(s) && s.crew === undefined && !this.jobs.has(s.id) && !this.fleet.rideOf(s.id);
+  }
+
+  /** With time for errands and breaks as well. */
+  private isIdle(s: Soldier): boolean {
+    return this.isFree(s) && !this.vigil.isOnEdge(s.id);
   }
 
   private stop(id: number): void {
@@ -148,6 +173,16 @@ export class Chores {
   private carryOn(s: Soldier, job: Job): boolean {
     const near = distance2d(s.body, job);
     switch (job.kind) {
+      case "chat":
+      case "smoke":
+      case "doze":
+        if (this.vigil.isOnEdge(s.id)) return false;
+        if (job.kind !== "chat") return true;
+        // The other one has left, or is needed elsewhere.
+        if (this.jobs.get(job.other!)?.kind !== "chat") return false;
+        Object.assign(job, { x: this.soldiers[job.other!].body.x, z: this.soldiers[job.other!].body.z });
+        job.stage = near < CHORES.apart + 0.3 ? 1 : 0;
+        return true;
       case "relieve":
         if (job.stage === 0 && near < 0.9) this.arrive(s.id, job, null, CHORES.relieve);
         return true;
@@ -281,6 +316,42 @@ export class Chores {
     }
   }
 
+  // -- Passing the time --------------------------------------------------------------
+
+  private passTime(): void {
+    for (const [id, at] of this.nextIdle) {
+      const s = this.soldiers[id];
+      if (this.tick < at) continue;
+      this.nextIdle.set(id, this.tick + this.within(CHORES.idle));
+      if (!this.isIdle(s) || s.route !== undefined) continue;
+      const near = this.soldiers.filter((o) => o !== s && o.temper && o.life === Life.Active && distance2d(o.body, s.body) < CHORES.company && Math.abs(o.body.y - s.body.y) < 1.5);
+      const mate = near.find((o) => this.isIdle(o) && o.route === undefined);
+      if (mate && this.random() < 0.65) {
+        const until = this.tick + this.within(CHORES.chat);
+        for (const [a, b] of [[s, mate], [mate, s]]) this.jobs.set(a.id, { kind: "chat", stage: 0, x: b.body.x, y: this.map.level ? b.body.y : undefined, z: b.body.z, other: b.id, until });
+        continue;
+      }
+      const sleeps = near.length === 0 && this.random() < (isDark(this.map) ? CHORES.sleepyInTheDark : CHORES.sleepy);
+      const { x, y, z, yaw } = s.body;
+      const ahead = { x: x - Math.sin(yaw) * 2, y, z: z - Math.cos(yaw) * 2 };
+      this.jobs.set(id, { kind: sleeps ? "doze" : "smoke", stage: 1, ...ahead, other: null, until: this.tick + (sleeps ? this.within(CHORES.doze) : ticks(CHORES.smoke)) });
+    }
+  }
+
+  /** Whoever comes by a sleeping comrade has a word with them. */
+  private wakeUp(): void {
+    for (const [id, job] of this.jobs) {
+      if (job.kind !== "doze") continue;
+      const { body } = this.soldiers[id];
+      const by = this.soldiers.find((s) => s.id !== id && this.isFree(s) && distance2d(s.body, body) < CHORES.nudge && Math.abs(s.body.y - body.y) < 1.5);
+      if (!by) continue;
+      this.stop(id);
+      const until = this.tick + ticks(CHORES.scold);
+      this.jobs.set(by.id, { kind: "wake", stage: 0, x: body.x, y: body.y, z: body.z, other: id, until });
+      this.jobs.set(id, { kind: "heed", stage: 0, x: by.body.x, y: by.body.y, z: by.body.z, other: by.id, until });
+    }
+  }
+
   // -- Bodies ----------------------------------------------------------------------
 
   /** A search is over. Whoever led it has the bodies nearby moved out of the way. */
@@ -303,7 +374,7 @@ export class Chores {
     for (const [id, goal] of this.bodies) {
       const body = this.soldiers[id];
       if ([...this.jobs.values(), ...this.plans.values()].some((j) => j.kind === "drag" && j.other === id)) continue;
-      const men = this.soldiers.filter((s) => this.isIdle(s) && distance2d(s.body, body.body) < CHORES.bodies);
+      const men = this.soldiers.filter((s) => this.isFree(s) && distance2d(s.body, body.body) < CHORES.bodies);
       if (men.length === 0) continue;
       const leader = men.reduce((a, b) => (outranks(b.temper!, a.temper!) ? b : a));
       const closest = (men.length > 1 ? men.filter((s) => s !== leader) : men).reduce((a, b) => (distance2d(b.body, body.body) < distance2d(a.body, body.body) ? b : a));

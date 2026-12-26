@@ -20,7 +20,7 @@ type Show = "alarm" | "hunting" | "curious" | "calm" | "none";
 const TEXT: Record<Show, [mark: string, label: string]> = {
   alarm: ["!", ""],
   hunting: ["?", "Hunting"],
-  curious: ["?", "Heard something"],
+  curious: ["?", "What was that?"],
   calm: ["", "Back to patrol"],
   none: ["", ""],
 };
