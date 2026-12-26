@@ -14,7 +14,7 @@ import { Physics } from "./physics";
 import { glassMaterial } from "./glass";
 import type { SoldierState } from "./soldier-view";
 import type { CarState } from "./vehicle-view";
-import { Rocker, TreeSway } from "./sway";
+import { TreeSway } from "./sway";
 import type { Zones } from "./zones";
 import {
   barkTexture,
@@ -54,24 +54,25 @@ const CHUNKS: Partial<Record<BoxKind | Look, { look: BoxKind; size: [number, num
 const chunksOf = (b: Box) => (b.look && CHUNKS[b.look]) ?? CHUNKS[b.kind];
 /** Built walls whose broken edges show the bricks inside. */
 const isMasonry = (b: Box) => (b.kind === "wall" && b.look !== "timber") || b.kind === "brick";
-/** Things drawn on their own because they move when hit. */
+/** Things drawn on their own. Of these only trees move when hit, and the rest stands still until it breaks. */
 const LOOSE: ReadonlySet<BoxKind> = new Set(["trunk", "crate", "barrel", "fence"]);
 /**
- * Push from one rifle round, from walking into something per m/s of speed, and from explosions and vehicles.
- * In newton seconds. Exaggerated, except that trees barely notice bullets and people.
+ * Push on a tree from one rifle round, from walking into it per m/s of speed, and from explosions and vehicles.
+ * In newton seconds. Trees barely notice bullets and people.
  */
-export const BULLET = { trunk: 6, crate: 45, barrel: 32, fence: 75 };
-const HEAVY = { ...BULLET, trunk: 480 };
-const BUMP = { trunk: 1.5, crate: 12, barrel: 11, fence: 26 };
+export const BULLET = 6;
+const HEAVY = 480;
+const BUMP = 1.5;
 
-type LooseKind = keyof typeof BULLET;
+type LooseKind = "trunk" | "crate" | "barrel" | "fence";
 
 interface LooseThing {
   piece: Piece;
   kind: LooseKind;
   /** Origin on the ground under the middle of the object. */
   root: THREE.Group;
-  motion: TreeSway | Rocker;
+  /** Only trees have one. */
+  sway: TreeSway | null;
   mesh: THREE.Mesh | null;
   crown: THREE.Object3D | null;
 }
@@ -186,7 +187,7 @@ export class SceneryView {
     // Crowns are wider than what they stand on, and lean.
     this.zones.add(root, b, b.kind === "trunk" ? b.hy * 2 : Math.max(b.hx, b.hz) + 1);
     const kind = b.kind as LooseKind;
-    this.loose.set(piece.id, { piece, kind, root, motion: motionFor(b, true), mesh: null, crown: null });
+    this.loose.set(piece.id, { piece, kind, root, sway: swayOf(b, true), mesh: null, crown: null });
   }
 
   private refreshAll(): void {
@@ -252,9 +253,7 @@ export class SceneryView {
     for (const o of [t.mesh, t.crown]) if (o) dispose(o);
     t.mesh = t.crown = null;
     const damaged = piece.broken.includes(1);
-    t.motion = motionFor(b, !damaged);
-    root.rotation.set(0, 0, 0);
-    root.position.y = b.y - b.hy;
+    t.sway = swayOf(b, !damaged);
     if (piece.boxes.length === 0) return;
 
     let geometry: THREE.BufferGeometry;
@@ -392,21 +391,21 @@ export class SceneryView {
 
   // -- Reactions ---------------------------------------------------------------
 
-  /** Push a rooted object. `strength` 1 is one rifle round. */
-  private nudge(piece: number, up: number, x: number, z: number, strength: number, table: Record<LooseKind, number> = BULLET): void {
+  /** Push a tree. `strength` 1 is one rifle round when `push` is `BULLET`. */
+  private nudge(piece: number, up: number, x: number, z: number, strength: number, push = BULLET): void {
     const t = this.loose.get(piece);
-    if (!t?.mesh) return;
+    if (!t?.mesh || !t.sway) return;
     const flat = Math.hypot(x, z);
     if (flat < 1e-3) return;
-    const force = (table[t.kind] * strength) / flat;
-    t.motion.strike(up, x * force, z * force);
+    const force = (push * strength) / flat;
+    t.sway.strike(up, x * force, z * force);
   }
 
-  /** A shot landed. Rooted things move at the point of impact, and surfaces shed a few chips. */
+  /** A shot landed. Trees move at the point of impact, and surfaces shed a few chips. */
   shot(from: THREE.Vector3, to: THREE.Vector3, hit: string, damage: number): void {
     const dir = to.clone().sub(from).normalize();
     const kind = hit as BoxKind;
-    if (LOOSE.has(kind)) {
+    if (kind === "trunk") {
       let best: LooseThing | null = null;
       let gap = 0.15;
       for (const t of this.loose.values()) {
@@ -425,29 +424,29 @@ export class SceneryView {
     }
   }
 
-  /** Something heavy hit an object without breaking it. */
+  /** Something heavy hit a tree without breaking it. */
   bump(e: Extract<GameEvent, { k: "bump" }>): void {
     const b = this.scenery.pieces[e.piece]?.whole;
     if (!b) return;
     // A vehicle's weight whips the whole tree, not just the foot it touches.
-    const up = b.kind === "trunk" ? b.hy : e.at.y - (b.y - b.hy);
-    this.nudge(e.piece, up, e.push.x, e.push.z, Math.hypot(e.push.x, e.push.z) * 0.6, HEAVY);
+    this.nudge(e.piece, b.hy, e.push.x, e.push.z, Math.hypot(e.push.x, e.push.z) * 0.6, HEAVY);
   }
 
   blast(at: THREE.Vector3, radius: number): void {
     this.debris.blast(at, radius);
     for (const t of this.loose.values()) {
+      if (!t.sway) continue;
       const { x, z } = t.piece.whole;
       const near = 1 - Math.hypot(x - at.x, z - at.z) / (radius * 3);
       if (near <= 0) continue;
       // The wave pushes on the whole tree, and most of all on the crown. Bigger trees catch more of it,
       // and distant ones only stir.
-      const size = t.motion instanceof TreeSway ? t.motion.bulk * near * near : 1;
+      const size = t.sway.bulk * near * near;
       this.nudge(t.piece.id, t.piece.whole.hy * 1.7, x - at.x, z - at.z, near * 3.5 * size, HEAVY);
     }
   }
 
-  /** Soldiers who walk into something shove it once as they make contact. */
+  /** Soldiers who walk into a tree shove it once as they make contact. */
   private touch(states: readonly SoldierState[], dt: number): void {
     states.forEach((s, i) => {
       if (s.hidden) {
@@ -463,7 +462,7 @@ export class SceneryView {
       const now = (this.touching[i] = new Set<number>());
       for (const { piece } of solidsAround(this.scenery.map, s.x, s.z, 0.42)) {
         const t = piece === undefined ? undefined : this.loose.get(piece);
-        if (!t || now.has(t.piece.id)) continue;
+        if (!t?.sway || now.has(t.piece.id)) continue;
         const b = t.piece.whole;
         const [dx, dz] = [b.x - s.x, b.z - s.z];
         if (Math.abs(dx) >= b.hx + 0.42 || Math.abs(dz) >= b.hz + 0.42) continue;
@@ -483,15 +482,9 @@ export class SceneryView {
   update(dt: number, states: readonly SoldierState[], cars: readonly CarState[] = []): void {
     if (dt > 0) this.touch(states, dt);
     for (const t of this.loose.values()) {
-      if (!t.motion.awake) continue;
-      t.motion.update(dt);
-      if (t.motion instanceof TreeSway) this.bendTree(t, t.motion);
-      else {
-        const b = t.piece.whole;
-        // Lean toward +x is a turn about -z.
-        t.root.rotation.set(t.motion.z, 0, -t.motion.x);
-        t.root.position.y = b.y - b.hy + t.motion.lift;
-      }
+      if (!t.sway?.awake) continue;
+      t.sway.update(dt);
+      this.bendTree(t, t.sway);
     }
     this.physics.update(dt, states, cars, this.debris.busy);
     this.debris.update(dt);
@@ -521,12 +514,7 @@ export class SceneryView {
 
 const UP = new THREE.Vector3(0, 1, 0);
 
-const MASS: Record<Exclude<LooseKind, "trunk">, number> = { crate: 60, barrel: 40, fence: 60 };
-
-const motionFor = (b: Box, crown: boolean): TreeSway | Rocker =>
-  b.kind === "trunk"
-    ? new TreeSway(b.hy * 2, crown)
-    : new Rocker(b.hx, b.hz, b.hy * 2, MASS[b.kind as keyof typeof MASS], b.kind === "fence");
+const swayOf = (b: Box, crown: boolean): TreeSway | null => (b.kind === "trunk" ? new TreeSway(b.hy * 2, crown) : null);
 
 /** Cells of a trunk still standing below the lowest cut. */
 function standing(p: Piece): number {

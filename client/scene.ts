@@ -59,11 +59,22 @@ function landscape(map: GameMap, zones: Zones): (area: Area) => void {
   };
 }
 
-/** Keep the shadow area around the camera's subject. Snapping stops shadow edges crawling. */
+const ORIGIN = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Keep the shadow area around the camera's subject. It only moves by whole pixels of the shadow picture, as seen from the
+ * sun, or the edges of shadows would crawl over walls.
+ */
 export function moveSun(sun: THREE.DirectionalLight, x: number, y: number, z: number): void {
-  const snap = 2;
-  sun.target.position.set(Math.round(x / snap) * snap, y, Math.round(z / snap) * snap);
-  sun.position.copy(sun.target.position).add(sun.userData.offset as THREE.Vector3);
+  const offset = sun.userData.offset as THREE.Vector3;
+  const { camera, mapSize } = sun.shadow;
+  const pixel = (camera.right - camera.left) / mapSize.x;
+  const turned = new THREE.Matrix4().lookAt(offset, ORIGIN, UP);
+  const at = new THREE.Vector3(x, y, z).applyMatrix4(turned.clone().transpose());
+  at.set(Math.round(at.x / pixel) * pixel, Math.round(at.y / pixel) * pixel, Math.round(at.z));
+  sun.target.position.copy(at.applyMatrix4(turned));
+  sun.position.copy(sun.target.position).add(offset);
   sun.target.updateMatrixWorld();
 }
 
