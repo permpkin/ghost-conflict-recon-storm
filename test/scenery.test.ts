@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { crossing } from "../client/leaves";
+import { DirectionalLight, Vector3 } from "three";
+import { moveSun } from "../client/scene";
 import { BULLET } from "../client/scenery-view";
-import { Rocker, TreeSway } from "../client/sway";
+import { TreeSway } from "../client/sway";
 import { STANDARD } from "../shared/loadout";
 import { AiDirector } from "../shared/ai";
 import { coverFor } from "../shared/cover";
@@ -372,8 +374,8 @@ describe("explosions in a match", () => {
   });
 });
 
-describe("rooted things react to hits", () => {
-  const settle = (m: TreeSway | Rocker) => {
+describe("trees react to hits", () => {
+  const settle = (m: TreeSway) => {
     let seconds = 0;
     for (; m.awake && seconds < 60; seconds += 1 / 60) m.update(1 / 60);
     return seconds;
@@ -398,24 +400,29 @@ describe("rooted things react to hits", () => {
       expect(low).toBeLessThan(0.5);
       expect(reach(height, height * 0.8)).toBeGreaterThan(low);
     }
-    expect(reach(10, 1.3, BULLET.trunk)).toBeLessThan(reach(5, 1.3, BULLET.trunk));
-    expect(reach(5, 1.3, BULLET.trunk)).toBeLessThan(0.015);
+    expect(reach(10, 1.3, BULLET)).toBeLessThan(reach(5, 1.3, BULLET));
+    expect(reach(5, 1.3, BULLET)).toBeLessThan(0.015);
   });
+});
 
-  it("rocks a crate and shakes a fence only across its thin side", () => {
-    const crate = new Rocker(0.65, 0.65, 1.2, 60, false);
-    crate.strike(1, 45, 0);
-    crate.update(1 / 30);
-    expect(crate.x).toBeGreaterThan(0.01);
-    expect(crate.lift).toBeGreaterThan(0);
-    expect(settle(crate)).toBeLessThan(5);
-    const fence = new Rocker(3, 0.05, 1.65, 60, true);
-    fence.strike(1, 50, 50);
-    fence.update(1 / 30);
-    expect(fence.x).toBe(0);
-    expect(fence.z).toBeGreaterThan(0.005);
-    expect(settle(fence)).toBeLessThan(5);
-  });
+it("moves the shadows by whole pixels, so their edges stay put on walls", () => {
+  const sun = new DirectionalLight();
+  sun.userData.offset = new Vector3(30, 50, -20);
+  sun.shadow.mapSize.setScalar(1024);
+  Object.assign(sun.shadow.camera, { left: -32, right: 32, bottom: -32, top: 32, far: 140 });
+  sun.shadow.camera.updateProjectionMatrix();
+  // Where a corner of a wall falls between the pixels of the shadow picture.
+  const within = (x: number, y: number, z: number) => {
+    moveSun(sun, x, y, z);
+    sun.updateMatrixWorld();
+    sun.shadow.updateMatrices(sun);
+    const p = new Vector3(3, 2, 5).applyMatrix4(sun.shadow.matrix).multiplyScalar(1024);
+    return [p.x, p.y].map((v) => ((v % 1) + 1.5) % 1);
+  };
+  const still = within(0, 0, 0);
+  for (const [x, y, z] of [[0.013, 0.4, 0], [1.7, 0.021, -2.3], [-4.1, 1.11, 6.66]]) {
+    within(x, y, z).forEach((v, i) => expect(Math.abs(((v - still[i] + 1.5) % 1) - 0.5)).toBeLessThan(0.01));
+  }
 });
 
 it("finds where a bullet passes through a plant", () => {

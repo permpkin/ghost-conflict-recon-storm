@@ -1,4 +1,4 @@
-/** Physics for things that move but stay rooted: bending trees, and props that rock on their base. */
+/** Physics for trees, which bend but stay rooted. */
 
 const STEP = 1 / 480;
 const SEGMENTS = 5;
@@ -105,73 +105,5 @@ export class TreeSway {
     const n = SEGMENTS;
     const length = this.height / n;
     return { x: (this.x[n] - this.x[n - 1]) / length, z: (this.z[n] - this.z[n - 1]) / length };
-  }
-}
-
-/** A box that tips on its bottom edge and drops back, or a fence that shakes across its thin side. */
-export class Rocker {
-  /** Lean toward +x and +z, in radians. */
-  x = 0;
-  z = 0;
-  awake = false;
-  private vx = 0;
-  private vz = 0;
-  private owed = 0;
-
-  constructor(
-    private readonly halfX: number,
-    private readonly halfZ: number,
-    private readonly height: number,
-    private readonly mass: number,
-    /** Fixed in the ground: springs back instead of rocking on an edge. */
-    private readonly planted: boolean,
-  ) {}
-
-  strike(up: number, ix: number, iz: number): void {
-    const inertia = (this.mass * this.height ** 2) / 3;
-    const arm = Math.min(Math.max(up, 0.2), this.height);
-    // Planted panels can only bend across their thin side.
-    if (!this.planted || this.halfX < this.halfZ) this.vx += (ix * arm) / inertia;
-    if (!this.planted || this.halfZ < this.halfX) this.vz += (iz * arm) / inertia;
-    this.awake = true;
-  }
-
-  update(dt: number): void {
-    if (!this.awake) return;
-    this.owed = Math.min(this.owed + dt, 0.1);
-    for (; this.owed >= STEP; this.owed -= STEP) {
-      [this.x, this.vx] = this.swing(this.x, this.vx, this.halfX);
-      [this.z, this.vz] = this.swing(this.z, this.vz, this.halfZ);
-    }
-    if (Math.abs(this.x) + Math.abs(this.z) > 0.0015 || Math.abs(this.vx) + Math.abs(this.vz) > 0.03) return;
-    this.x = this.z = this.vx = this.vz = 0;
-    this.awake = false;
-  }
-
-  private swing(angle: number, speed: number, half: number): [number, number] {
-    const max = 0.3;
-    let v = speed;
-    if (this.planted) {
-      v += (-420 * angle - 5 * v) * STEP;
-    } else {
-      // Gravity acts at the centre and the pivot is the edge being tipped over.
-      const pull = (1.5 * 9.81 * half * 2) / (half * half * 4 + this.height ** 2);
-      v -= Math.sign(angle) * pull * STEP;
-      v *= Math.exp(-0.6 * STEP);
-    }
-    let a = angle + v * STEP;
-    // Landing flat again costs most of the energy.
-    if (!this.planted && angle !== 0 && a * angle < 0) v *= 0.45;
-    if (Math.abs(a) > max) {
-      a = Math.sign(a) * max;
-      v *= -0.2;
-    }
-    return [a, v];
-  }
-
-  /** How far tipping lifts the middle of the base. */
-  get lift(): number {
-    if (this.planted) return 0;
-    return Math.sin(Math.abs(this.x)) * this.halfX + Math.sin(Math.abs(this.z)) * this.halfZ;
   }
 }
