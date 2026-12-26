@@ -69,13 +69,13 @@ export class EnemySigns {
         this.signs.delete(id);
         continue;
       }
-      this.step(dt, camera, sign, row, new THREE.Vector3(s.x, s.y + eyeHeight(s.stance), s.z));
+      this.step(dt, camera, sign, row, s.hidden, new THREE.Vector3(s.x, s.y + eyeHeight(s.stance), s.z));
     }
   }
 
-  private step(dt: number, camera: THREE.PerspectiveCamera, sign: Sign, row: AlertRow | undefined, head: THREE.Vector3): void {
+  private step(dt: number, camera: THREE.PerspectiveCamera, sign: Sign, row: AlertRow | undefined, hidden: boolean, head: THREE.Vector3): void {
     const inRange = camera.position.distanceTo(head) < NOTICE_RANGE * this.map.sight;
-    sign.seenFor = inRange && hasLineOfSight(this.map, camera.position, head) ? LINGER : sign.seenFor - dt;
+    sign.seenFor = hidden ? 0 : inRange && hasLineOfSight(this.map, camera.position, head) ? LINGER : sign.seenFor - dt;
     const mood = row && MOODS[row[4]];
     const left = row?.[5] ?? null;
 

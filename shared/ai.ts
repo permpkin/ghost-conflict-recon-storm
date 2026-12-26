@@ -19,6 +19,7 @@ import {
   type GrenadeRow,
   MOODS,
   type OrderRow,
+  type PlayerInfo,
   ORDERS,
   type RosterEntry,
   type SoldierRow,
@@ -278,6 +279,7 @@ export class AiDirector {
   /** Enemies a teammate is creeping up on, whom nobody should shoot. */
   private prey = new Set<number>();
   private plansLeft = 0;
+  private commanders: readonly Pick<PlayerInfo, "team" | "commands">[] = [];
   private carCovers: CoverSolid[] | null = null;
 
   constructor(
@@ -358,7 +360,9 @@ export class AiDirector {
     teams: readonly Team[] = [0, 1],
     alerts: readonly AlertRow[] = [],
     arms: readonly GunRow[] = [],
+    players: readonly Pick<PlayerInfo, "team" | "commands">[] = [],
   ): AiInput[] {
+    this.commanders = players;
     this.now += dt;
     this.plansLeft = 3 + Math.floor(rows.length / 16);
     this.looks.clear();
@@ -1245,7 +1249,8 @@ export class AiDirector {
     if (this.now - b.pushUntil < 4 || distance < (PRIMARIES[u.outfit.primary].use === "precise" ? 45 : 24)) return false;
     if (u.zone) return this.random() < (u.wave ? 0.3 + u.wave.skill * 0.4 : 0.15);
     const leader = this.leaderOf(u, order.by);
-    if (leader && (order.kind !== "follow" || distance2d(u, leader) > 12)) return false;
+    if (order.kind !== "follow" && (leader || this.isCommanded(u))) return false;
+    if (leader && distance2d(u, leader) > 12) return false;
     return this.random() < 0.6;
   }
 
@@ -1266,6 +1271,11 @@ export class AiDirector {
     const up = people.filter((o) => o.life === Life.Active);
     const pool = up.length > 0 ? up : people;
     return pool.find((o) => o.human === by) ?? pool[0];
+  }
+
+  /** Whether somebody leads this soldier's squad from above, without being on the map. */
+  private isCommanded(u: Unit): boolean {
+    return u.squad !== undefined && this.commanders.some((p) => p.team === u.team && p.commands === u.squad);
   }
 
   /** The marker itself, or each soldier's own spot around one they share, so they don't stand on each other. */
@@ -1504,7 +1514,7 @@ export class AiDirector {
 
   private support(u: Unit, b: Brain, order: Command): Input {
     const leader = this.leaderOf(u, order.by);
-    const stay = leader !== undefined && order.kind !== "follow";
+    const stay = (leader !== undefined || this.isCommanded(u)) && order.kind !== "follow";
     const patient = this.pickPatient(u, stay ? 12 : 45);
     if (patient) {
       if (distance2d(u, patient) < 1.4) {

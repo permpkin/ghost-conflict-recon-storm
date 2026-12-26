@@ -42,6 +42,8 @@ export class Zones {
   private readonly eye = new THREE.Vector3();
   private readonly box = new THREE.Box3();
   private looking = false;
+  /** Metres added to the reach, for views from far above. */
+  extra = 0;
   private readonly heights: readonly number[];
 
   /** `reach` is how far away the fog hides everything. On converted levels nothing past it stands out against the sky. */
@@ -92,7 +94,7 @@ export class Zones {
   /** Show what this camera could see and hide the rest. Call it once the camera is in place, before drawing. */
   look(camera: THREE.PerspectiveCamera): void {
     const { lens } = this;
-    Object.assign(lens, { fov: camera.fov, aspect: camera.aspect, near: camera.near, far: this.reach });
+    Object.assign(lens, { fov: camera.fov, aspect: camera.aspect, near: camera.near, far: this.reach + this.extra });
     lens.updateProjectionMatrix();
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(lens.projectionMatrix, camera.matrixWorldInverse));

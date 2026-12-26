@@ -141,6 +141,22 @@ title, boxes and Back and Deploy at the bottom. Sizes are in `--u`, one step of 
 - **Versus:** both sides always have the same number of squads. With opponents around, a new one waits for the next round.
 - `World.chooseSquad()` in `shared/world.ts` holds the rules.
 
+### Commanders
+
+One player per squad can command it from above, while AI plays all four of its soldiers. Choose "Command my own" in the menu,
+or press O during a match. O goes back to being a soldier: the picked one, if only one is picked. The host decides under
+Mission whether the match has commanders (on unless switched off). It works in co-op, waves and versus.
+
+- **Picking:** click, drag a box, or 1 to 4. Shift adds and Tab picks everyone.
+- **Orders:** right-click sends those picked, or has them man a gun, get in a vehicle or grab someone. Drag with the right
+  button to set which way they face. Shift adds a waypoint. H holds, B watches toward the pointer, and M is the planning map.
+- **View:** WASD or the arrows move, Q and E turn, the wheel zooms, Space goes to those picked. [ and ] take roofs off and
+  put them back. Only enemies that somebody on the squad has in view are drawn (`client/spotter.ts`). In versus the server
+  also leaves out what the side can't see, and holds the commander's viewpoint within `COMMAND_REACH` of the squad.
+- **Other people in the squad** keep their own soldiers and can't be ordered. The squad's score counts for the commander.
+- **In the code:** `Player.commands` in `shared/world.ts` holds the squad someone commands, and the server checks the host's
+  setting and every order. `client/commander.ts` is the view. A new order needs an entry in its `actions` table.
+
 ## Squad gear
 
 "Squad gear" in the menu, and under Esc during a match, sets a main weapon, sidearm, model, camouflage and skin tone for each
@@ -462,6 +478,7 @@ the yellow outline shows, and whoever sets it up is on the gun. G leaves it, and
 
 - A match lives in memory, so redeploying or restarting the server ends it.
 - Nothing stops a modified client from aiming for its player, or a host from aiming too well for their own AI.
+- In co-op the browser hides unseen enemies from a commander, so a modified client could show them all.
 - While one side has no players, the other side's host sees everything, because it runs both sides' AI.
 - Discord sign-in has only been tested against a stand-in, and Google sign-in hasn't been tried.
 - Without converted files, all models, textures and sounds are generated placeholders.

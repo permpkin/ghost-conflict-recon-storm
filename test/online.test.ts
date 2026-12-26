@@ -355,6 +355,19 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     expect(odd.difficulty).toBe("normal");
   });
 
+  it("lets players command a squad from above, unless whoever opened the match turned that off", async () => {
+    const above = connect(newRoom(), "coop", false, "desert", { squad: "own", command: "1" });
+    const room = newRoom();
+    const refused = connect(room, "coop", false, "desert", { commanders: "off", command: "1" });
+    await wait(1500);
+    expect(above.players[0].commands).toBe(0);
+    expect(above.latest!.me).toBeNull();
+    expect(above.latest!.s.filter((r) => above.roster[r[0]].team === 0).every((r) => r[10] === 0)).toBe(true);
+    expect(refused.players[0].commands).toBeNull();
+    expect(refused.latest!.me).not.toBeNull();
+    expect(refused.notices).toEqual(["Commanders are turned off in this match"]);
+  });
+
   it("gives each side only the enemies it can see", async () => {
     const room = newRoom();
     const [a, b] = [connect(room, "versus"), connect(room, "versus")];

@@ -116,11 +116,11 @@ export class Match extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** The first player in a room picks its mode, map and difficulty, and whether strangers can join. */
+  /** The first player in a room picks its mode, map, difficulty and roles, and whether strangers can join. */
   private begin({ map, sent }: OpenedMap, params: URLSearchParams): void {
     this.open = params.get("visit") === "public";
     const mode = (params.get("mode") ?? "coop") as Mode;
-    this.world = new World(mode, Math.random, map, this.open, matchSize(mode, params.get("size")), difficultyOf(params.get("difficulty")));
+    this.world = new World(mode, Math.random, map, this.open, matchSize(mode, params.get("size")), difficultyOf(params.get("difficulty")), params.get("commanders") !== "off");
     this.invite = newKey(12);
     this.accounts.clear();
     this.removed.clear();
@@ -160,6 +160,7 @@ export class Match extends DurableObject<Env> {
       mode: world.mode,
       size: world.size,
       difficulty: world.difficulty,
+      commanders: world.commanders,
       open: this.open,
       invite: this.invite,
       tick: world.tick,
@@ -168,6 +169,7 @@ export class Match extends DurableObject<Env> {
     this.send(server, { t: "roster", round: world.round, soldiers: world.roster() });
     this.send(server, { t: "scenery", rows: world.scenery.state(), ground: world.scenery.groundState() });
     leaveOthers();
+    if (params.get("command") === "1" && !world.command(id, true)) this.send(server, { t: "notice", text: noCommand(world) });
     this.sendPlayers(world);
     this.start();
     return new Response(null, { status: 101, webSocket: client });
@@ -187,6 +189,8 @@ export class Match extends DurableObject<Env> {
     }
     const m = parseClientMessage(raw);
     if (!m) return this.drop(ws, 1008, "Bad message");
+    // Commanders send no inputs, so their orders count. What comes by itself all the time says nothing.
+    if (m.t !== "in" && m.t !== "ai" && m.t !== "look") c.activeAt = now;
 
     switch (m.t) {
       case "in": {
@@ -225,6 +229,18 @@ export class Match extends DurableObject<Env> {
       case "squad":
         if (!this.world.chooseSquad(c.id, m.squad)) this.send(ws, { t: "notice", text: "No squad has room for that right now" });
         break;
+      case "command":
+        if (!this.world.command(c.id, m.on)) this.send(ws, { t: "notice", text: noCommand(this.world) });
+        break;
+      case "look": {
+        const look = `${m.x},${m.z}`;
+        if (look !== c.lastIntent) {
+          c.lastIntent = look;
+          c.activeAt = now;
+        }
+        this.world.setLook(c.id, m);
+        break;
+      }
       case "outfits":
         if (!this.world.chooseOutfits(c.id, m.outfits)) this.send(ws, { t: "notice", text: `Soldiers who are already fighting change ${LATER[this.world.mode]}` });
         break;
@@ -449,6 +465,9 @@ export class Match extends DurableObject<Env> {
     this.map = null;
   }
 }
+
+const noCommand = (world: World) =>
+  world.commanders ? "Your squad has a commander already, or nobody left to command" : "Commanders are turned off in this match";
 
 /** Accounts are recognised anywhere. Guests only by address, which their household may share. */
 const personIn = (params: URLSearchParams) => params.get("account") ?? `guest ${params.get("address")}`;

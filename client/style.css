@@ -206,6 +206,20 @@ p.row { margin: 0; }
 #plan-close { position: sticky; bottom: -14px; margin-top: auto; }
 body:has(#plan:not([hidden])) :is(#orders, #weapon, #tags, #signs, #prompt, #banner, #reticle) { visibility: hidden; }
 
+/* Lies under the HUD, which lets clicks through except on the squad cards. */
+#command { position: fixed; inset: 0; cursor: crosshair; touch-action: none; user-select: none; }
+#command-box { position: absolute; border: 1px solid var(--order); background: rgb(116 224 164 / 0.12); pointer-events: none; }
+#command-side { position: absolute; right: 16px; bottom: 16px; width: 250px; padding: 12px 14px; cursor: auto; background: var(--panel); border: 1px solid rgb(111 151 173 / 0.45); font-size: 13px; }
+#command-side h2 { margin: 0 0 8px; font-size: 17px; font-weight: 600; }
+#command-side dl { margin: 0 0 10px; }
+#command-side dt { color: var(--glow); }
+#command-side dd { margin: 0 0 4px; }
+#command-tools { display: grid; gap: 4px; }
+#command-tools button { padding: 4px 8px; text-align: left; }
+#command-tools kbd { display: inline-block; min-width: 44px; font: inherit; color: var(--warn); }
+.commanding :is(#orders, #weapon, #threat, #stealth, #reticle) { visibility: hidden; }
+.commanding .card { pointer-events: auto; cursor: pointer; }
+
 /* The panel lies over the left of the stage. The rest of the section is for turning the soldier. */
 #gear { position: fixed; inset: 0; cursor: grab; touch-action: none; }
 #gear:active { cursor: grabbing; }
@@ -273,4 +287,5 @@ body:has(#plan:not([hidden])) :is(#orders, #weapon, #tags, #signs, #prompt, #ban
   .card { width: 64px; }
   .card .role, #weapon-name, #stowed, #stance, #grenades { display: none; }
   #weapon { width: 110px; }
+  #command-side dl { display: none; }
 }

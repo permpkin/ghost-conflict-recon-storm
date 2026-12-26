@@ -21,6 +21,8 @@ const SHOW_MS = 2500;
 /** A line to somewhere this close says nothing new. */
 const ARRIVED = 2.5;
 const PARKED_WITHIN = 5;
+/** Largest a circle on the ground gets for a commander. */
+export const RING_FROM_ABOVE = 2.1;
 /** How long a changed path is shown before the server has confirmed it. */
 const DRAFT_MS = 1500;
 
@@ -75,6 +77,8 @@ export class SquadOrders {
   private readonly drafts = new Map<number, { stops: readonly Vec3[]; until: number }>();
   /** Show everybody's paths, for the planning map, rather than only those this player gave. */
   showAll = false;
+  /** Those a commander has picked, or null while the player fights on the ground. */
+  selection: ReadonlySet<number> | null = null;
   private readonly pins = new Map<string, Pin>();
   private readonly known = new Set<number>();
   private readonly tags = new TagLayer(document.getElementById("tags")!);
@@ -105,6 +109,7 @@ export class SquadOrders {
   }
 
   isPicked(id: number): boolean {
+    if (this.selection) return this.selection.has(id);
     return id !== this.links.mine() && (this.pick === null || this.pick === id);
   }
 
@@ -239,10 +244,10 @@ export class SquadOrders {
     if (this.status.textContent !== text) this.status.textContent = text;
 
     const tags: Tag[] = [];
-    if (performance.now() - this.pickedAt < SHOW_MS) {
+    if (this.selection || performance.now() - this.pickedAt < SHOW_MS) {
       for (const id of this.mates()) {
         const s = states[id];
-        if (!s || !this.isPicked(id)) continue;
+        if (!s || (!this.selection && !this.isPicked(id))) continue;
         tags.push({ key: `s${id}`, at: { x: s.x, y: s.y + eyeHeight(s.stance) + 0.5, z: s.z }, names: [this.nameTag(id)] });
       }
     }
@@ -257,7 +262,9 @@ export class SquadOrders {
         this.scene.add(pin.ring.group);
       }
       // A marker for one teammate takes their color. Shared ones keep the squad color.
-      pin.show(at, camera.position, kind, yaw, station?.kind !== "ride", names.length === 1 ? names[0].color : undefined);
+      pin.show(at, camera.position, kind, yaw, station?.kind !== "ride", names.length === 1 ? names[0].color : undefined, this.selection ? RING_FROM_ABOVE : undefined);
+      // From above, the circle and the line to it say enough.
+      if (this.selection && !station && kind === "sent") return;
       const metres = Math.round(camera.position.distanceTo(pin.ring.group.position));
       tags.push({ key, at: { x: at.x, y: at.y + (station ? 1.75 : 0.35), z: at.z }, names, text: station ? instruction(station, this.around) : text, note: hint ?? `${metres} m`, kind });
     };
@@ -308,7 +315,7 @@ export class SquadOrders {
   private drawPaths(net: Connection, states: SoldierState[]): void {
     for (const id of this.mates()) {
       const s = states[id];
-      if (!s || !this.isMate(id) || (!this.showAll && net.orderRow(id)?.[2] !== net.you)) continue;
+      if (!s || !this.isMate(id) || (!this.showAll && !this.selection && net.orderRow(id)?.[2] !== net.you)) continue;
       const { stops, drive } = this.planOf(id);
       if (stops.length === 0) continue;
       if (hasArrived(s, stops, drive)) continue;
@@ -341,6 +348,38 @@ export class SquadOrders {
     else net.setOrder("hold", id);
     this.drafts.set(id, { stops, until: performance.now() + DRAFT_MS });
     this.links.ordered([id]);
+  }
+
+  /** What teammates can be sent to along this line. */
+  stationAt(sight: Sight): Station | null {
+    const offer = this.offerOn(sight);
+    return offer && (offer.kind === "ride" ? { kind: "ride", on: offer.on, seat: null } : offer);
+  }
+
+  /** What `sendTo` does there, in words. */
+  describe(station: Station): string {
+    return instruction(station, this.around);
+  }
+
+  /** Send these teammates to a gun, a vehicle or an enemy. Everyone together means that each finds something to do there. */
+  sendTo(ids: readonly number[], station: Station): void {
+    const net = this.links.net();
+    const at = placeOf(station, this.around);
+    if (!net || !at || ids.length === 0) return;
+    const { people } = this.around;
+    const all = this.mates().filter((id) => this.isMate(id)).every((id) => ids.includes(id));
+    const nearest = ids.reduce((a, b) => (distance2d(people[b], at) < distance2d(people[a], at) ? b : a));
+    // Killing a prisoner is up to whoever holds them.
+    const finish = station.kind === "grab" && people[station.on]?.grip !== 0;
+    const to = all || finish ? [null] : station.kind === "ride" ? ids : [nearest];
+    for (const id of to) net.placeMark(at, id, null, station);
+    this.links.ordered([...ids]);
+  }
+
+  /** The AI teammate at the wheel of the vehicle this one is a passenger in. */
+  driverOf(id: number): number | null {
+    const at = this.around.cars.find((c) => c.seats.indexOf(id) > 0)?.seats[0] ?? null;
+    return at !== null && this.isMate(at) ? at : null;
   }
 
   /** Follow, hold or a direction to watch, for one teammate. */
@@ -428,10 +467,10 @@ class Pin {
     this.ring = new SpotRing(map, this.material);
   }
 
-  show(p: Vec3, eye: THREE.Vector3, kind: Kind, yaw: number | null, onGround: boolean, color: string = Pin.colors[kind]): void {
+  show(p: Vec3, eye: THREE.Vector3, kind: Kind, yaw: number | null, onGround: boolean, color: string = Pin.colors[kind], most?: number): void {
     this.material.color.set(color);
     this.ring.group.visible = onGround;
-    this.ring.show(p, eye, yaw);
+    this.ring.show(p, eye, yaw, true, most);
   }
 }
 
@@ -455,12 +494,14 @@ interface TagNode {
 /** Text labels pinned to places in the world. Markers never cover each other's labels. */
 class TagLayer {
   private readonly nodes = new Map<string, TagNode>();
+  private readonly panel = document.getElementById("command-side")!;
 
   constructor(private readonly root: HTMLElement) {}
 
   show(tags: Tag[], camera?: THREE.PerspectiveCamera): void {
     const live = new Set<string>();
     const taken: LabelBox[] = [];
+    const panel = this.panel.getBoundingClientRect(); // All zero while closed.
     for (const tag of tags) {
       const p = new THREE.Vector3(tag.at.x, tag.at.y, tag.at.z).project(camera!);
       if (p.z > 1) continue;
@@ -481,6 +522,8 @@ class TagLayer {
         taken.push(box);
         y = box.y;
       }
+      const covered = panel.width > 0 && x + node.width / 2 > panel.left && y > panel.top;
+      node.root.style.visibility = covered ? "hidden" : ""; // Still measurable, unlike `hidden`.
       node.root.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
     }
     for (const [key, node] of this.nodes) {

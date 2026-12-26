@@ -48,11 +48,12 @@ export class SpotRing {
     this.group.add(new THREE.Mesh(SpotRing.circle, material), this.dot, this.arc);
   }
 
-  show(p: Vec3, eye: THREE.Vector3, watch: number | null, chosen = true): void {
+  /** Seen from high above, where people are small too, `most` keeps rings side by side from running into each other. */
+  show(p: Vec3, eye: THREE.Vector3, watch: number | null, chosen = true, most = LARGEST): void {
     this.group.position.set(p.x, p.y + 0.06, p.z);
     const [dx, dz] = [this.rise(p, FEEL, 0), this.rise(p, 0, FEEL)];
     this.group.quaternion.setFromUnitVectors(UP, this.normal.set(-dx, 1, -dz).normalize());
-    this.group.scale.setScalar(Math.min(LARGEST, Math.max(1, eye.distanceTo(this.group.position) / FULL_SIZE)));
+    this.group.scale.setScalar(Math.min(most, Math.max(1, eye.distanceTo(this.group.position) / FULL_SIZE)));
     this.dot.visible = chosen;
     this.arc.visible = watch !== null;
     this.arc.rotation.y = watch ?? 0;

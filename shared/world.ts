@@ -141,6 +141,8 @@ const REINFORCE_RANGE = 35;
 const SQUAD_AREA = { x: 9, z: 4 };
 /** How far from their place in the start area someone may be put when it is blocked. */
 const START_SEARCH = 30;
+/** Commanders hear nothing about what happens further than this from their squad, wherever they look. */
+const COMMAND_REACH = 60;
 
 const SQUAD_NAMES = [
   ["Mercer", "Boone", "Reyes", "Hale"],
@@ -212,6 +214,10 @@ interface Player {
   next: Team | null;
   tally: Tally;
   soldier: number | null;
+  /** Leads `squad` from above and has no soldier. */
+  commands: boolean;
+  /** What a commander looks at. */
+  look: { x: number; z: number } | null;
   /** What they picked for their squad. */
   outfits: Outfits;
   /** Squad they chose, which they return to. */
@@ -306,6 +312,8 @@ export class World {
     readonly size: MatchSize = DEFAULT_SIZE[mode],
     /** Of placed enemies and waves. Versus has neither. */
     readonly difficulty: Difficulty = "normal",
+    /** Whether players may command a squad from above. */
+    readonly commanders = true,
   ) {
     // Damage belongs to this match, so never share the list of solids.
     this.map = { ...map };
@@ -348,6 +356,8 @@ export class World {
       next: null,
       tally,
       soldier: null,
+      commands: false,
+      look: null,
       outfits,
       home: this.roomySquad(team),
       squad: 0,
@@ -402,6 +412,7 @@ export class World {
   private changeSide(p: Player): void {
     if (p.next === null) return;
     this.release(p);
+    p.commands = false;
     p.team = p.tally.team = p.next;
     p.next = null;
     p.home = this.roomySquad(p.team, p.id);
@@ -424,8 +435,8 @@ export class World {
    * Returns false when that held someone back.
    */
   private dress(p: Player, resting = false): boolean {
-    if (p.soldier === null) return false;
-    const { squad } = this.soldiers[p.soldier];
+    const squad = this.fightsIn(p);
+    if (squad === undefined) return false;
     const leads = this.leaderOf(p.team, squad) === p;
     let done = true;
     for (const s of this.soldiers) {
@@ -447,9 +458,14 @@ export class World {
     for (const p of this.players.values()) this.dress(p, true);
   }
 
-  /** Whoever has been here longest of the people fighting in a squad. */
+  /** Whoever has been here longest of the people fighting in a squad or commanding it. */
   private leaderOf(team: Team, squad: number | undefined): Player | undefined {
-    return [...this.players.values()].find((p) => p.team === team && p.soldier !== null && this.soldiers[p.soldier].squad === squad);
+    return [...this.players.values()].find((p) => p.team === team && squad !== undefined && this.fightsIn(p) === squad);
+  }
+
+  /** The squad a player has a soldier in or commands. */
+  private fightsIn(p: Player): number | undefined {
+    return p.soldier !== null ? this.soldiers[p.soldier].squad : p.commands ? p.squad : undefined;
   }
 
   // -- Squads ----------------------------------------------------------------
@@ -499,6 +515,7 @@ export class World {
     const home = squad ?? (members.has(p.home) ? this.leaderless(p.team, id) : p.home);
     if (home === null) return false;
     p.home = home;
+    if (home !== p.squad) p.commands = false;
     this.playersChanged = true;
     const opposed = this.mode === "versus" && [...this.players.values()].some((o) => o.team !== p.team);
     if (this.phase === "playing" && !opposed) while (this.squads <= home) this.fieldSquad();
@@ -509,10 +526,61 @@ export class World {
 
   /** Move a player to the squad they chose, if someone there is free. */
   private goHome(p: Player): void {
+    if (p.commands) return;
     if (p.soldier !== null && this.soldiers[p.soldier].squad === p.home) return;
     if (this.freeIn(p.team, p.home).length === 0) return;
     this.release(p);
     this.assignFreeSoldier(p);
+  }
+
+  // -- Commanders ------------------------------------------------------------
+
+  /**
+   * Command the squad from above, with AI in all of its soldiers, or go back to being one of them. A squad has one
+   * commander at most. Other people in it keep their soldiers. Returns false when that isn't possible.
+   */
+  command(id: number, on: boolean): boolean {
+    const p = this.players.get(id);
+    if (!p) return false;
+    if (p.commands === on) return true;
+    if (on) {
+      const standing = this.soldiers.some((s) => this.inSquad(p, s) && s.life !== Life.Dead);
+      if (!this.commanders || !standing || this.commanderOf(p.team, p.squad)) return false;
+      if (p.soldier !== null) this.leaveBehind(this.soldiers[p.soldier], p, null);
+      this.release(p);
+      p.look = null;
+    }
+    p.commands = on;
+    p.queue = [];
+    if (!on) this.assignFreeSoldier(p, p.squad);
+    this.playersChanged = true;
+    return true;
+  }
+
+  /** What a commander looks at. It only decides how often they hear about what is there. */
+  setLook(id: number, { x, z }: { x: number; z: number }): void {
+    const p = this.players.get(id);
+    if (!p) return;
+    p.heardAt = this.tick;
+    p.look = { x, z };
+  }
+
+  private commanderOf(team: Team, squad: number | undefined, except?: Player): Player | undefined {
+    return [...this.players.values()].find((p) => p !== except && p.commands && p.team === team && p.squad === squad);
+  }
+
+  /** With nobody on the ground to follow, a commander's soldiers stay where they are. */
+  private stepCommanders(): void {
+    for (const p of this.players.values()) {
+      if (!p.commands) continue;
+      const squad = this.soldiers.filter((s) => this.inSquad(p, s));
+      if (squad.some((s) => s.controller !== NOBODY)) continue;
+      for (const s of squad) {
+        if (s.order.kind !== "follow") continue;
+        if (this.fleet.rideOf(s.id)) this.fleet.keepAboard(s, p.id);
+        else s.order = { ...followOrder(p.id), kind: "hold" };
+      }
+    }
   }
 
   /** One more squad for each side during a round, with the enemies that come with it. */
@@ -554,11 +622,12 @@ export class World {
   }
 
   playerList(): PlayerInfo[] {
-    return [...this.players.values()].map(({ id, next, home, tally }) => ({
+    return [...this.players.values()].map(({ id, next, home, tally, commands, squad }) => ({
       ...tally,
       id,
       next,
       squad: home,
+      commands: commands ? squad : null,
       votes: this.votes.get(id)?.size ?? 0,
     }));
   }
@@ -608,6 +677,8 @@ export class World {
     s.order = followOrder(p.id);
     p.soldier = s.id;
     p.squad = s.squad ?? 0;
+    if (p.commands) this.playersChanged = true;
+    p.commands = false;
     return true;
   }
 
@@ -621,7 +692,7 @@ export class World {
   }
 
   /** The soldier a player switches away from carries on with the order they had, or else stays put. */
-  private leaveBehind(s: Soldier, p: Player, next: Soldier): void {
+  private leaveBehind(s: Soldier, p: Player, next: Soldier | null): void {
     // Whoever goes down catches up with the squad once revived.
     if (s.life !== Life.Active) return;
     const ride = this.fleet.rideOf(s.id);
@@ -630,7 +701,7 @@ export class World {
     if (gun) s.order = { ...followOrder(p.id), kind: "man", on: gun.id };
     else if (ride) this.fleet.keepAboard(s, p.id);
     else s.order = { ...followOrder(p.id), kind: "hold" };
-    if (!ride || ride.vehicle.seats.includes(next.id)) return;
+    if (!ride || (next && ride.vehicle.seats.includes(next.id))) return;
     // Those who got in with the player wait in the vehicle too.
     for (const id of ride.vehicle.seats) {
       const mate = id === null || id === s.id ? null : this.soldiers[id];
@@ -905,8 +976,8 @@ export class World {
     p.soldier = null;
   }
 
-  private assignFreeSoldier(p: Player): void {
-    const own = this.freeIn(p.team, p.home);
+  private assignFreeSoldier(p: Player, squad = p.home): void {
+    const own = this.freeIn(p.team, squad);
     const free = own.length > 0 ? own : this.soldiers.filter((s) => s.team === p.team && s.life === Life.Active && s.controller === NOBODY);
     // Leave those with something to do to it.
     const next = free.find((s) => s.order.kind === "follow") ?? free[0];
@@ -1028,7 +1099,9 @@ export class World {
     }
     for (const p of this.players.values()) {
       p.soldier = null;
-      this.assignFreeSoldier(p);
+      p.squad = p.home;
+      if (p.commands && this.commanderOf(p.team, p.squad, p)) p.commands = false;
+      if (!p.commands) this.assignFreeSoldier(p);
     }
     this.dressEveryone();
     // The roster of the new round has everyone.
@@ -1275,9 +1348,10 @@ export class World {
 
     for (const p of this.players.values()) {
       // Whoever goes down stays with that soldier until they choose another or are brought back.
-      if (p.soldier === null) this.assignFreeSoldier(p);
+      if (p.soldier === null && !p.commands) this.assignFreeSoldier(p);
       this.stepPlayer(p);
     }
+    this.stepCommanders();
     this.stepPaths();
     for (const s of this.soldiers) {
       if (s.controller === NOBODY) this.stepAi(s);
@@ -1315,10 +1389,11 @@ export class World {
     if (this.mode === "coop") this.awareness.heard(by.team, at, reach);
   }
 
-  /** Footsteps and engines. AI squad mates tread as quietly as whoever leads them, so theirs don't count. */
+  /** Footsteps and engines. AI squad mates tread as quietly as whoever leads them, so theirs only count under a commander. */
   private stepNoise(): void {
     for (const s of this.soldiers) {
-      if ((this.tick + s.id) % NOISE_TICKS !== 0 || s.life !== Life.Active || s.controller === NOBODY) continue;
+      if ((this.tick + s.id) % NOISE_TICKS !== 0 || s.life !== Life.Active) continue;
+      if (s.controller === NOBODY && !(s.squad !== undefined && this.commanderOf(s.team, s.squad))) continue;
       const ride = this.fleet.rideOf(s.id);
       if (!ride) {
         const reach = distance2d(s.trod, s.body) > 0.05 ? footNoise(this.map, s.body) : 0;
@@ -1727,7 +1802,8 @@ export class World {
   }
 
   private count(s: Soldier, what: "kills" | "downs" | "revives"): void {
-    const p = this.players.get(s.controller);
+    // What the AI does under a commander is the commander's doing.
+    const p = this.players.get(s.controller) ?? (s.squad === undefined ? undefined : this.commanderOf(s.team, s.squad));
     if (!p) return;
     p.tally[what]++;
     this.scoresChanged = true;
@@ -1821,14 +1897,23 @@ export class World {
     p.feeds.vehicles.reset();
   }
 
-  /** Where a player's view is from: their soldier, or the teammate they watch without one. */
+  /** Where a player's view is from: their soldier, what they look at as a commander, or the teammate they watch without either. */
   viewpoint(playerId: number): Viewpoint {
     const p = this.players.get(playerId);
-    const mates = this.soldiers.filter((s) => s.team === p?.team && s.life !== Life.Dead);
+    const mates = this.soldiers.filter((s) => s.team === p?.team && (!p?.commands || s.squad === p.squad) && s.life !== Life.Dead);
     const s = p && p.soldier !== null ? this.soldiers[p.soldier] : (mates[0] ?? this.soldiers[0]);
     const { x, z, yaw, buttons } = s.body;
     const hosting = this.soldiers.some((o) => o.controller === NOBODY && o.life === Life.Active && this.hosts[o.team] === playerId);
+    if (p?.commands) return { ...this.lookOf(p, mates, { x, z }), yaw: 0, team: p.team, aiming: false, hosting };
     return { x, z, yaw, team: p?.team ?? null, aiming: has(buttons, Button.Aim) || this.arsenal.gunOf(s.id) !== null, hosting };
+  }
+
+  /** What a commander looks at, or the place closest to it that is still near their squad. */
+  private lookOf({ look }: Player, squad: Soldier[], usual: { x: number; z: number }): { x: number; z: number } {
+    if (!look || squad.length === 0) return usual;
+    const near = squad.map((s) => s.body).reduce((a, b) => (distance2d(b, look) < distance2d(a, look) ? b : a));
+    const share = Math.min(1, COMMAND_REACH / Math.max(0.01, distance2d(near, look)));
+    return { x: near.x + (look.x - near.x) * share, z: near.z + (look.z - near.z) * share };
   }
 
   /** Soldier and vehicle rows due for this player now, as JSON lists. Call it once per snapshot. */

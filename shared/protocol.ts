@@ -118,6 +118,8 @@ export interface PlayerInfo extends Tally {
   next: Team | null;
   /** The squad they chose. They fight with another while there is no room in it, or until it joins next round. */
   squad: number;
+  /** The squad they command from above, with AI in all of its soldiers, or null while they fight themselves. */
+  commands: number | null;
   /** How many others want this player removed. */
   votes: number;
 }
@@ -325,7 +327,7 @@ export interface LevelRef {
 }
 
 export type ServerMessage =
-  | { t: "welcome"; you: number; room: string; mode: Mode; size: MatchSize; difficulty: Difficulty; open: boolean; invite: string; tick: number; map: MapFile | LevelRef }
+  | { t: "welcome"; you: number; room: string; mode: Mode; size: MatchSize; difficulty: Difficulty; commanders: boolean; open: boolean; invite: string; tick: number; map: MapFile | LevelRef }
   /** Starts a round. The snapshot after it is complete. */
   | { t: "roster"; round: number; soldiers: RosterEntry[] }
   /** New people, who may take the places of some who are gone, or soldiers whose outfit changed. */
@@ -358,6 +360,10 @@ export type ClientMessage =
   | { t: "team"; team: Team }
   /** Join a squad, or lead one of your own with null. */
   | { t: "squad"; squad: number | null }
+  /** Command the squad from above, or go back to being one of its soldiers. */
+  | { t: "command"; on: boolean }
+  /** What a commander looks at. Sent all the time, because commanders have no inputs that show they are still there. */
+  | { t: "look"; x: number; z: number }
   /** What the player picked for their squad, packed. */
   | { t: "outfits"; outfits: Outfits }
   /** Vote to remove a player. */
@@ -493,6 +499,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return m.team === 0 || m.team === 1 ? { t: "team", team: m.team } : null;
     case "squad":
       return isRecipient(m.squad) ? { t: "squad", squad: m.squad } : null;
+    case "command":
+      return typeof m.on === "boolean" ? { t: "command", on: m.on } : null;
+    case "look":
+      return isPosition(m.x) && isPosition(m.z) ? { t: "look", x: m.x, z: m.z } : null;
     case "outfits": {
       const outfits = parseOutfits(m.outfits);
       return outfits ? { t: "outfits", outfits } : null;

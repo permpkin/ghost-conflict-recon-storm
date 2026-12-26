@@ -1,9 +1,9 @@
 import { WHITE } from "../shared/map-file";
-import { type BoxKind, type GameMap, hasLineOfSight, terrainHeight } from "../shared/map";
+import { type BoxKind, type GameMap, terrainHeight } from "../shared/map";
 import { distance2d, type Vec3 } from "../shared/math";
 import { MAX_STOPS, type RosterEntry } from "../shared/protocol";
 import type { Area } from "../shared/scenery";
-import { eyeHeight, Life } from "../shared/soldier";
+import { Life } from "../shared/soldier";
 import { VehicleStatus } from "../shared/fleet";
 import { headingOf } from "../shared/quat";
 import { find, make, makeButton } from "./dom";
@@ -26,9 +26,6 @@ const FILL: Partial<Record<BoxKind, string>> = {
 };
 /** How clearly things on other storeys are drawn. */
 const FADED = { open: 1, below: 0.45, above: 0.15 } as const;
-/** How far the squad spots enemies in clear air, and how often that is worked out, in seconds. */
-const SPOT_RANGE = 130;
-const SPOT_EVERY = 0.25;
 /** Pixels: size of a waypoint, how close a click counts, and how far the mouse moves before it drags. */
 const DOT = 8;
 /** Pixels: the dashes of a path, the gaps between them, and how far they drift in a second. */
@@ -82,8 +79,7 @@ export class Planner {
   private pointer: PointerEvent | null = null;
   private notice = { text: "", until: 0 };
   private states: readonly SoldierState[] = [];
-  private spotted: number[] = [];
-  private spotIn = 0;
+  private spotted: readonly number[] = [];
   private listed = "";
   private readonly root = find("plan");
   private readonly canvas = find<HTMLCanvasElement>("plan-map");
@@ -142,7 +138,6 @@ export class Planner {
     this.root.hidden = false;
     this.links.orders().showAll = true;
     this.boxes = null;
-    this.spotIn = 0;
     this.notice.until = 0;
     if (this.map.level && !this.floors) this.floors = new FloorPlan(this.map.level);
     this.storeys.hidden = !this.floors;
@@ -366,14 +361,15 @@ export class Planner {
 
   // -- Drawing -------------------------------------------------------------------
 
-  update(dt: number, states: readonly SoldierState[], cars: readonly CarState[], foes: readonly number[]): void {
+  /** `spotted` are the enemies that somebody on the squad has in view. Vehicles that nobody sees are left out of `cars`. */
+  update(states: readonly SoldierState[], cars: readonly (CarState | undefined)[], spotted: readonly number[]): void {
     this.states = states;
+    this.spotted = spotted;
     if (!this.open) return;
     const { canvas, g, window: view } = this;
     const [w, h] = [Math.round(canvas.clientWidth * devicePixelRatio), Math.round(canvas.clientHeight * devicePixelRatio)];
     if (w === 0 || h === 0) return;
     if (canvas.width !== w || canvas.height !== h) for (const c of [canvas, this.ground.canvas, this.things.canvas]) Object.assign(c, { width: w, height: h });
-    this.look(dt, foes);
     this.drawLand();
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.fillStyle = "#0b151c";
@@ -383,21 +379,6 @@ export class Planner {
     view.aim(g);
     this.drawPeople(cars);
     this.fillPanel();
-  }
-
-  /** Only enemies that somebody on the squad has in view are shown. */
-  private look(dt: number, foes: readonly number[]): void {
-    this.spotIn -= dt;
-    if (this.spotIn > 0) return;
-    this.spotIn = SPOT_EVERY;
-    const { map, states } = this;
-    const eyes = this.links.squad().flatMap(({ id }) => (states[id]?.life === Life.Active ? [states[id]] : []));
-    const height = (s: SoldierState, share: number) => ({ x: s.x, y: s.y + eyeHeight(s.stance) * share, z: s.z });
-    this.spotted = foes.filter((id) => {
-      const o = states[id];
-      if (!o || o.hidden || o.life !== Life.Active) return false;
-      return eyes.some((s) => distance2d(s, o) < SPOT_RANGE * map.sight && hasLineOfSight(map, height(s, 1), height(o, 0.8)));
-    });
   }
 
   private drawLand(): void {
@@ -456,7 +437,7 @@ export class Planner {
     g.globalAlpha = 1;
   }
 
-  private drawPeople(cars: readonly CarState[]): void {
+  private drawPeople(cars: readonly (CarState | undefined)[]): void {
     const { g, states, picked, window: { px } } = this;
     for (const c of cars) {
       if (!c || c.status === VehicleStatus.Gone) continue;

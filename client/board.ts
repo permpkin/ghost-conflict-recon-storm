@@ -6,6 +6,8 @@ import type { Connection } from "./net";
 export interface BoardLinks {
   net(): Connection | null;
   resume(): void;
+  /** Go from the ground to commanding from above, or back. */
+  toggleCommand(): void;
   leave(): void;
   /** Address that brings a friend into this match. */
   link(): string;
@@ -66,6 +68,7 @@ export class Board {
   private readonly squads = find("board-squads");
   private readonly side = find("board-side");
   private readonly actions = find("board-actions");
+  private readonly command = find("board-command");
   private readonly link = find<HTMLInputElement>("board-link");
   private readonly copy = find<HTMLButtonElement>("board-copy");
   private drawn = "";
@@ -74,6 +77,7 @@ export class Board {
   constructor(private readonly links: BoardLinks) {
     find("board-resume").addEventListener("click", links.resume);
     find("board-leave").addEventListener("click", links.leave);
+    this.command.addEventListener("click", links.toggleCommand);
     this.link.addEventListener("focus", () => this.link.select());
     this.copy.addEventListener("click", () => {
       navigator.clipboard.writeText(this.link.value).then(
@@ -131,6 +135,8 @@ export class Board {
       const you = players.findIndex((p) => p.id === net.you);
       this.table.replaceChildren(tallies(players, net.mode, you, free ? (i) => this.playerActions(net, players[i]) : undefined));
     }
+    this.command.hidden = !net.commanders;
+    this.command.textContent = net.commanded === null ? "Command my squad from above (O)" : "Fight as a soldier (O)";
     this.side.hidden = net.mode !== "versus" || !me;
     if (!me) return;
     this.drawSquads(net, players, me);
@@ -149,10 +155,10 @@ export class Board {
     const led = [...new Set([...side.map((p) => p.squad), now])].sort((a, b) => a - b);
     const rows = led.map((squad) => {
       const people = side.filter((p) => p.squad === squad);
-      const ai = SQUAD_SIZE - people.length;
-      const who = [...people.map((p) => p.name), ...(ai > 0 ? [`${ai} AI`] : [])].join(", ");
+      const ai = SQUAD_SIZE - people.filter((p) => p.commands === null).length;
+      const who = [...people.map((p) => (p.commands === null ? p.name : `${p.name} (commander)`)), ...(ai > 0 ? [`${ai} AI`] : [])].join(", ");
       const row = make("p", squad === me.squad ? "you" : "", make("span", "", make("strong", "", `Squad ${squad + 1}`), make("small", "", who)));
-      if (squad !== me.squad && ai > 0) row.append(makeButton(squad === now ? "Stay" : "Join", () => net.chooseSquad(squad)));
+      if (squad !== me.squad && people.length < SQUAD_SIZE) row.append(makeButton(squad === now ? "Stay" : "Join", () => net.chooseSquad(squad)));
       return row;
     });
     const last = make("p", "wide");
@@ -183,5 +189,6 @@ export class Board {
 /** Squad of the soldier we have right now. */
 function squadNow(net: Connection): number | undefined {
   const mine = net.latest?.me?.id;
+  if (net.commanded !== null) return net.commanded;
   return mine === undefined ? undefined : net.roster[mine]?.squad;
 }

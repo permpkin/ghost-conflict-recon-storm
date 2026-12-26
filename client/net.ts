@@ -44,6 +44,10 @@ export interface JoinOptions {
   ownSquad: boolean;
   /** What our squad carries and wears. */
   outfits: Outfits;
+  /** Let players command a squad from above, for whoever opens the match. */
+  commanders: boolean;
+  /** Start as the commander of our squad. */
+  command: boolean;
   invite: string;
 }
 
@@ -62,6 +66,8 @@ export class Connection extends MatchFeed {
   room = "";
   size: MatchSize = 4;
   difficulty: Difficulty = "normal";
+  /** Players may command a squad from above. */
+  commanders = true;
   /** Strangers can find this match in the public list. */
   open = false;
   /** Lets friends without an account join a public match. */
@@ -93,6 +99,8 @@ export class Connection extends MatchFeed {
     if (options.size !== null) url.searchParams.set("size", String(options.size));
     url.searchParams.set("outfits", packOutfits(options.outfits));
     if (options.ownSquad) url.searchParams.set("squad", "own");
+    if (!options.commanders) url.searchParams.set("commanders", "off");
+    if (options.command) url.searchParams.set("command", "1");
     if (options.team !== null) url.searchParams.set("team", String(options.team));
     this.socket = new WebSocket(url);
     this.socket.addEventListener("message", (e) => this.receive(JSON.parse(String(e.data)) as ServerMessage));
@@ -107,6 +115,11 @@ export class Connection extends MatchFeed {
   /** Sides whose AI this browser runs. */
   private get hosting(): Team[] {
     return ([0, 1] as const).filter((team) => this.latest?.hosts[team] === this.you);
+  }
+
+  /** The squad we command from above, or null while we fight ourselves. */
+  get commanded(): number | null {
+    return this.players.find((p) => p.id === this.you)?.commands ?? null;
   }
 
   get heard(): HeardRow[] {
@@ -168,6 +181,7 @@ export class Connection extends MatchFeed {
         this.mode = m.mode;
         this.size = m.size;
         this.difficulty = m.difficulty;
+        this.commanders = m.commanders;
         this.open = m.open;
         this.invite = m.invite;
         this.on.welcome();
@@ -209,7 +223,7 @@ export class Connection extends MatchFeed {
     // A hidden tab's timers slow down. Going quiet lets the server hand the AI to someone else.
     if (document.hidden && this.players.length > 1) return;
     const { s, orders, v, g, a, k } = this.latest;
-    const inputs = this.ai.think(AI_INTERVAL, this.roster, s, orders, v, g, this.hosting, a, k.guns);
+    const inputs = this.ai.think(AI_INTERVAL, this.roster, s, orders, v, g, this.hosting, a, k.guns, this.players);
     this.send({ t: "ai", i: inputs.map(packAi) });
   }
 
@@ -256,6 +270,16 @@ export class Connection extends MatchFeed {
 
   chooseSquad(squad: number | null): void {
     this.send({ t: "squad", squad });
+  }
+
+  /** Command our squad from above, or go back to being one of its soldiers. */
+  command(on: boolean): void {
+    this.send({ t: "command", on });
+  }
+
+  /** What we look at as a commander. */
+  lookAt(at: { x: number; z: number }): void {
+    this.send({ t: "look", x: round(at.x, 1), z: round(at.z, 1) });
   }
 
   chooseOutfits(outfits: Outfits): void {

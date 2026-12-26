@@ -13,6 +13,8 @@ export interface Actions {
   coverKey(): void;
   /** Bring up the planning map. */
   openMap(): void;
+  /** Command the squad from above. */
+  takeCommand(): void;
   /** Leave to see the mission again, when that is on offer. */
   watchReplay(): void;
 }
@@ -133,6 +135,9 @@ export class Controls {
         break;
       case "KeyM":
         this.actions.openMap();
+        break;
+      case "KeyO":
+        this.actions.takeCommand();
         break;
       case "KeyP":
         this.actions.watchReplay();

@@ -9,6 +9,19 @@
   </head>
   <body>
     <canvas id="view"></canvas>
+    <div id="command" hidden>
+      <div id="command-box" hidden></div>
+      <aside id="command-side" aria-label="Commander">
+        <h2>Commander</h2>
+        <dl>
+          <dt>Click, drag, 1–4</dt><dd>pick soldiers. Shift adds</dd>
+          <dt>Right-click</dt><dd>send them there. Shift adds a waypoint</dd>
+          <dt>Right-drag</dt><dd>send them there, to face where you let go</dd>
+          <dt>WASD, Q / E, wheel</dt><dd>move, turn and zoom the view</dd>
+        </dl>
+        <div id="command-tools"></div>
+      </aside>
+    </div>
     <div id="hud" hidden>
       <div id="death" role="status" hidden><b>You died</b><span id="death-hint"></span><small id="death-note"></small></div>
       <div id="reticle"><i></i><i></i><i></i><i></i><b></b></div>
@@ -74,6 +87,7 @@
       <div id="board-table"></div>
       <div id="board-actions">
         <div id="board-squads"></div>
+        <p class="row"><button type="button" id="board-command">Command my squad from above (O)</button></p>
         <p class="row"><button type="button" id="board-gear">Squad gear: weapons and looks</button></p>
         <p id="board-side"></p>
         <label>Invite link <span class="row"><input id="board-link" readonly /><button type="button" id="board-copy">Copy</button></span></label>
@@ -140,6 +154,7 @@
             <label class="pick"><input type="radio" name="team" value="1" /><span>Bravo</span></label>
           </fieldset>
           <label>Players, with AI in every free place <select id="size"></select></label>
+          <label class="pick"><input type="checkbox" id="commanders" checked /><span>Commanders, one per squad</span></label>
         </div>
         <div class="box">
           <h3>Squad</h3>
@@ -147,6 +162,7 @@
             <legend>Your place</legend>
             <label class="pick"><input type="radio" name="squad" value="" checked /><span>Join the others<small>Four to a squad</small></span></label>
             <label class="pick"><input type="radio" name="squad" value="own" /><span>Lead my own<small>With three AI</small></span></label>
+            <label class="pick"><input type="radio" name="squad" value="command" /><span>Command my own<small>From above, with four AI</small></span></label>
           </fieldset>
           <fieldset>
             <legend>Who can join</legend>
@@ -226,6 +242,7 @@
             <dt>Hold F</dt><dd>squad follow / hold</dd>
             <dt>B, wheel click</dt><dd>after sending them, watch where you point, or take the next seat (for one chosen teammate)</dd>
             <dt>M</dt><dd>planning map: send teammates along several waypoints, and change or remove them</dd>
+            <dt>O</dt><dd>command your squad from above, or go back to fighting: as the soldier you picked, if it is one</dd>
             <dt>Wheel</dt><dd>choose who gets orders</dd>
             <dt>Hold T</dt><dd>aim a grenade, release to throw</dd>
             <dt>G</dt><dd>revive, heal (medic), get in or out of a vehicle, open a supply crate, set up or man a gun. Behind an enemy who hasn't noticed, grab them. Then hold to choke them</dd>

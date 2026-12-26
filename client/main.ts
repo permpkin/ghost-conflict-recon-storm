@@ -48,6 +48,7 @@ import { cellBox, Scenery } from "../shared/scenery";
 import { ArsenalView, gunOfRow } from "./arsenal-view";
 import { Board } from "./board";
 import { Controls } from "./controls";
+import { COMMAND_FOV, Commander } from "./commander";
 import { COVER_COLOR, CoverMove } from "./cover-move";
 import { Effects } from "./effects";
 import { GlassShards } from "./glass";
@@ -85,6 +86,7 @@ import { chooseLines, chosenLines, describe, drawnRatio, RESOLUTIONS } from "./r
 import { buildScene, disposeScene, moveSun } from "./scene";
 import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
+import { Spotter } from "./spotter";
 import { StepEase } from "./step-ease";
 import { Sound } from "./sound";
 import { loadSounds } from "./sound-bank";
@@ -142,7 +144,7 @@ let squad = 0;
 /** Our squad: the soldiers we give orders to. It is that of the soldier we have, or last had. */
 function mySquad(): RosterEntry[] {
   const team = myTeam();
-  squad = (predictor.soldier === null ? undefined : roster(predictor.soldier)?.squad) ?? squad;
+  squad = net?.commanded ?? (predictor.soldier === null ? undefined : roster(predictor.soldier)?.squad) ?? squad;
   return (net?.roster ?? []).filter((r) => r.team === team && r.squad === squad);
 }
 
@@ -169,13 +171,56 @@ const controls = new Controls(canvas, {
   coverKey() {
     if (usesCover()) cover.press({ seq, ...controls.read() });
   },
-  openMap() {
-    if (!net?.latest) return;
-    controls.suspend();
-    planner.show(states);
-  },
+  openMap,
+  takeCommand: () => net?.command(true),
   watchReplay: () => void watchLast(),
 });
+
+function openMap(): void {
+  if (!net?.latest) return;
+  controls.suspend();
+  commander.letGo();
+  planner.show(states);
+}
+
+/** Back to steering, or to commanding, after something else had the mouse. */
+function resumePlay(): void {
+  commander.paused = false;
+  if (commander.open) return;
+  controls.enabled = true;
+  controls.capture();
+}
+
+/** Which enemies the squad has in view, for the planning map and for commanders. */
+const spotter = new Spotter();
+const isFoe = (id: number): boolean => roster(id)?.team !== myTeam();
+/** An enemy the commander isn't shown, because nobody on the squad sees them. */
+const isUnseen = (id: number): boolean => commander.open && isFoe(id) && !spotter.has(id);
+
+const commander = new Commander(camera, {
+  orders: () => orders,
+  paths: () => paths,
+  squad: () => mySquad(),
+  name: (id) => label(id),
+  isAi: (id) => net?.latest?.s[id]?.[10] === 0,
+  look: (at) => net?.lookAt(at),
+  openMap,
+  leave: (as) => (as === null ? net?.command(false) : net?.switchTo(as)),
+  busy: () => planner.open || gear.open,
+});
+
+/** The server decides who commands. Follow what it says. */
+function followCommand(): void {
+  const commands = net !== null && net.latest !== null && net.commanded !== null;
+  if (commands === commander.open) return;
+  if (commands) {
+    controls.suspend();
+    commander.show(controls.yaw);
+    return;
+  }
+  commander.close();
+  if (!planner.open && !gear.open) resumePlay();
+}
 
 /** The planning map. The match goes on while it is open, and our soldier stands still. */
 const planner = new Planner({
@@ -186,9 +231,7 @@ const planner = new Planner({
   name: (id) => label(id),
   isAi: (id) => net?.latest?.s[id]?.[10] === 0,
   closed(resume) {
-    if (!resume) return;
-    controls.enabled = true;
-    controls.capture();
+    if (resume) resumePlay();
   },
 });
 
@@ -287,6 +330,7 @@ let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gore
 );
 
 planner.opened(map);
+commander.opened(map, scene);
 
 /** Where the picture of the map behind the menu is taken from. */
 let vantage = findVantage(map);
@@ -301,6 +345,7 @@ async function openLevel(id: string, edit?: LevelEdit, stamp?: number): Promise<
 }
 
 function changeMap(next: GameMap, files?: LevelFiles): void {
+  commander.close();
   clearViews();
   orders.reset();
   paths.dispose();
@@ -309,6 +354,7 @@ function changeMap(next: GameMap, files?: LevelFiles): void {
   disposeScene(scene);
   ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gore, foley, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next, files));
   planner.opened(map);
+  commander.opened(map, scene);
   vantage = findVantage(map);
   pictured = false;
 }
@@ -355,6 +401,7 @@ function onRoster(soldiers: RosterEntry[]): void {
   views = soldiers.map((r) => new SoldierView(r, map, sceneryView.physics, shown()?.mode === "versus"));
   scene.add(...views.map((v) => v.group));
   foley.reset();
+  spotter.reset();
   predictor.reconcile(null);
   orders.reset();
 }
@@ -409,6 +456,7 @@ function onEvents(events: GameEvent[]): void {
       case "shot": {
         const view = views[e.id];
         const mine = e.id === predictor.soldier;
+        if (isUnseen(e.id)) break;
         if (e.mounted) arsenal.fired(e.id, shown()!.latest!.k);
         const from = view?.group.visible && !e.mounted ? view.muzzleWorld() : new THREE.Vector3(...e.from);
         const to = new THREE.Vector3(...e.to);
@@ -428,6 +476,10 @@ function onEvents(events: GameEvent[]): void {
       }
       case "launch": {
         if (e.id === predictor.soldier) meter.sinceShot = 0;
+        if (isUnseen(e.id)) {
+          arsenal.launch(e.from, e.v);
+          break;
+        }
         const from = new THREE.Vector3(e.from.x, e.from.y, e.from.z);
         if (e.id !== predictor.soldier) playShot(e.id, from, true);
         arsenal.fired(e.id, shown()!.latest!.k);
@@ -527,7 +579,9 @@ function heardBreaking(what: "tyre" | "glass", at: THREE.Vector3): void {
 
 const gunOf = (id: number) => gunIn(outfitOf(id), slotOf(states[id]?.buttons ?? 0));
 /** Enemies in co-op and waves, who look and sound different from players. */
-const isHostile = (id: number) => roster(id)?.team === 1 && shown()?.mode !== "versus";
+function isHostile(id: number): boolean {
+  return roster(id)?.team === 1 && shown()?.mode !== "versus";
+}
 function heldBy(id: number): GunId {
   const { primary, secondary } = outfitOf(id);
   return slotOf(states[id]?.buttons ?? 0) === 1 ? secondary : primary;
@@ -729,10 +783,11 @@ function frame(now: number): void {
     else if (!pictured) drawPicture();
     return;
   }
+  followCommand();
   owed = Math.min(owed + dt, DT * 6);
   while (owed >= DT) {
     owed -= DT;
-    tick();
+    if (!commander.open) tick();
   }
 
   const own = isDown() ? null : predictor.view(owed / DT, dt);
@@ -766,6 +821,10 @@ function frame(now: number): void {
       diveTime: own.diveTime,
     };
   }
+  const foes = net.phase === "playing" ? net.roster.filter((r) => r.team !== myTeam()).map((r) => r.id) : [];
+  const fromAbove = commander.open || planner.open;
+  if (fromAbove) spotter.update(dt, map, mySquad().map((r) => r.id), foes, states);
+  if (commander.open) for (const id of foes) if (states[id]?.life === Life.Active && !spotter.has(id)) states[id] = { ...states[id], hidden: true };
   placePrisoners(own);
   drawCars(dt);
   const ride = own && currentRide(mine ?? undefined);
@@ -782,7 +841,10 @@ function frame(now: number): void {
   const post = alive ? predictor.post : null;
   const impact = arsenal.target(post?.gun ?? null, controls.yaw, controls.pitch);
   arsenal.plan(alive && !post && !ride ? plannedSpot(own, mine) : null);
-  if (post && impact) {
+  if (commander.open) {
+    commander.place(dt, states);
+    cam.fov = COMMAND_FOV;
+  } else if (post && impact) {
     placeMortarCamera(post.gun, impact, dt);
   } else if (alive && car && ride.seat === 0) {
     placeChaseCamera(car, dt);
@@ -803,7 +865,8 @@ function frame(now: number): void {
     camera.rotation.z += Math.sin(now / 31) * effects.shake * 0.035;
     camera.updateMatrixWorld();
   }
-  const focus = alive ? own : camera.position;
+  const focus = alive ? own : commander.open ? commander.centreOfView : camera.position;
+  seeFrom(commander.height);
   moveSun(sun, focus.x, focus.y, focus.z);
   const throwing = alive && own.windup > 0 ? overCover(map, { ...own, yaw: controls.yaw, pitch: controls.pitch }, predictor.covers) : null;
   const thrown = net?.grenades() ?? [];
@@ -822,11 +885,23 @@ function frame(now: number): void {
   orders.update(camera, alive ? sightLine(own) : null, states, cars);
   if (own && mine !== null && cover.run) paths.draw("me", own, [cover.run.spot], { color: cover.run.cover ? COVER_COLOR : mateColor(mine), route: cover.run.path });
   paths.end();
-  planner.update(dt, states, cars, net?.phase === "playing" ? net.roster.filter((r) => r.team !== myTeam()).map((r) => r.id) : []);
+  if (commander.open) commander.mark(spotter.spotted);
+  if (planner.open) planner.update(states, cars.map((c) => (spotter.misses(c, isFoe) ? undefined : c)), spotter.spotted);
   signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states);
   hideFarAway();
-  if (gear.open) gear.draw(renderer, dt);
-  else renderer.render(scene, camera);
+  if (commander.open) cars.forEach((c, i) => carViews[i] && (carViews[i].group.visible &&= !spotter.misses(c, isFoe)));
+  if (gear.open) return gear.draw(renderer, dt);
+  renderer.clippingPlanes = commander.cuts;
+  renderer.render(scene, camera);
+  renderer.clippingPlanes = [];
+}
+
+/** Move the fog away by as much as the camera is further off than usual, or back with 0. */
+function seeFrom(height: number): void {
+  const fog = scene.fog as THREE.Fog;
+  fog.near += height - zones.extra;
+  fog.far += height - zones.extra;
+  zones.extra = height;
 }
 
 function drawCars(dt: number): void {
@@ -964,12 +1039,12 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   const heard = own ? net.heard.map(([turn, d]) => heardSpot(own, turn, d)) : [];
   hud.drawThreat(own && { ...own, yaw: controls.yaw }, [...foes, ...heard]);
   hud.setStatus(waveLine() ?? `Enemies left: ${enemies}`, scoreLine(), `Room ${net.room}, ${net.players.length} online`);
-  hud.setBanner(phase !== "playing" ? roundBanner(team) : own ? waveBanner() : "");
+  hud.setBanner(phase !== "playing" ? roundBanner(team) : own || commander.open ? waveBanner() : "");
   hud.setDeath(phase === "playing" && isDown() ? deathNotes() : null);
   hud.offerReplay(replayOffered());
-  board.update({ free: !controls.captured && !planner.open && !gear.open, held: controls.scoreboard });
+  board.update({ free: commander.open ? commander.paused : !controls.captured && !planner.open && !gear.open, held: controls.scoreboard || commander.scoreboard });
   const danger = own && thrown.some(([, x, , z]) => Math.hypot(x - own.x, z - own.z) < GRENADE_BLAST.radius + 1);
-  hud.setPrompt(danger ? "Grenade!" : promptFor(own, mine));
+  hud.setPrompt(commander.open ? commander.prompt : danger ? "Grenade!" : promptFor(own, mine));
 }
 
 function mountedPanel(own: Body) {
@@ -1249,6 +1324,8 @@ document.getElementById("replay-offer")!.addEventListener("click", () => void wa
 function showMenu(message: string): void {
   sound.hush();
   planner.close(false);
+  commander.close();
+  seeFrom(0);
   gear.close();
   menu.hidden = false;
   hud.show(false);
@@ -1264,6 +1341,7 @@ function showMenu(message: string): void {
 function inviteLink(connection: Connection, map: string): string {
   const query = new URLSearchParams({ room: connection.room, mode: connection.mode, size: String(connection.size) });
   if (connection.mode !== "versus") query.set("difficulty", connection.difficulty);
+  if (!connection.commanders) query.set("commanders", "off");
   if (map) query.set("map", map);
   if (connection.open) query.set("invite", connection.invite);
   return `${location.origin}/?${query}`;
@@ -1338,7 +1416,11 @@ function leaveMatch(message: string): void {
 
 const board = new Board({
   net: () => net,
-  resume: () => controls.capture(),
+  resume: resumePlay,
+  toggleCommand() {
+    commander.paused = false;
+    net?.command(!commander.open);
+  },
   leave: () => leaveMatch(""),
   link: () => shareLink,
 });
@@ -1359,8 +1441,7 @@ const gear: Gear = new Gear({
     }
     if (changed) net.chooseOutfits(outfits);
     hud.show(true);
-    controls.enabled = true;
-    controls.capture();
+    resumePlay();
   },
 });
 function openGear(): void {
@@ -1374,7 +1455,7 @@ for (const id of ["open-gear", "board-gear"]) document.getElementById(id)!.addEv
 
 const menuPanel = new Menu({
   notice: (text) => (notice.textContent = text),
-  joinListed: ({ room, mode, difficulty }) => join({ room, mode, difficulty, size: null, map: "", visit: "listed", ownSquad: chosen().ownSquad }),
+  joinListed: ({ room, mode, difficulty }) => join({ room, mode, difficulty, size: null, map: "", visit: "listed", ownSquad: chosen().ownSquad, command: chosen().command, commanders: true }),
   openReplays: () => replayList.refresh(),
   openPublic: () => join({ ...chosen(), room: randomRoom(), visit: "public" }),
 });
@@ -1390,7 +1471,9 @@ function chosen(): Omit<JoinOptions, "room" | "name" | "invite" | "outfits"> {
     difficulty: difficultyOf(difficultyField.value),
     map: mapField.value,
     visit: data.get("visit") === "public" ? "public" : "private",
-    ownSquad: data.get("squad") === "own",
+    ownSquad: data.get("squad") !== "",
+    command: data.get("squad") === "command",
+    commanders: commandersField.checked,
     team: mode === "versus" && team ? (Number(team) as Team) : null,
   };
 }
@@ -1403,6 +1486,9 @@ if (linkedRoom !== null) {
 nameField.value = localStorage.getItem("name") ?? "";
 const linkedMode = MODES.find((m) => m === query.get("mode"));
 if (linkedMode) menu.querySelector<HTMLInputElement>(`[name="mode"][value="${linkedMode}"]`)!.checked = true;
+
+const commandersField = document.querySelector<HTMLInputElement>("#commanders")!;
+commandersField.checked = query.get("commanders") !== "off";
 
 const goreField = document.querySelector<HTMLInputElement>("#gore")!;
 goreField.checked = goreIsOn();
@@ -1545,7 +1631,7 @@ if (import.meta.env.DEV) {
       get scenery() { return scenery; },
       get sceneryView() { return sceneryView; },
       get gore() { return gore; },
-      onEvents,
+      onEvents, commander, spotter,
       controls, renderer, camera,
     },
   });
