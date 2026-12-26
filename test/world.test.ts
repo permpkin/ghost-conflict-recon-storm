@@ -5,7 +5,7 @@ import { AiDirector } from "../shared/ai";
 import { applyImpact, stepImpact } from "../shared/impact";
 import { terrainHeight } from "../shared/map";
 import { createDesertMap } from "../shared/maps";
-import { aimAngles, seededRandom } from "../shared/math";
+import { aimAngles, aimDirection, seededRandom } from "../shared/math";
 import { NavGrid } from "../shared/nav";
 import { type GameEvent, MAX_ROUNDS, packInput, parseClientMessage, ROUND_SECONDS } from "../shared/protocol";
 import {
@@ -142,12 +142,76 @@ describe("hit reactions", () => {
 
   it("only staggers from one rifle round, but quick follow-ups put a soldier down", () => {
     const b = createBody(STANDARD.assault, 0, 0, 0, 0);
-    const shoot = () => applyImpact(b, "legs", { at: { x: 0, y: 0.5, z: -0.2 }, dir: bullet, force: 1 }, 0.07);
+    const shoot = () => applyImpact(b, "body", { at: { x: 0, y: 1.3, z: -0.2 }, dir: bullet, force: 1 }, 0.07);
     shoot();
     expect(b.knock).toBe(0);
     expect(b.stagger).toBeGreaterThan(0);
     shoot();
     expect(b.knock).toBeGreaterThan(0);
+  });
+});
+
+describe("powerful hits", () => {
+  const shot = (zone: "body" | "legs", force: number, more: Partial<ReturnType<typeof createBody>> = {}) => {
+    const b = Object.assign(createBody(STANDARD.assault, 0, 0, 0, 0), more);
+    applyImpact(b, zone, { at: { x: 0, y: zone === "legs" ? 0.4 : 1.3, z: -0.2 }, dir: { x: 0, y: 0, z: 1 }, force }, 0.07);
+    return b;
+  };
+
+  it("take the legs from under anyone who isn't lying down", () => {
+    for (const force of [0.5, 1, 2.8]) expect(shot("legs", force).knock).toBeGreaterThan(0);
+    expect(shot("legs", 1, { stance: Stance.Prone }).knock).toBe(0);
+    // Toward the shooter from a standstill, and on ahead at a run.
+    expect(aimDirection(shot("legs", 1).fall, 0).z).toBeCloseTo(-1);
+    expect(aimDirection(shot("legs", 1, { vx: 5 }).fall, 0).x).toBeCloseTo(1);
+  });
+
+  it("throw people back from the chest, but never without limit", () => {
+    expect(shot("body", 1).vz).toBeGreaterThan(2);
+    expect(shot("body", 2.8).vz).toBeGreaterThan(5);
+    expect(shot("body", 1, { vz: 7.5 }).vz).toBeLessThanOrEqual(8);
+  });
+
+  /** Sniper shots at a standing soldier's shins, each in a match of its own. */
+  const shins = (mode: "coop" | "versus") => {
+    const ends = { torn: 0, killed: 0, downed: 0, shots: 0 };
+    for (let seed = 0; seed < 60; seed++) {
+      const w = new World(mode, seededRandom(seed), map);
+      w.addPlayer(1, "A");
+      const { me, foe } = duel(w, 12);
+      if (me.team === foe.team) continue;
+      me.outfit = STANDARD.sniper;
+      me.body = Object.assign(createBody(STANDARD.sniper, 0, 0, 64, 0), { y: me.body.y });
+      for (const s of w.soldiers) if (s !== me && s !== foe) s.life = Life.Dead;
+      const low = { ...foe, body: { ...foe.body, y: foe.body.y - 0.75 } };
+      for (let i = 1; i < 45; i++) {
+        w.queueInput(1, still(i, { ...aimAt(w, me, low), buttons: Button.Aim | (i > 40 ? Button.Fire : 0) }), w.tick);
+        w.step();
+        const hit = w.takeEvents().find((e) => e.k === "hit" && e.id === foe.id);
+        if (hit?.k !== "hit") continue;
+        expect(hit.zone).toBe("legs");
+        ends.shots++;
+        if (hit.torn) ends.torn++;
+        if (foe.life === Life.Dead) ends.killed++;
+        if (foe.life === Life.Downed) ends.downed++;
+        break;
+      }
+    }
+    return ends;
+  };
+
+  it("take off a leg with about half of a sniper rifle's hits, which kills", () => {
+    const { torn, killed, shots } = shins("coop");
+    expect(shots).toBeGreaterThan(50);
+    expect(torn / shots).toBeGreaterThan(0.33);
+    expect(torn / shots).toBeLessThan(0.67);
+    expect(killed).toBe(torn);
+  });
+
+  it("leave those who can be revived whole, and hurt no more than before", () => {
+    const { torn, downed, shots } = shins("versus");
+    expect(shots).toBeGreaterThan(20);
+    expect([torn, downed]).toEqual([0, 0]);
   });
 });
 

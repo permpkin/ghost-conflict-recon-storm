@@ -22,13 +22,11 @@ const MAIM = 0.35;
 
 export const isBurst = (toll: Toll): boolean => toll.off.includes("belly");
 
-/** What a shot that killed someone tears off. `random` has to come from the hit, so that everyone sees the same. */
-export function tollOfShot(part: PartName, force: number, random: () => number): Toll {
-  if (part === "head") return { off: [], gone: random() < (force - 0.5) / 1.2 ? ["head"] : [] };
-  const at = part === "footR" ? "shinR" : part === "footL" ? "shinL" : part;
-  const limb = LIMBS.find((n) => n === at);
-  return { off: limb && random() < (force - 0.45) * 0.7 ? [limb] : [], gone: [] };
-}
+/** What a deadly shot to the head does. `random` has to come from the hit, so that everyone sees the same. */
+export const tollOfHeadshot = (force: number, random: () => number): Toll => ({ off: [], gone: random() < (force - 0.5) / 1.2 ? ["head"] : [] });
+
+/** The server said that a limb came off. This is the part of it that was hit. */
+export const tollOfLimb = (part: PartName): Toll => ({ off: LIMBS.filter((n) => n === part), gone: [] });
 
 /** What an explosion tears off, by how hard it hit. */
 export function tollOfBlast(force: number, random: () => number): Toll {

@@ -369,6 +369,17 @@ function measure({ geometry, bones: list }: OriginalSoldier, gear: THREE.BufferG
   return found;
 }
 
+/** A place on the drawn skin, in the world. */
+export interface Skin {
+  at: THREE.Vector3;
+  normal: THREE.Vector3;
+  bone: THREE.Object3D;
+}
+
+/** Bodies are never further than this from their middle, however they lie. For ray tests only. */
+const REACH = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 6);
+const ray = new THREE.Raycaster();
+
 export interface Rig {
   mesh: THREE.SkinnedMesh;
   /** The back of an original body, or null for our own, whose packs are known. */
@@ -380,6 +391,9 @@ export interface Rig {
   tear(off: readonly Tear[], gone: readonly Tear[]): void;
   /** Whole again. */
   mend(): void;
+  /** Where a ray enters the body or what is worn over it. */
+  skinAlong(from: THREE.Vector3, dir: THREE.Vector3): Skin | null;
+  isGone(bone: THREE.Object3D): boolean;
 }
 
 function placeholder(kit: Kit): THREE.SkinnedMesh {
@@ -497,6 +511,8 @@ export function createRig(kit: Kit): Rig {
   const whole = mesh.geometry;
   const skins = mesh.material as THREE.Material[];
   const stumps: THREE.Mesh[] = [];
+  /** Bones whose piece is gone. */
+  let missing: ReadonlySet<BoneName> = new Set();
   const mend = () => {
     if (mesh.geometry !== whole) mesh.geometry.dispose();
     mesh.geometry = whole;
@@ -506,10 +522,28 @@ export function createRig(kit: Kit): Rig {
       w.mesh.geometry = w.whole;
     }
     for (const s of stumps.splice(0)) s.removeFromParent();
+    missing = new Set();
   };
+  // Else it would be measured once, in whichever pose comes first.
+  for (const m of [mesh, ...worn.map((w) => w.mesh)]) m.boundingSphere = REACH.clone();
   const inverse = new THREE.Quaternion();
   return {
     mesh,
+    skinAlong(from, dir) {
+      ray.set(from, dir);
+      ray.far = 1.2;
+      const [hit] = ray.intersectObjects([mesh, ...worn.map((w) => w.mesh)], false);
+      if (!hit?.face) return null;
+      const skin = hit.object as THREE.SkinnedMesh;
+      const { a, b, c } = hit.face;
+      const [p, q, r] = [a, b, c].map((v) => skin.getVertexPosition(v, new THREE.Vector3()).applyMatrix4(skin.matrixWorld));
+      const normal = q.sub(p).cross(r.sub(p)).normalize();
+      if (normal.dot(dir) > 0) normal.negate();
+      const { skinIndex, skinWeight } = skin.geometry.attributes;
+      const k = [0, 1, 2, 3].reduce((most, i) => (skinWeight.getComponent(a, i) > skinWeight.getComponent(a, most) ? i : most), 0);
+      return { at: hit.point, normal, bone: skin.skeleton.bones[skinIndex.getComponent(a, k)] };
+    },
+    isGone: (bone) => missing.has(bone.name as BoneName),
     back: hangs && (kit.radio ? { z: 0.36 + AHEAD, tilt: 0 } : hangs.back),
     holster: hangs?.holster ?? (kit.side === "hostile" ? 0.195 : 0.24),
     mend,
@@ -522,6 +556,7 @@ export function createRig(kit: Kit): Rig {
       // Pieces go by the number of the bone they start with, and the hips are the first.
       const pieceOf = (n: BoneName | null) => BONE_NAMES.indexOf((n && top(n)) ?? "hips");
       const { bones: carriers, boneInverses } = mesh.skeleton;
+      missing = new Set(BONE_NAMES.filter((n) => lost(top(n))));
       const lostPieces = new Set(gone.map((n) => pieceOf(n)));
       const { geometry, cuts } = tearGeometry(
         whole,

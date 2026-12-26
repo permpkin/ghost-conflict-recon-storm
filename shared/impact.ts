@@ -12,7 +12,24 @@ const MAX_TWIST = 1.2;
 const MAX_TILT = 0.5;
 /** How fast poise returns, per second. */
 const RECOVERY = 0.6;
-const BALANCE_COST: Record<HitZone, number> = { head: 0.45, body: 0.4, legs: 0.6 };
+const BALANCE_COST: Record<Exclude<HitZone, "legs">, number> = { head: 0.45, body: 0.55 };
+/** Nobody is thrown faster than this, however many bullets hit them. In metres per second. */
+const TOP_SPEED = 8;
+
+/** Speed that a hit gives the whole body. A rifle round to the chest gives 2.5 m/s, one from a sniper rifle 5.3. */
+export const shoveSpeed = (zone: HitZone, force: number): number =>
+  zone === "body" ? 9 * (1 - Math.exp(-0.32 * force)) : 0.9 * force;
+
+/** Sideways distance from the spine, as the shooter sees it, past which a hit takes the shoulder or arm. In metres. */
+const SHOULDER = 0.14;
+export type Limb = "arm" | "leg";
+export const limbOf = (zone: HitZone, aside: number): Limb | null =>
+  zone === "legs" ? "leg" : zone === "body" && aside > SHOULDER ? "arm" : null;
+
+/** Chance that a hit on a limb takes it off: 1 in 2 for a sniper rifle, less for anything weaker. */
+export const tearChance = (force: number): number => clamp((force - 0.45) * 0.7, 0, 0.5);
+/** From this force on, a torn limb kills. Weaker rounds only tear one off when they kill anyway. */
+export const TEARS_ALONE = 1.5;
 
 export const isKnockedDown = (b: { knock: number }) => b.knock > 0;
 
@@ -57,8 +74,14 @@ export function applyImpact(b: Body, zone: HitZone, { at: point, dir, force }: P
   b.tiltSpeed += -facing * 2.1 * force * (zone === "head" ? 1.4 : low);
   b.spread = Math.min(maxSpread, Math.max(b.spread, 0.03 * force));
 
-  b.vx += fx * 0.9 * force;
-  b.vz += fz * 0.9 * force;
+  const running = Math.hypot(b.vx, b.vz) > 2 ? { x: b.vx, z: b.vz } : null;
+  // Lying down there is little to push against.
+  const shove = shoveSpeed(zone, force) * (b.stance === Stance.Prone && b.dive === Dive.None ? 0.3 : 1);
+  b.vx += fx * shove;
+  b.vz += fz * shove;
+  const over = Math.max(1, Math.hypot(b.vx, b.vz) / TOP_SPEED);
+  b.vx /= over;
+  b.vz /= over;
   b.stagger = Math.max(b.stagger, Math.min(0.9, 0.3 + force * 0.2));
 
   if (isKnockedDown(b)) {
@@ -66,6 +89,11 @@ export function applyImpact(b: Body, zone: HitZone, { at: point, dir, force }: P
     return;
   }
   if (b.stance === Stance.Prone && b.dive === Dive.None) return;
+  if (zone === "legs") {
+    // The legs go from under them: runners pitch on ahead, others fall toward where the shot came from.
+    knockDown(b, running?.x ?? -fx, running?.z ?? -fz);
+    return;
+  }
   b.poise -= force * BALANCE_COST[zone] * (b.stance === Stance.Crouch ? 0.7 : 1);
   if (b.poise > 0) return;
   knockDown(b, fx, fz);

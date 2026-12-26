@@ -5,7 +5,7 @@ import { Dive } from "./dive";
 import { Fleet } from "./fleet";
 import { type Grenade, GRENADE_BLAST, stepGrenade, throwGrenade } from "./grenade";
 import { Holds, HOLD, isBehind, type Pair } from "./hold";
-import { applyImpact, isKnockedDown, type Push, RISE_TIME } from "./impact";
+import { applyImpact, isKnockedDown, type Limb, limbOf, type Push, RISE_TIME, tearChance, TEARS_ALONE } from "./impact";
 import { Feed, MAX_LAG, type Subject, type Viewpoint } from "./interest";
 import {
   type Box,
@@ -1620,7 +1620,9 @@ export class World {
     this.breakGlass(muzzle, end, s);
     if (hit.soldier) {
       const push = { at: end, dir, force: weapon.impact };
-      this.damage(hit.soldier, weapon.damage * ZONE_DAMAGE[hit.zone], hit.zone, s, push);
+      const limb = limbOf(hit.zone, hit.aside);
+      const torn = limb && this.random() < tearChance(weapon.impact) ? limb : null;
+      this.damage(hit.soldier, weapon.damage * ZONE_DAMAGE[hit.zone], hit.zone, s, push, torn);
     } else if (hit.gun) {
       this.arsenal.hurt(hit.gun, weapon.damage * 0.5);
     } else if (hit.vehicle) {
@@ -1737,6 +1739,7 @@ export class World {
     if (armour) t = armour.t;
     let soldier: Soldier | null = null;
     let zone: HitZone = "body";
+    let aside = 0;
     const own = this.holds.byHolder(shooter.id)?.prisoner;
     for (const other of this.soldiers) {
       // Bullets pass teammates, but not one who is held up as a shield. Holders shoot past their own.
@@ -1746,10 +1749,10 @@ export class World {
       if (hit && hit.t < t && !this.fleet.isShut(other.id)) {
         t = hit.t;
         soldier = other;
-        zone = hit.zone;
+        ({ zone, aside } = hit);
       }
     }
-    return { t, world, soldier, zone, gun: soldier ? null : (armour?.gun ?? null), vehicle: soldier || armour ? null : metal };
+    return { t, world, soldier, zone, aside, gun: soldier ? null : (armour?.gun ?? null), vehicle: soldier || armour ? null : metal };
   }
 
   private scatter(d: Vec3, spread: number): Vec3 {
@@ -1767,9 +1770,11 @@ export class World {
     });
   }
 
-  private damage(s: Soldier, amount: number, zone: HitZone, by: Soldier, push: Push): void {
+  private damage(s: Soldier, amount: number, zone: HitZone, by: Soldier, push: Push, limb: Limb | null = null): void {
     if (this.phase !== "playing") return;
-    const dmg = Math.round(amount);
+    // Those who can be revived keep their limbs, and are hurt no more than by any other hit there.
+    const tears = limb !== null && s.zone !== undefined;
+    const dmg = Math.max(Math.round(amount), tears && push.force >= TEARS_ALONE ? s.hp : 0);
     const { at, dir, force } = push;
     s.hp = Math.max(0, s.hp - dmg);
     this.events.push({
@@ -1781,8 +1786,10 @@ export class World {
       at: [round(at.x, 2), round(at.y, 2), round(at.z, 2)],
       dir: [round(dir.x, 2), round(dir.y, 2), round(dir.z, 2)],
       force: round(force, 2),
+      ...(tears && s.hp === 0 && { torn: limb }),
     });
-    applyImpact(s.body, zone, push, gunIn(s.outfit, s.body.slot).maxSpread);
+    // In a seat there is nowhere to fall.
+    applyImpact(s.body, zone === "legs" && this.fleet.rideOf(s.id) ? "body" : zone, push, gunIn(s.outfit, s.body.slot).maxSpread);
     if (s.hp > 0) return;
     this.fall(s, by, zone);
   }

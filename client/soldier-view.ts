@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { Dive, DIVE_TIME, type DiveKind, type DivePose, divePose, VAULT_CLIMB } from "../shared/dive";
 import { HOLD } from "../shared/hold";
 import { type GameMap, standingHeight } from "../shared/map";
-import { RISE_TIME } from "../shared/impact";
+import { type Limb, RISE_TIME } from "../shared/impact";
 import { aimDirection, angleDelta, damp } from "../shared/math";
 import type { KitKind } from "../shared/kits";
 import type { RosterEntry } from "../shared/protocol";
@@ -14,7 +14,7 @@ import type { PartName } from "./skeleton";
 import { type Mood, Ragdoll, type Wound } from "./ragdoll";
 import { Frame, motions } from "./motion";
 import type { GaitName } from "./motion-list";
-import { ARM, type Back, boneOffset, type BoneName, CLOTH, createPose, createRig, createWeapon, type GunModel, HAND_IN_HAND, HAND_ON_GUN, type Joint, LEG, parentBone, type Pose, type Rig } from "./rig";
+import { ARM, type Back, boneOffset, type BoneName, CLOTH, createPose, createRig, createWeapon, type GunModel, HAND_IN_HAND, HAND_ON_GUN, type Joint, LEG, parentBone, type Pose, type Rig, type Skin } from "./rig";
 import { StepEase } from "./step-ease";
 import type { Tear, Toll } from "./wounds";
 import { STEERING_WHEEL } from "./vehicle-models";
@@ -93,6 +93,8 @@ const BALL = new THREE.Vector3(0, -LEG.ankle, -0.13);
 const NEAREST_GRIP = -0.14;
 
 const X = new THREE.Vector3(1, 0, 0);
+/** Joints to aim at when a shot passed just beside the drawn body. */
+const WOUNDABLE = ["head", "chest", "belly", "hips", "armR", "armL", "foreR", "foreL", "shinR", "shinL", "footR", "footL"] as const;
 const Y = new THREE.Vector3(0, 1, 0);
 /** Barrel up and a little to the left, with the side of the gun against the back. */
 const SLUNG = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0.38, "ZXY")).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.PI / 2));
@@ -241,8 +243,32 @@ export class SoldierView {
     this.ragdoll.blast(at, radius);
   }
 
-  partAt(zone: Wound["zone"], at: THREE.Vector3): PartName {
+  partAt(zone: Wound["zone"] | Limb, at: THREE.Vector3): PartName {
     return this.ragdoll.partAt(zone, at);
+  }
+
+  /** Where a shot at `at` goes through the drawn skin, and the bone under that. Everything in the world. */
+  skinAt(at: THREE.Vector3, dir: THREE.Vector3): Skin | null {
+    this.group.updateMatrixWorld();
+    const from = at.clone().addScaledVector(dir, -0.4);
+    const direct = this.rig.skinAlong(from, dir);
+    if (direct) return direct;
+    // The areas that count as a hit are a little wider than the body, so aim at the closest part of it.
+    const near = new THREE.Vector3();
+    let best = Infinity;
+    for (const n of WOUNDABLE) {
+      const p = this.group.localToWorld(this.pose[n].p.clone());
+      const d = p.distanceTo(at);
+      if (d >= best) continue;
+      best = d;
+      near.copy(p);
+    }
+    return this.rig.skinAlong(from, near.sub(from).normalize());
+  }
+
+  /** Whether the piece of the body on this bone is still there. */
+  has(bone: THREE.Object3D): boolean {
+    return !this.rig.isGone(bone);
   }
 
   /** Tear the body apart, as soon as the soldier is seen to die. */

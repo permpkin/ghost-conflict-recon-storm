@@ -553,6 +553,7 @@ function onEvents(events: GameEvent[]): void {
         sceneryView.bump(e);
         break;
       case "revived":
+        if (views[e.id]) gore.wounds.heal(views[e.id]);
         hud.addFeed(`${label(e.by)} revived ${label(e.id)}`);
         break;
     }

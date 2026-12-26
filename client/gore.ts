@@ -4,9 +4,10 @@ import { seededRandom } from "../shared/math";
 import type { GameEvent } from "../shared/protocol";
 import { Blood } from "./blood";
 import type { Debris } from "./debris";
+import { EntryWounds } from "./entry-wounds";
 import type { Physics } from "./physics";
 import type { SoldierView } from "./soldier-view";
-import { isBurst, type Tear, type Toll, tollOfBlast, tollOfShot } from "./wounds";
+import { isBurst, type Tear, type Toll, tollOfBlast, tollOfHeadshot, tollOfLimb } from "./wounds";
 
 const SETTING = "gore";
 export const goreIsOn = (): boolean => localStorage.getItem(SETTING) !== "off";
@@ -31,6 +32,7 @@ interface Spurt {
 /** Blood and torn limbs. Follows from what the server reports, and changes nothing about the match. */
 export class Gore {
   readonly blood: Blood;
+  readonly wounds: EntryWounds;
   private readonly spurts: Spurt[] = [];
   private readonly hits = new Map<number, { hit: Hit; blast: boolean }>();
   private readonly pooled = new WeakSet<SoldierView>();
@@ -44,6 +46,7 @@ export class Gore {
     private readonly splat: (at: THREE.Vector3) => void,
   ) {
     this.blood = new Blood(scene, map);
+    this.wounds = new EntryWounds(scene);
   }
 
   /** Call before each batch of events from the server. */
@@ -58,6 +61,7 @@ export class Gore {
     const at = new THREE.Vector3(...e.at);
     if (!goreIsOn() || !view?.group.visible || this.isFar(at)) return;
     const dir = new THREE.Vector3(...e.dir);
+    if (!blast) this.wounds.add(view, at, dir, e.force);
     const hard = Math.min(3, e.force);
     // Most of it leaves on the far side, and a little comes back.
     this.blood.spray(at.clone().addScaledVector(dir, 0.15), dir.clone().multiplyScalar(3.5 + hard * 2), 1 + hard * 0.5, Math.round(8 + hard * 8), 2 + Math.round(hard), 0.3 + hard * 0.12);
@@ -71,7 +75,9 @@ export class Gore {
     const { hit: e, blast } = last;
     // Everyone gets the same numbers from the server, so everyone sees the same limb come off.
     const random = seededRandom(Math.round((e.at[0] * 31 + e.at[1] * 17 + e.at[2] * 7) * 100) + id);
-    view.maim(blast ? tollOfBlast(e.force, random) : tollOfShot(view.partAt(e.zone, new THREE.Vector3(...e.at)), e.force, random));
+    if (blast) view.maim(tollOfBlast(e.force, random));
+    else if (e.zone === "head") view.maim(tollOfHeadshot(e.force, random));
+    else if (e.torn) view.maim(tollOfLimb(view.partAt(e.torn, new THREE.Vector3(...e.at))));
   }
 
   /** Explosions also tear at those who were dead before. */
@@ -111,6 +117,7 @@ export class Gore {
       else if (s.next <= 0) this.spurt(s);
     }
     this.blood.update(dt);
+    this.wounds.update(dt);
   }
 
   private spurt(s: Spurt): void {
@@ -147,5 +154,6 @@ export class Gore {
   clear(): void {
     this.spurts.length = 0;
     this.blood.clear();
+    this.wounds.clear();
   }
 }

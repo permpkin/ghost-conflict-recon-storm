@@ -706,12 +706,15 @@ export function bodyPoints(s: Omit<Target, "life">): { head: Vec3; chest: Vec3; 
   return { head: at(0.03, 1.66, 1), chest: at(0, 1.35, 0.75), hips: at(0, 0.95, 0.25), feet: at(0, 0.12) };
 }
 
-export function raySoldier(o: Vec3, d: Vec3, s: Target): { t: number; zone: HitZone } | null {
+/** `aside` is how far beside the spine the ray passes, seen from above. */
+export function raySoldier(o: Vec3, d: Vec3, s: Target): { t: number; zone: HitZone; aside: number } | null {
   if (s.life !== Life.Active) return null;
   const { head, chest, hips, feet } = bodyPoints(s);
-  let best: { t: number; zone: HitZone } | null = null;
+  const [x, z] = [(chest.x + hips.x) / 2 - o.x, (chest.z + hips.z) / 2 - o.z];
+  const aside = Math.abs(x * d.z - z * d.x) / (Math.hypot(d.x, d.z) || 1);
+  let best: { t: number; zone: HitZone; aside: number } | null = null;
   const test = (t: number, zone: HitZone) => {
-    if (t < (best?.t ?? Infinity)) best = { t, zone };
+    if (t < (best?.t ?? Infinity)) best = { t, zone, aside };
   };
   test(raySphere(o, d, head, 0.15), "head");
   test(rayCapsule(o, d, chest, hips, 0.24), "body");

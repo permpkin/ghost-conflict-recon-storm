@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { type GameMap, terrainHeight } from "../shared/map";
+import { type Limb, shoveSpeed } from "../shared/impact";
 import { aimDirection, angleDelta, clamp } from "../shared/math";
 import type { HitZone } from "../shared/soldier";
 import { pointBone, solveLimb } from "./limb";
@@ -17,8 +18,6 @@ const X = new THREE.Vector3(1, 0, 0);
 const MOST_AWAKE = 14;
 /** Soldiers further away than this just play the animation. */
 const FAR = 90;
-/** Speed a hit of force 1 gives the whole body, the same as `applyImpact` on the server. */
-const SHOVE = 0.9;
 
 export type Mood = "steady" | "falling" | "rising" | "wounded" | "dead";
 
@@ -42,7 +41,10 @@ export interface Condition {
   hand: Side;
 }
 
-const PLACES: Record<HitZone, readonly PartName[]> = {
+type Place = HitZone | Limb;
+const PLACES: Record<Place, readonly PartName[]> = {
+  arm: ["armR", "armL", "foreR", "foreL"],
+  leg: ["legR", "legL", "shinR", "shinL"],
   head: ["head"],
   body: ["chest", "belly", "hips", "armR", "armL", "foreR", "foreL"],
   legs: ["legR", "legL", "shinR", "shinL"],
@@ -130,7 +132,7 @@ export class Ragdoll implements Actor {
   }
 
   /** The part of the body that a hit at `at` lands on. */
-  partAt(zone: HitZone, at: V3): PartName {
+  partAt(zone: Place, at: V3): PartName {
     return nearest(this.anim, zone, at).part;
   }
 
@@ -399,7 +401,7 @@ export class Ragdoll implements Actor {
     off.addScaledVector(dir, -off.dot(dir)).clampLength(0, 0.14);
     point.add(off);
     // The total matches the server's push. Up to half goes in where it hit, which is what bends the body.
-    const total = dir.clone().multiplyScalar(force * SHOVE * BODY_MASS);
+    const total = dir.clone().multiplyScalar(shoveSpeed(zone, force) * BODY_MASS);
     const local = total.clone().multiplyScalar(0.6).clampLength(0, 20 + s.parts[part].mass * 3);
     s.parts[part].shove(local, point);
     s.carry(total.sub(local).divideScalar(BODY_MASS));
@@ -911,7 +913,7 @@ export class Ragdoll implements Actor {
 }
 
 /** The bone closest to a hit, and the closest point on it. */
-function nearest(parts: WorldPose, zone: HitZone, at: V3): { part: PartName; point: V3 } {
+function nearest(parts: WorldPose, zone: Place, at: V3): { part: PartName; point: V3 } {
   let part: PartName = PLACES[zone][0];
   let point = parts[part].p.clone();
   let best = Infinity;

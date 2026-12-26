@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { beforeAll, describe, expect, it } from "vitest";
 import { Blood, facing } from "../client/blood";
 import { LIMB_REACH, tearGeometry, WAIST_REACH } from "../client/tear";
-import { isBurst, tollOfBlast, tollOfShot } from "../client/wounds";
+import { isBurst, tollOfBlast, tollOfHeadshot, tollOfLimb } from "../client/wounds";
 import { levelMap } from "../shared/level";
 import { raycastWorld, terrainHeight } from "../shared/map";
 import { seededRandom } from "../shared/math";
@@ -21,13 +21,12 @@ describe("tolls", () => {
     return Array.from({ length: 400 }, () => run(random)).filter(Boolean).length / 400;
   };
 
-  it("tear off the limb that was hit, more often the harder the hit", () => {
-    const lost = (force: number) => share((r) => tollOfShot("shinL", force, r).off[0] === "shinL");
-    expect(lost(2.8)).toBe(1);
-    expect(lost(1)).toBeGreaterThan(lost(0.7));
-    expect(lost(0.7)).toBeGreaterThan(0.05);
-    expect(tollOfShot("chest", 2.8, () => 0)).toEqual({ off: [], gone: [] });
-    expect(tollOfShot("footR", 2.8, () => 0).off).toEqual(["shinR"]);
+  it("burst heads more often the harder the hit, and take the part of the limb that was hit", () => {
+    const burst = (force: number) => share((r) => tollOfHeadshot(force, r).gone[0] === "head");
+    expect(burst(2.8)).toBe(1);
+    expect(burst(1)).toBeGreaterThan(burst(0.7));
+    expect(burst(0.7)).toBeGreaterThan(0.05);
+    expect(tollOfLimb("shinL")).toEqual({ off: ["shinL"], gone: [] });
   });
 
   it("blow people apart up close, and leave them whole at the edge", () => {

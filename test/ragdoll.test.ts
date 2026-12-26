@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { beforeAll, describe, expect, it } from "vitest";
+import { EntryWounds } from "../client/entry-wounds";
 import { Physics } from "../client/physics";
 import { SoldierView } from "../client/soldier-view";
 import { STANDARD } from "../shared/loadout";
@@ -179,6 +180,38 @@ describe("falling bodies", () => {
     s.revive();
     expect(mesh.geometry).toBe(whole);
     expect(s.bone("handL").distanceTo(s.bone("chest"))).toBeLessThan(0.85);
+    s.physics.dispose();
+  });
+
+  it("carry an entry wound where they were shot, until it is treated or gone with the limb", async () => {
+    const s = await stage();
+    const scene = new THREE.Scene();
+    scene.add(s.view.group);
+    const wounds = new EntryWounds(scene);
+    const spot = (x: number, y: number) => new THREE.Vector3(s.body.x + x, s.body.y + y, s.body.z - 0.24);
+    const back = new THREE.Vector3(0, 0, 1);
+    wounds.add(s.view, spot(0, 1.3), back, 1);
+    wounds.add(s.view, spot(0.1, 0.4), back, 1);
+    // Beside the drawn body, but still a hit.
+    wounds.add(s.view, spot(0.23, 1.2), back, 1);
+    expect(wounds.count).toBe(3);
+    const mesh = scene.children[1] as THREE.InstancedMesh;
+    const place = () => {
+      wounds.update(1 / 60);
+      const at = new THREE.Matrix4();
+      mesh.getMatrixAt(0, at);
+      return new THREE.Vector3().setFromMatrixPosition(at);
+    };
+    expect(place().distanceTo(s.bone("chest"))).toBeLessThan(0.35);
+    s.hit({ ...sniper([0, 0, 1]), life: Life.Dead });
+    for (let i = 0; i < 120; i++) s.step();
+    expect(place().distanceTo(s.bone("chest"))).toBeLessThan(0.35);
+    s.view.maim({ off: [], gone: ["legR", "legL"] });
+    for (let i = 0; i < 3; i++) s.step();
+    wounds.update(1 / 60);
+    expect(wounds.count).toBe(2);
+    wounds.heal(s.view);
+    expect(wounds.count).toBe(0);
     s.physics.dispose();
   });
 
