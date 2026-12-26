@@ -2,6 +2,7 @@ import { catches, COVER_LEAN, coverSpot, type CoverSolid, findFace, hasRoom, OVE
 import { closeForWalkers, Driver, roadsOf } from "./driver";
 import { Dive, type DiveKind } from "./dive";
 import { BOARD_RANGE, poseOf, VehicleStatus } from "./fleet";
+import { type Difficulty, HARDNESS } from "./difficulty";
 import { FULL_WINDUP, GRENADE_BLAST, GRENADE_GRAVITY, THROW_LIFT, throwSpeed } from "./grenade";
 import { HOLD, isBehind } from "./hold";
 import { type Emplacement, KIT_KINDS, KITS, lobAim, REACH } from "./kits";
@@ -201,10 +202,17 @@ const STOP_WITHIN = 2.5;
 /** Wave crews drive up to this close to the squad, each vehicle to its own distance. */
 const DROP_OFF = [20, 26, 32] as const;
 
-function skillOf(u: Unit): Skill {
-  if (!u.wave) return u.zone ? GARRISON : SQUAD;
-  const mix = (key: keyof Skill) => lerp(RAW[key], ELITE[key], u.wave!.skill);
-  return { sight: mix("sight"), reaction: mix("reaction"), error: mix("error"), alertness: mix("alertness") };
+/** Only placed enemies and waves depend on the difficulty. */
+function skillOf(u: Unit, difficulty: Difficulty): Skill {
+  if (!u.zone) return SQUAD;
+  const usual = (key: keyof Skill) => (u.wave ? lerp(RAW[key], ELITE[key], u.wave.skill) : GARRISON[key]);
+  const { reaction, error, alertness } = HARDNESS[difficulty];
+  return {
+    sight: usual("sight"),
+    reaction: usual("reaction") * reaction,
+    error: usual("error") * error,
+    alertness: usual("alertness") * alertness,
+  };
 }
 const FIELD_OF_VIEW = 1.15;
 /** Things straight ahead are noticed twice as fast as things further to the side than this. */
@@ -275,6 +283,7 @@ export class AiDirector {
   constructor(
     private readonly map: GameMap,
     private readonly random: () => number = Math.random,
+    private readonly difficulty: Difficulty = "normal",
   ) {
     this.nav = navFor(map, undefined, undefined, true);
   }
@@ -474,7 +483,7 @@ export class AiDirector {
         wobble: this.random() * 100,
         rideAt: -Infinity,
         waitUntil: 0,
-        grenades: u.wave?.grenades ?? 2,
+        grenades: u.grenades ?? 2,
         nextThrowAt: this.now + 4 + this.random() * 8,
         throwing: null,
         gunBusyAt: 0,
@@ -511,7 +520,7 @@ export class AiDirector {
 
   private control(u: Unit, order: Command): Input {
     const b = this.brainOf(u);
-    const skill = skillOf(u);
+    const skill = skillOf(u, this.difficulty);
     // Nobody sees or shoots much while flat on the ground.
     if (u.knock > 0) return input(STILL, u.yaw, 0, Stance.Stand, 0);
     if (u.holding) return this.escort(u, b, skill, order);
@@ -745,7 +754,7 @@ export class AiDirector {
     b.leg = null;
     b.cover = null;
     b.coverCheckAt = this.now + 1;
-    const skill = skillOf(u);
+    const skill = skillOf(u, this.difficulty);
     const enemy = this.spot(u, b, skill);
     let driver = this.drivers.get(car.id);
     if (!driver) this.drivers.set(car.id, (driver = new Driver(car.kind, this.roads())));

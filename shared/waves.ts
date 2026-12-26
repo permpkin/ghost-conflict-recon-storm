@@ -27,7 +27,7 @@ export const WAVES = {
   crowd: { most: 3, alive: 1, limitMost: 200, limitAlive: 64 },
   /** The wave in which enemies react and aim their best. */
   bestShots: 15,
-  /** Enemies from this wave on carry one grenade, then two, then three. */
+  /** From these waves on, enemies carry up to one grenade, two and three. The difficulty says who and how many (`HARDNESS`). */
   grenades: [3, 6, 10],
   /** Attacks come from one direction, then from two, three and four from these waves on. */
   fronts: [3, 6, 9],

@@ -190,7 +190,7 @@ describe("combat", () => {
   });
 
   it("rewinds targets to what the shooter saw", () => {
-    const w = world();
+    const w = new World("coop", seededRandom(3), map);
     w.addPlayer(1, "A");
     const { me, foe } = duel(w, 15);
     w.step();

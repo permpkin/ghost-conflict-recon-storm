@@ -1,5 +1,6 @@
 import { Arsenal, type Placed } from "./arsenal";
 import { ALERT, Awareness } from "./awareness";
+import { type Difficulty, GrenadeIssue, HARDNESS } from "./difficulty";
 import { Dive } from "./dive";
 import { Fleet } from "./fleet";
 import { type Grenade, GRENADE_BLAST, stepGrenade, throwGrenade } from "./grenade";
@@ -289,6 +290,7 @@ export class World {
   private events: GameEvent[] = [];
   private grenades: { id: number; by: Soldier; body: Grenade }[] = [];
   private nextGrenade = 1;
+  private issue!: GrenadeIssue;
   private fuses: { tick: number; at: Vec3; by: Soldier }[] = [];
   /** Rows for each view, as text, and the tick they are from. */
   private written: { tick: number; soldiers: Map<Team | null, Subject[]>; vehicles: Subject[] } | null = null;
@@ -302,6 +304,8 @@ export class World {
     private readonly balanced = false,
     /** Places for players. AI takes those nobody has. */
     readonly size: MatchSize = DEFAULT_SIZE[mode],
+    /** Of placed enemies and waves. Versus has neither. */
+    readonly difficulty: Difficulty = "normal",
   ) {
     // Damage belongs to this match, so never share the list of solids.
     this.map = { ...map };
@@ -1017,8 +1021,11 @@ export class World {
     this.starts = [this.entries ? waveStart(this.map) : end(0), end(1)];
     for (let i = 0; i < this.squads; i++) this.addSquad(0, i);
     if (this.mode === "versus") for (let i = 0; i < this.squads; i++) this.addSquad(1, i);
-    else if (this.entries) this.waves = this.prepareWaves(this.entries);
-    else this.addEnemies();
+    else {
+      this.issue = new GrenadeIssue(HARDNESS[this.difficulty], this.random);
+      if (this.entries) this.waves = this.prepareWaves(this.entries);
+      else this.addEnemies();
+    }
     for (const p of this.players.values()) {
       p.soldier = null;
       this.assignFreeSoldier(p);
@@ -1124,6 +1131,7 @@ export class World {
     });
     const placed = this.soldiers.filter((s) => s.team === 1);
     this.garrison = placed.length;
+    for (const s of placed) s.body.grenades = this.issue.next();
     this.reinforce(placed);
   }
 
@@ -1138,6 +1146,7 @@ export class World {
       const s = this.addSoldier(1, this.enemyRole(), "Hostile", { x: at.x, y: at.y, z: at.z, yaw: this.random() * Math.PI * 2 });
       s.zone = zone;
       s.route = route;
+      s.body.grenades = this.issue.next();
     }
   }
 
@@ -1175,6 +1184,7 @@ export class World {
     const s = this.createSoldier(id, 1, role, "Hostile", { x, y, z, yaw: headingTo(at, waveStart(this.map)) });
     s.zone = { x: at.x, y: at.y, z: at.z, radius: GUARD_RADIUS };
     s.wave = wave;
+    s.body.grenades = Math.min(wave.grenades, this.issue.next());
     this.soldiers[id] = s;
     if (crew !== undefined) {
       s.crew = crew;
@@ -1945,8 +1955,9 @@ export class World {
   }
 }
 
-const rosterEntry = ({ id, team, role, outfit, name, squad, zone, radio, route, crew, wave }: Soldier): RosterEntry => ({
+const rosterEntry = ({ id, team, role, outfit, name, squad, zone, radio, route, crew, wave, body }: Soldier): RosterEntry => ({
   id, team, role, outfit, name, squad, zone, radio, route, crew, wave,
+  grenades: zone && body.grenades,
 });
 
 const sameOutfit = (a: Outfit, b: Outfit) => (Object.keys(a) as (keyof Outfit)[]).every((k) => a[k] === b[k]);

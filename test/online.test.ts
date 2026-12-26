@@ -33,6 +33,7 @@ class TestClient {
   private seq = 0;
 
   invite = "";
+  difficulty = "";
   players: PlayerInfo[] = [];
   notices: string[] = [];
 
@@ -57,6 +58,7 @@ class TestClient {
       if ("level" in m.map) throw new Error("Expected a map");
       this.you = m.you;
       this.invite = m.invite;
+      this.difficulty = m.difficulty;
       this.scenery = new Scenery(buildMap(m.map));
       this.ai = new AiDirector(this.scenery.map);
     }
@@ -338,6 +340,21 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     expect(late.closed?.code).toBe(4005);
   });
 
+  it("gives everyone the difficulty its first player chose, and lists it", async () => {
+    const room = newRoom();
+    const first = connect(room, "coop", false, "desert", { visit: "public", difficulty: "easy" }, await signIn("Ann"));
+    await wait(700);
+    const second = connect(room, "coop", false, "desert", { invite: first.invite, difficulty: "elite" });
+    await wait(500);
+    for (const c of [first, second]) expect(c.difficulty).toBe("easy");
+    expect(Math.max(...second.roster.map((r) => r.grenades ?? 0))).toBeLessThanOrEqual(1);
+    const rooms = (await (await fetch(`${server!.replace(/^ws/, "http")}/api/rooms`)).json()) as RoomInfo[];
+    expect(rooms.find((r) => r.room === room)).toMatchObject({ mode: "coop", difficulty: "easy" });
+    const odd = connect(newRoom(), "coop", false, "desert", { difficulty: "impossible" });
+    await wait(500);
+    expect(odd.difficulty).toBe("normal");
+  });
+
   it("gives each side only the enemies it can see", async () => {
     const room = newRoom();
     const [a, b] = [connect(room, "versus"), connect(room, "versus")];
@@ -364,14 +381,14 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     const guards = Array.from({ length: 10 }, (_, i) => ({ x: x - 9 + i * 2, z: z - 9, yaw: Math.PI }));
     const map = await fetch(`${api}/maps`, { method: "POST", body: JSON.stringify({ ...file, zones: [], guards }) });
     expect(map.status, await map.clone().text()).toBe(201);
-    const c = connect(newRoom(), "coop", false, ((await map.json()) as { id: string }).id, {}, cookie);
+    const c = connect(newRoom(), "coop", false, ((await map.json()) as { id: string }).id, { difficulty: "hard" }, cookie);
     c.passive = true;
     let found: MatchSummary[] = [];
     for (let i = 0; i < 45 && found.length === 0; i++) {
       await wait(1000);
       if (c.latest?.over) found = await history();
     }
-    expect(found[0]).toMatchObject({ mode: "coop", open: false, you: 0, players: [{ name: "Bot", team: 0 }] });
+    expect(found[0]).toMatchObject({ mode: "coop", difficulty: "hard", open: false, you: 0, players: [{ name: "Bot", team: 0 }] });
   });
 
   it("ties maps to the account that saved them", async () => {

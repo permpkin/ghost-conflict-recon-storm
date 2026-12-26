@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { boardable, poseOf, VehicleStatus } from "../shared/fleet";
+import { DIFFICULTIES, DIFFICULTY_NAMES, difficultyOf, HARDNESS } from "../shared/difficulty";
 import { GRENADE_BLAST } from "../shared/grenade";
 import { Grip, isBehind, prisonerSpot } from "../shared/hold";
 import { crateInReach, gunInReach, KIT_KINDS, KITS, limitAim, setupSpot } from "../shared/kits";
@@ -87,6 +88,7 @@ const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 const menu = document.querySelector<HTMLFormElement>("#menu")!;
 const nameField = document.querySelector<HTMLInputElement>("#name")!;
 const sizeField = document.querySelector<HTMLSelectElement>("#size")!;
+const difficultyField = document.querySelector<HTMLSelectElement>("#difficulty")!;
 const mapField = document.querySelector<HTMLSelectElement>("#map")!;
 const roomField = document.querySelector<HTMLInputElement>("#room")!;
 const notice = document.querySelector<HTMLElement>("#notice")!;
@@ -1002,6 +1004,7 @@ function showMenu(message: string): void {
 /** Address that brings a friend straight into this match, without an account. */
 function inviteLink(connection: Connection, map: string): string {
   const query = new URLSearchParams({ room: connection.room, mode: connection.mode, size: String(connection.size) });
+  if (connection.mode !== "versus") query.set("difficulty", connection.difficulty);
   if (map) query.set("map", map);
   if (connection.open) query.set("invite", connection.invite);
   return `${location.origin}/?${query}`;
@@ -1101,7 +1104,7 @@ for (const id of ["open-gear", "board-gear"]) document.getElementById(id)!.addEv
 
 const menuPanel = new Menu({
   notice: (text) => (notice.textContent = text),
-  joinListed: ({ room, mode }) => join({ room, mode, size: null, map: "", visit: "listed", ownSquad: chosen().ownSquad }),
+  joinListed: ({ room, mode, difficulty }) => join({ room, mode, difficulty, size: null, map: "", visit: "listed", ownSquad: chosen().ownSquad }),
   openPublic: () => join({ ...chosen(), room: randomRoom(), visit: "public" }),
 });
 
@@ -1113,6 +1116,7 @@ function chosen(): Omit<JoinOptions, "room" | "name" | "invite" | "outfits"> {
   return {
     mode,
     size: matchSize(mode, sizeField.value),
+    difficulty: difficultyOf(difficultyField.value),
     map: mapField.value,
     visit: data.get("visit") === "public" ? "public" : "private",
     ownSquad: data.get("squad") === "own",
@@ -1129,11 +1133,21 @@ const goreField = document.querySelector<HTMLInputElement>("#gore")!;
 goreField.checked = goreIsOn();
 goreField.addEventListener("change", () => setGore(goreField.checked));
 
+const linkedDifficulty = difficultyOf(query.get("difficulty"));
+difficultyField.replaceChildren(
+  ...DIFFICULTIES.map((d) => {
+    const { carriers, grenades: [least, most] } = HARDNESS[d];
+    const each = most === 1 ? "1 grenade" : `${least === most ? most : `${least} to ${most}`} grenades each`;
+    return new Option(`${DIFFICULTY_NAMES[d]}: ${Math.round(carriers * 100)}% carry ${each}`, d, false, d === linkedDifficulty);
+  }),
+);
+
 const sides = document.querySelector<HTMLElement>("#sides")!;
 /** Each mode has its own sizes. */
 function showChoices(asked: unknown): void {
   const { mode } = chosen();
   sides.hidden = mode !== "versus";
+  difficultyField.parentElement!.hidden = mode === "versus";
   const size = matchSize(mode, asked);
   sizeField.replaceChildren(
     ...MATCH_SIZES.filter((n) => n >= DEFAULT_SIZE[mode]).map(

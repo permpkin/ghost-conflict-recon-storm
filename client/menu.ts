@@ -1,3 +1,4 @@
+import { type Difficulty, DIFFICULTY_NAMES } from "../shared/difficulty";
 import { type MatchSummary, type Me, type Mode, type RoomInfo, TEAM_NAMES } from "../shared/protocol";
 import { ApiError, call } from "./api";
 import { tallies } from "./board";
@@ -14,6 +15,10 @@ const SIGN_IN_PROBLEMS: Record<string, string> = {
 };
 
 const MODE_NAMES: Record<Mode, string> = { coop: "Co-op", waves: "Waves", versus: "Versus" };
+
+/** The mode, with the difficulty where there is one. */
+const modeOf = (mode: Mode, difficulty?: Difficulty) =>
+  mode === "versus" || !difficulty ? MODE_NAMES[mode] : `${MODE_NAMES[mode]} on ${DIFFICULTY_NAMES[difficulty].toLowerCase()}`;
 
 type Tab = "play" | "public" | "history";
 
@@ -124,7 +129,7 @@ export class Menu {
     this.rooms.replaceChildren(
       ...this.listed.map((r) => {
         const detail = { coop: "", waves: `, wave ${Math.max(1, r.score[0])}`, versus: `, ${r.score[0]} to ${r.score[1]}` }[r.mode];
-        const what = `${MODE_NAMES[r.mode]}${detail}`;
+        const what = `${modeOf(r.mode, r.difficulty)}${detail}`;
         const join = makeButton("Join", () => this.links.joinListed(r));
         join.disabled = this.me.account === null || r.players >= r.max;
         join.setAttribute("aria-label", `Join ${r.map}, ${what}`);
@@ -179,7 +184,7 @@ function matchEntry(m: MatchSummary): HTMLElement {
   const score = m.mode === "versus" ? ` ${m.score[mine ?? 0]} to ${m.score[mine === 1 ? 0 : 1]}` : "";
   const when = new Date(m.ended).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   const minutes = Math.max(1, Math.round(m.seconds / 60));
-  const kind = `${MODE_NAMES[m.mode]}, ${m.open ? "public" : "friends"}`;
+  const kind = `${modeOf(m.mode, m.difficulty)}, ${m.open ? "public" : "friends"}`;
   return make(
     "details",
     "match",
