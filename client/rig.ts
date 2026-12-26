@@ -326,10 +326,55 @@ function originalSkeleton({ bones: list }: OriginalSoldier, bones: Record<BoneNa
   return new THREE.Skeleton(list.map(({ name }) => bones[carrier(name).bone]), inverses);
 }
 
+/** A plane that things hang on: how far behind the chest it is, and how it leans. */
+export interface Back {
+  z: number;
+  tilt: number;
+}
+
+/** Room for half the width of a gun. */
+const HALF_GUN = 0.03;
+const measured = new Map<string, { back: Back; holster: number }>();
+
+/** Where things can hang on an original body without sinking in or floating behind it. */
+function measure({ geometry, bones: list }: OriginalSoldier, gear: THREE.BufferGeometry | null): { back: Back; holster: number } {
+  const key = `${geometry.uuid}:${gear?.uuid}`;
+  const known = measured.get(key);
+  if (known) return known;
+  const rest = restPositions();
+  const back: THREE.Vector3[] = [];
+  let side = 0;
+  const look = (g: THREE.BufferGeometry, boneOf: (i: number) => BoneName, place: (p: THREE.Vector3) => THREE.Vector3) => {
+    const { position, skinIndex, skinWeight } = g.attributes;
+    for (let i = 0; i < position.count; i++) {
+      const heaviest = [0, 1, 2, 3].reduce((a, b) => (skinWeight.getComponent(i, b) > skinWeight.getComponent(i, a) ? b : a));
+      const bone = boneOf(skinIndex.getComponent(i, heaviest));
+      if (bone !== "chest" && bone !== "belly" && bone !== "hips") continue;
+      const p = place(new THREE.Vector3().fromBufferAttribute(position, i));
+      const y = p.y - rest.chest.y;
+      if (y > -0.2 && y < 0.24 && Math.abs(p.x) < 0.22) back.push(new THREE.Vector3(p.x, y, p.z));
+      if (bone === "hips" && Math.abs(p.y - rest.hips.y) < 0.1 && Math.abs(p.z) < 0.1) side = Math.max(side, p.x);
+    }
+  };
+  look(geometry, (i) => carrier(list[i].name).bone, (p) => p.applyMatrix4(TORSO).add(rest.hips));
+  if (gear) look(gear, (i) => BONE_NAMES[i], (p) => p);
+  // Of all planes that touch the back, take the one that is closest at the middle.
+  let best: Back = { z: Infinity, tilt: 0 };
+  for (let tilt = -0.5; tilt <= 0.5; tilt += 0.02) {
+    const z = back.reduce((most, p) => Math.max(most, p.z - p.y * Math.tan(tilt)), 0);
+    if (z < best.z) best = { z, tilt };
+  }
+  const found = { back: { ...best, z: best.z + HALF_GUN }, holster: (side || 0.2) - 0.005 };
+  measured.set(key, found);
+  return found;
+}
+
 export interface Rig {
   mesh: THREE.SkinnedMesh;
-  /** How much further back than our own body this one reaches. */
-  back: number;
+  /** The back of an original body, or null for our own, whose packs are known. */
+  back: Back | null;
+  /** How far to the side the pistol hangs. */
+  holster: number;
   apply(pose: Pose): void;
   /** Take the model apart at these joints, and leave out what is gone. */
   tear(off: readonly Tear[], gone: readonly Tear[]): void;
@@ -432,10 +477,12 @@ export function createRig(kit: Kit): Rig {
   mesh.updateMatrixWorld(true);
   const plain = () => new THREE.Skeleton(BONE_NAMES.map((n) => bones[n]));
   mesh.bind(original ? originalSkeleton(original, bones) : plain(), new THREE.Matrix4());
+  const gear = original && kit.side !== "hostile" ? extras(kit) : null;
+  const hangs = original ? measure(original, gear?.geometry ?? null) : null;
   /** Things worn over the body, and their geometry when it is whole. */
   const worn = [
     original && kit.radio ? new THREE.SkinnedMesh(radioGeometry(), plainMaterial) : null,
-    original && kit.side !== "hostile" ? extras(kit) : null,
+    gear,
     kit.band === null ? null : armbands(kit.band),
   ].filter((m) => m !== null).map((m) => ({ mesh: m, whole: m.geometry }));
   for (const { mesh: m } of worn) {
@@ -463,7 +510,8 @@ export function createRig(kit: Kit): Rig {
   const inverse = new THREE.Quaternion();
   return {
     mesh,
-    back: original ? AHEAD : 0,
+    back: hangs && (kit.radio ? { z: 0.36 + AHEAD, tilt: 0 } : hangs.back),
+    holster: hangs?.holster ?? (kit.side === "hostile" ? 0.195 : 0.24),
     mend,
     tear(off, gone) {
       mend();

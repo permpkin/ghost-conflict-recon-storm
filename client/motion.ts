@@ -11,8 +11,8 @@ import { ANKLE, boneOffset, FOOT } from "./rig";
 
 /** Turns come first in a frame, four numbers each. */
 const TURNS = ["hips", "belly", "chest", "footR", "footL", "gun"] as const;
-/** Then places and directions, three numbers each. */
-const PLACES = ["ankleR", "ankleL", "kneeR", "kneeL", "head", "gunAt", "support", "elbowR", "elbowL"] as const;
+/** Then places and directions, three numbers each. The middle is where the head is on average over the whole motion. */
+const PLACES = ["ankleR", "ankleL", "kneeR", "kneeL", "head", "gunAt", "support", "elbowR", "elbowL", "middle"] as const;
 type TurnName = (typeof TURNS)[number];
 type PlaceName = (typeof PLACES)[number];
 const SIZE = TURNS.length * 4 + PLACES.length * 3;
@@ -176,6 +176,12 @@ function bake(scene: THREE.Object3D, clip: THREE.AnimationClip): Clip {
       frame.set(`elbow${k}`, bend(upper, fore, end).applyQuaternion(inChest));
     }
     frames.set(frame.data, i * SIZE);
+  }
+  const [headAt, middleAt] = (["head", "middle"] as const).map((n) => TURNS.length * 4 + PLACES.indexOf(n) * 3);
+  for (let axis = 0; axis < 3; axis++) {
+    let sum = 0;
+    for (let i = 0; i < count; i++) sum += frames[i * SIZE + headAt + axis];
+    for (let i = 0; i < count; i++) frames[i * SIZE + middleAt + axis] = sum / count;
   }
   const way = stride > 0.05 ? travel.divideScalar(stride) : new THREE.Vector3();
   const average = (name: PlaceName) => {

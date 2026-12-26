@@ -14,7 +14,8 @@ import type { PartName } from "./skeleton";
 import { type Mood, Ragdoll, type Wound } from "./ragdoll";
 import { Frame, motions } from "./motion";
 import type { GaitName } from "./motion-list";
-import { ARM, boneOffset, type BoneName, CLOTH, createPose, createRig, createWeapon, type GunModel, HAND_IN_HAND, HAND_ON_GUN, type Joint, LEG, parentBone, type Pose, type Rig } from "./rig";
+import { ARM, type Back, boneOffset, type BoneName, CLOTH, createPose, createRig, createWeapon, type GunModel, HAND_IN_HAND, HAND_ON_GUN, type Joint, LEG, parentBone, type Pose, type Rig } from "./rig";
+import { StepEase } from "./step-ease";
 import type { Tear, Toll } from "./wounds";
 import { STEERING_WHEEL } from "./vehicle-models";
 
@@ -93,6 +94,8 @@ const NEAREST_GRIP = -0.14;
 
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
+/** Barrel up and a little to the left, with the side of the gun against the back. */
+const SLUNG = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0.38, "ZXY")).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.PI / 2));
 
 interface Foot {
   /** World position the foot is holding while the soldier stands still. */
@@ -113,12 +116,13 @@ export class SoldierView {
   private held: Slot = 0;
   private wanted: Slot = 0;
   private swap = 1;
-  /** How far out the main weapon hangs on the back, clear of any pack. */
-  private readonly backZ: number;
+  /** How the back lies that the main weapon and kits hang on, clear of any pack. */
+  private readonly back: Back;
   private readonly shape: Shape = { ...SHAPES.stand };
   private readonly velocity = new THREE.Vector3();
   private readonly last = new THREE.Vector3();
   private readonly feet: Record<"R" | "L", Foot>;
+  private readonly steps = new StepEase();
   private started = false;
   private dead = false;
   private ride: SoldierState["ride"];
@@ -159,6 +163,9 @@ export class SoldierView {
   private moving = 0;
   /** How much of the recorded torso the legs have lately left room for. */
   private stoop = 1;
+  /** How far the hips are down for the ground under the feet, and for the length of the legs. */
+  private low = 0;
+  private sunk = 0;
   private reloadedFor = 0;
 
   constructor(
@@ -180,8 +187,8 @@ export class SoldierView {
       band: versus ? BANDS[info.team] : null,
     });
     this.guns = [createWeapon(primary, hostile), createWeapon(secondary, hostile)];
-    this.backZ = (hostile ? (info.radio ? 0.36 : 0.19) : PACK[model]) + this.rig.back;
-    this.ragdoll = new Ragdoll(map, physics, this.backZ - this.rig.back > 0.25);
+    this.back = this.rig.back ?? { z: hostile ? (info.radio ? 0.36 : 0.19) : PACK[model], tilt: 0 };
+    this.ragdoll = new Ragdoll(map, physics, hostile ? (info.radio ?? false) : PACK[model] > 0.25);
     this.group.add(this.rig.mesh, ...this.guns.map((g) => g.model));
     const foot = (): Foot => ({
       planted: new THREE.Vector3(),
@@ -345,9 +352,9 @@ export class SoldierView {
     this.reloadedFor = s.reloading ? this.reloadedFor + dt : 0;
     this.stepMotion(dt, s, speed);
     this.stepFeet(dt, s, speed);
-    this.poseTorso(s);
+    this.poseTorso(dt, s);
     this.actTorso(dt, s);
-    this.sinkToFeet();
+    this.sinkToFeet(dt);
     this.poseDive();
     this.poseLegs(s);
     this.poseWeapon(s);
@@ -382,7 +389,7 @@ export class SoldierView {
     if (this.captive > 0.5) for (const { model } of this.guns) model.visible = false;
     if (this.pack) {
       const { chest } = this.pose;
-      this.pack.model.position.set(0, 0.02, this.backZ).applyQuaternion(chest.q).add(chest.p);
+      this.pack.model.position.set(0, 0.02, this.back.z).applyQuaternion(chest.q).add(chest.p);
       this.pack.model.quaternion.copy(chest.q);
     }
     this.rig.apply(this.pose);
@@ -421,6 +428,7 @@ export class SoldierView {
     if (!this.started) {
       this.started = true;
       this.last.set(s.x, s.y, s.z);
+      this.steps.reset();
       g.position.copy(this.last);
       g.rotation.y = this.headingOf(s);
       g.updateMatrixWorld();
@@ -436,7 +444,7 @@ export class SoldierView {
       this.velocity.z += ((s.z - this.last.z) / dt - this.velocity.z) * k;
     }
     this.last.set(s.x, s.y, s.z);
-    g.position.set(s.x, damp(g.position.y, s.y, 20, dt), s.z);
+    g.position.set(s.x, this.steps.update(s, dt), s.z);
     g.rotation.set(0, this.headingOf(s), 0);
     g.updateMatrixWorld();
   }
@@ -542,8 +550,9 @@ export class SoldierView {
 
   private recordedAnkle(frame: Frame, k: "R" | "L"): THREE.Vector3 {
     const at = frame.place(`ankle${k}`);
-    at.z += this.neutralHead() - frame.place("head").z;
-    at.x -= frame.place("head").x;
+    const middle = frame.place("middle");
+    at.z += this.neutralHead() - middle.z;
+    at.x -= middle.x;
     return at;
   }
 
@@ -552,6 +561,8 @@ export class SoldierView {
     if (this.acted < 0.001) return;
     const { hips, belly, chest, head } = this.pose;
     const { act } = this;
+    // The head is around where the server has it, and moves with the body rather than the body under it.
+    head.p.add(act.place("head").sub(act.place("middle")).multiplyScalar(this.acted));
     const heading = s.yaw + this.tucked;
     const bent = THREE.MathUtils.clamp(s.lean, -1, 1);
     const cover = (s.coverX * Math.cos(heading) - s.coverZ * Math.sin(heading)) * (1 - Math.abs(bent));
@@ -612,11 +623,11 @@ export class SoldierView {
   }
 
   /** Bring the whole body down where the legs would otherwise be too short for the step. */
-  private sinkToFeet(): void {
+  private sinkToFeet(dt: number): void {
     const upright = 1 - Math.min(1, Math.abs(this.shape.lie));
-    if (this.ride || upright === 0) return;
-    const sink = THREE.MathUtils.clamp(Math.max(this.sinkFor("R"), this.sinkFor("L")), 0, this.mostSink()) * upright;
-    for (const n of ["hips", "belly", "chest", "head"] as const) this.pose[n].p.y -= sink;
+    const wanted = this.ride ? 0 : THREE.MathUtils.clamp(Math.max(this.sinkFor("R"), this.sinkFor("L")), 0, this.mostSink()) * upright;
+    this.sunk = damp(this.sunk, wanted, 8, dt);
+    for (const n of ["hips", "belly", "chest", "head"] as const) this.pose[n].p.y -= this.sunk;
   }
 
   // -- Legs --------------------------------------------------------------------
@@ -788,13 +799,14 @@ export class SoldierView {
 
   // -- Upper body --------------------------------------------------------------
 
-  private poseTorso(s: SoldierState): void {
+  private poseTorso(dt: number, s: SoldierState): void {
     const { hips, belly, chest, head } = this.pose;
     const { lie, lean, hipY, hipZ } = this.shape;
         const run = Math.min(1, Math.hypot(this.velocity.x, this.velocity.z) / 4);
     const upright = 1 - Math.min(1, Math.abs(lie));
-    const low = Math.min(0, this.groundUnder(this.feet.R.now), this.groundUnder(this.feet.L.now));
-    const bob = Math.cos(this.phase * Math.PI * 4) * 0.028 * run * upright;
+    // On slopes every step finds other ground. The body follows its average.
+    this.low = damp(this.low, Math.min(0, this.groundUnder(this.feet.R.now), this.groundUnder(this.feet.L.now)), 5, dt);
+    const bob = Math.cos(this.phase * Math.PI * 4) * 0.028 * run * upright * (1 - this.acted);
     const sway = Math.sin(this.phase * Math.PI * 2) * 0.09 * run * upright;
     const breathe = Math.sin(this.breath * 1.7) * 0.012;
 
@@ -810,7 +822,7 @@ export class SoldierView {
     // Down behind the cover: sink at the hips as far as the legs allow, then bend over. Up over it: straighten.
     const sink = s.rise < 0 ? Math.max(-0.18, s.rise * 0.5) : s.rise * 0.92;
     const stoop = s.rise < 0 ? (sink - s.rise) * 2.1 : 0;
-    hips.p.set(bent * 0.12 + step + coverX * 0.04, hipY + sink + low * upright + bob, hipZ + coverZ * 0.04 - this.holding * 0.1);
+    hips.p.set(bent * 0.12 + step + coverX * 0.04, hipY + sink + this.low * upright + bob, hipZ + coverZ * 0.04 - this.holding * 0.1);
     hips.q.setFromAxisAngle(X, -lie).premultiply(new THREE.Quaternion().setFromAxisAngle(Y, sway));
 
     const pitch = s.pitch + s.tilt;
@@ -927,11 +939,14 @@ export class SoldierView {
     const { model } = this.guns[slot];
     model.visible = true;
     if (slot === 1) {
-      model.position.set(0.225, 0.07, 0).applyQuaternion(hips.q).add(hips.p);
+      model.position.set(this.rig.holster, 0.07, 0).applyQuaternion(hips.q).add(hips.p);
       model.quaternion.copy(hips.q).multiply(new THREE.Quaternion().setFromAxisAngle(X, -1.45));
     } else {
-      model.position.set(0.1, -0.02, this.backZ).applyQuaternion(chest.q).add(chest.p);
-      model.quaternion.copy(chest.q).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(1.5, 0, 0.38, "ZXY")));
+      // Flat against the back, with the barrel up over the left shoulder.
+      const { z, tilt } = this.back;
+      const lying = new THREE.Quaternion().setFromAxisAngle(X, tilt);
+      model.position.set(0.03, -0.1, 0).applyQuaternion(lying).add(new THREE.Vector3(0, 0, z)).applyQuaternion(chest.q).add(chest.p);
+      model.quaternion.copy(chest.q).multiply(lying).multiply(SLUNG);
     }
   }
 

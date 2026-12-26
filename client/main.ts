@@ -84,6 +84,7 @@ import { chooseLines, chosenLines, describe, drawnRatio, RESOLUTIONS } from "./r
 import { buildScene, disposeScene, moveSun } from "./scene";
 import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
+import { StepEase } from "./step-ease";
 import { Sound } from "./sound";
 import { WAVES } from "../shared/waves";
 import { findVantage } from "./vantage";
@@ -547,6 +548,8 @@ function tick(): void {
   }
 }
 
+/** Takes steps as smoothly as the soldier in view does. */
+const cameraSteps = new StepEase();
 const cam = { side: 1, eye: 1.62, back: 2.5, fov: BASE_FOV, yaw: 0, pitch: 0 };
 
 /** Share of a hit's twist that also turns the view. The rest shows as the reticle being thrown off. */
@@ -565,7 +568,7 @@ function placeCamera(body: Body, aimFov: number, dt: number): void {
   const yaw = controls.yaw + body.twist * VIEW_TWIST;
   const pitch = controls.pitch + body.tilt * VIEW_TWIST;
   const start = sightFrom({ ...body, yaw: controls.yaw });
-  start.y += cam.eye - eyeHeight(body.stance);
+  start.y += cam.eye - eyeHeight(body.stance) + cameraSteps.update(body, dt) - body.y;
   const forward = aimDirection(yaw, pitch);
   const back = { x: -forward.x, y: -forward.y, z: -forward.z };
   // Looking up from a turret, come closer instead of sinking into the hull.
