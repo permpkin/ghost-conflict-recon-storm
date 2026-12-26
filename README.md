@@ -166,12 +166,23 @@ of the four soldiers. The browser remembers them.
 - `shared/sight.ts` works out which enemies each side can see. The server blanks out the rest, so a modified
   client can't show them. The threat ring gets only a rough direction and distance for enemies out of sight.
 
+## Difficulty
+
+Whoever opens a co-op or wave match picks easy, normal, hard or elite, for everyone in it. Versus has no difficulty.
+
+- **Numbers to tune** are in `HARDNESS` in `shared/difficulty.ts`: the share of enemies who carry grenades, how many each of
+  them has, and how well they aim, how fast they shoot and how fast they notice someone, compared to normal.
+- **Grenades** are handed out by the server, evenly enough that small groups get the right share too (`GrenadeIssue`).
+- **Waves** still get harder one by one, starting from there. Nobody in them has grenades before wave 3, and nobody more than
+  one before wave 6 or two before wave 10.
+- The invite link, the public list, the scoreboard and the history all say which one it is.
+
 ## Waves
 
 The squad holds out against wave after wave until everyone is down. The result is the wave they reached.
 
 - **Numbers to tune** are in `WAVES` at the top of `shared/waves.ts`. `planWave()` turns them into one wave: how many
-  enemies, how well they shoot, grenades, gunners and snipers, directions of attack and vehicles. Vehicles come
+  enemies, how well they shoot, most grenades each, gunners and snipers, directions of attack and vehicles. Vehicles come
   from wave 4 on.
 - **Between waves** there are 20 seconds. The fallen come back, and everyone gets full health and ammunition. Supply crates are refilled.
   Bodies, wrecks and enemy vehicles the squad didn't take are cleared away.

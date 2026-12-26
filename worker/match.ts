@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { difficultyOf } from "../shared/difficulty";
 import { parseOutfits } from "../shared/loadout";
 import type { MapFile } from "../shared/map-file";
 import { concerns } from "../shared/interest";
@@ -115,11 +116,11 @@ export class Match extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** The first player in a room picks its mode, its map, and whether strangers can join. */
+  /** The first player in a room picks its mode, map and difficulty, and whether strangers can join. */
   private begin({ map, sent }: OpenedMap, params: URLSearchParams): void {
     this.open = params.get("visit") === "public";
     const mode = (params.get("mode") ?? "coop") as Mode;
-    this.world = new World(mode, Math.random, map, this.open, matchSize(mode, params.get("size")));
+    this.world = new World(mode, Math.random, map, this.open, matchSize(mode, params.get("size")), difficultyOf(params.get("difficulty")));
     this.invite = newKey(12);
     this.accounts.clear();
     this.removed.clear();
@@ -158,6 +159,7 @@ export class Match extends DurableObject<Env> {
       room: this.room,
       mode: world.mode,
       size: world.size,
+      difficulty: world.difficulty,
       open: this.open,
       invite: this.invite,
       tick: world.tick,
@@ -332,6 +334,7 @@ export class Match extends DurableObject<Env> {
       id: crypto.randomUUID(),
       mode: world.mode,
       map: this.map.name,
+      difficulty: world.difficulty,
       open: this.open,
       ended: Date.now(),
       seconds: result.seconds,
@@ -357,8 +360,8 @@ export class Match extends DurableObject<Env> {
     if (now - this.listedAt < wait) return;
     this.listedAt = now;
     this.listingChanged = false;
-    const { mode, round, score, players, size } = world;
-    const entry = { room: this.room, mode, map: map.name, players: players.size, max: size, round };
+    const { mode, round, score, players, size, difficulty } = world;
+    const entry = { room: this.room, mode, map: map.name, difficulty, players: players.size, max: size, round };
     this.changeListing(() => publishRoom(this.env, { ...entry, score: [...score] }));
   }
 

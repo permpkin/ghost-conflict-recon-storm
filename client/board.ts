@@ -1,3 +1,4 @@
+import { DIFFICULTY_NAMES } from "../shared/difficulty";
 import { type MatchSummary, mostSquads, type PlayerInfo, SQUAD_SIZE, type Tally, type Team, TEAM_NAMES } from "../shared/protocol";
 import { find, make, makeButton } from "./dom";
 import type { Connection } from "./net";
@@ -122,6 +123,7 @@ export class Board {
     } else {
       this.title.textContent = over ? (phase === "won0" ? "Mission complete" : "Mission failed") : "Co-op mission";
     }
+    if (net.mode !== "versus") this.title.append(` (${DIFFICULTY_NAMES[net.difficulty].toLowerCase()})`);
     // After a match, include the people who already left.
     if (this.result && !free) {
       this.table.replaceChildren(tallies(this.result.players, net.mode, this.result.you));

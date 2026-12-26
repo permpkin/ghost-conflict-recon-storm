@@ -26,6 +26,7 @@ import {
   type Visit,
 } from "../shared/protocol";
 import type { Scenery } from "../shared/scenery";
+import type { Difficulty } from "../shared/difficulty";
 import { type Input, TICK_RATE } from "../shared/soldier";
 import { DELAY_TICKS, type FeedHandlers, MatchFeed } from "./feed";
 import { Recorder, type Recording } from "./replay/recorder";
@@ -34,6 +35,7 @@ export interface JoinOptions {
   room: string;
   mode: Mode;
   size: MatchSize | null;
+  difficulty: Difficulty;
   name: string;
   map: string;
   visit: Visit;
@@ -59,6 +61,7 @@ export interface NetHandlers extends FeedHandlers {
 export class Connection extends MatchFeed {
   room = "";
   size: MatchSize = 4;
+  difficulty: Difficulty = "normal";
   /** Strangers can find this match in the public list. */
   open = false;
   /** Lets friends without an account join a public match. */
@@ -82,6 +85,7 @@ export class Connection extends MatchFeed {
     const url = new URL(`/ws/${options.room}`, location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("mode", options.mode);
+    url.searchParams.set("difficulty", options.difficulty);
     url.searchParams.set("name", options.name);
     url.searchParams.set("map", options.map);
     url.searchParams.set("visit", options.visit);
@@ -141,7 +145,7 @@ export class Connection extends MatchFeed {
     this.scenery = await this.on.map(given);
     if (!this.scenery) return;
     this.recorder.begin(given);
-    this.ai = new AiDirector(this.scenery.map);
+    this.ai = new AiDirector(this.scenery.map, Math.random, this.difficulty);
     this.scenery.listen((area) => this.ai?.mapChanged(area));
     this.waiting = null;
     for (const m of messages) this.receive(m);
@@ -163,6 +167,7 @@ export class Connection extends MatchFeed {
         this.room = m.room;
         this.mode = m.mode;
         this.size = m.size;
+        this.difficulty = m.difficulty;
         this.open = m.open;
         this.invite = m.invite;
         this.on.welcome();

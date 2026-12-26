@@ -11,27 +11,27 @@ import type { Tear } from "./wounds";
 
 /** Parents always come before their children. Bones point down -Y and face -Z at rest. */
 const BONES = {
-  hips: { parent: null, at: [0, 0.93, 0] },
+  hips: { parent: null, at: [0, 0.97, 0] },
   belly: { parent: "hips", at: [0, 0.12, 0] },
   chest: { parent: "belly", at: [0, 0.18, 0] },
-  head: { parent: "chest", at: [0, 0.31, 0] },
-  armR: { parent: "chest", at: [0.2, 0.27, 0] },
-  foreR: { parent: "armR", at: [0, -0.29, 0] },
+  head: { parent: "chest", at: [0, 0.27, 0] },
+  armR: { parent: "chest", at: [0.165, 0.2, 0] },
+  foreR: { parent: "armR", at: [0, -0.28, 0] },
   handR: { parent: "foreR", at: [0, -0.26, 0] },
-  armL: { parent: "chest", at: [-0.2, 0.27, 0] },
-  foreL: { parent: "armL", at: [0, -0.29, 0] },
+  armL: { parent: "chest", at: [-0.165, 0.2, 0] },
+  foreL: { parent: "armL", at: [0, -0.28, 0] },
   handL: { parent: "foreL", at: [0, -0.26, 0] },
-  legR: { parent: "hips", at: [0.1, -0.02, 0] },
+  legR: { parent: "hips", at: [0.1, -0.055, 0] },
   shinR: { parent: "legR", at: [0, -0.44, 0] },
   footR: { parent: "shinR", at: [0, -0.43, 0] },
-  legL: { parent: "hips", at: [-0.1, -0.02, 0] },
+  legL: { parent: "hips", at: [-0.1, -0.055, 0] },
   shinL: { parent: "legL", at: [0, -0.44, 0] },
   footL: { parent: "shinL", at: [0, -0.43, 0] },
 } as const satisfies Record<string, { parent: string | null; at: readonly [number, number, number] }>;
 
 export type BoneName = keyof typeof BONES;
 export const BONE_NAMES = Object.keys(BONES) as BoneName[];
-export const ARM = { upper: 0.29, lower: 0.26 };
+export const ARM = { upper: 0.28, lower: 0.26 };
 export const LEG = { upper: 0.44, lower: 0.43, ankle: 0.08 };
 
 export interface Joint {
@@ -88,6 +88,9 @@ class BodyBuilder {
   readonly parts: [THREE.BufferGeometry[], THREE.BufferGeometry[]] = [[], []];
   private readonly rest = restPositions();
 
+  /** `shift` moves what the chest carries. */
+  constructor(private readonly shift: Size = [0, 0, 0]) {}
+
   /** Rounded tube along Y, tapering from top to bottom. */
   tube(bone: BoneName, at: Size, size: Size, taper: number, color: number, slot = CAMO): void {
     const g = new THREE.CylinderGeometry(0.5, 0.5 * taper, 1, 8, 1);
@@ -105,7 +108,8 @@ class BodyBuilder {
   private push(g: THREE.BufferGeometry, bone: BoneName, at: Size, size: Size, color: number, slot: number): void {
     const root = this.rest[bone];
     g.scale(...size);
-    g.translate(at[0] + root.x, at[1] + root.y, at[2] + root.z);
+    const [x, y, z] = bone === "chest" ? this.shift : [0, 0, 0];
+    g.translate(at[0] + root.x + x, at[1] + root.y + y, at[2] + root.z + z);
     const n = g.attributes.position.count;
     const c = new THREE.Color(color);
     const colors = new Float32Array(n * 3);
@@ -143,7 +147,7 @@ function bodyGeometry(kit: Kit): THREE.BufferGeometry {
 
   b.tube("hips", [0, 0, 0], [0.34, 0.24, 0.24], 0.95, cloth);
   b.tube("belly", [0, 0.09, 0], [0.33, 0.22, 0.22], 1, cloth);
-  b.tube("chest", [0, 0.15, 0], [0.42, 0.34, 0.26], 0.82, cloth);
+  b.tube("chest", [0, 0.115, 0], [0.38, 0.3, 0.25], 0.88, cloth);
   b.tube("head", [0, 0.02, 0], [0.12, 0.12, 0.12], 1, skin, PLAIN);
   b.tube("head", [0, 0.12, -0.015], [0.165, 0.18, 0.19], 0.78, skin, PLAIN);
   b.box("head", [0, 0.115, -0.115], [0.03, 0.045, 0.03], skin, PLAIN);
@@ -285,6 +289,12 @@ export const HAND_ON_GUN = new THREE.Quaternion().setFromRotationMatrix(basis([1
 /** From the original hand to ours. */
 export const HAND_IN_HAND = new THREE.Quaternion().setFromRotationMatrix(arm(1).invert());
 
+/** Ours is a little taller from the hips to the neck, and its hips, shoulders and neck are in one line. In the original they are this far ahead. */
+const AHEAD = 0.045;
+const TORSO = new THREE.Matrix4().makeScale(1, 0.57 / 0.533, 1).setPosition(0, 0, AHEAD);
+/** Gear on the chest of an original body follows from that. */
+const ON_ORIGINAL: Size = [0, 0.03, AHEAD];
+
 /** Which of our bones carries each original one, and how the original lies in it. Torsos stand alike in both. */
 function carrier(name: string): { bone: BoneName; way: THREE.Matrix4 | null } {
   const torso: Record<string, BoneName> = {
@@ -308,7 +318,7 @@ function originalSkeleton({ bones: list }: OriginalSoldier, bones: Record<BoneNa
   const rest = restPositions();
   const inverses = list.map(({ name, inverse }) => {
     const { bone, way } = carrier(name);
-    if (!way) return new THREE.Matrix4().setPosition(rest.hips.clone().sub(rest[bone]));
+    if (!way) return new THREE.Matrix4().setPosition(rest.hips.clone().sub(rest[bone])).multiply(TORSO);
     // Toes stay in line with the foot.
     const from = name.endsWith("Toe") ? list.find((b) => b.name === `${name[0]}Foot`)!.inverse : inverse;
     return way.clone().multiply(from);
@@ -318,6 +328,8 @@ function originalSkeleton({ bones: list }: OriginalSoldier, bones: Record<BoneNa
 
 export interface Rig {
   mesh: THREE.SkinnedMesh;
+  /** How much further back than our own body this one reaches. */
+  back: number;
   apply(pose: Pose): void;
   /** Take the model apart at these joints, and leave out what is gone. */
   tear(off: readonly Tear[], gone: readonly Tear[]): void;
@@ -341,7 +353,7 @@ function placeholder(kit: Kit): THREE.SkinnedMesh {
 function radioGeometry(): THREE.BufferGeometry {
   let geometry = geometries.get("radio");
   if (!geometry) {
-    const b = new BodyBuilder();
+    const b = new BodyBuilder(ON_ORIGINAL);
     radioPack(b);
     geometries.set("radio", (geometry = mergeGeometries(b.parts[PLAIN])));
   }
@@ -354,7 +366,7 @@ function extras(kit: Kit): THREE.SkinnedMesh | null {
   const key = `extras:${kit.model}:${kit.cloth}`;
   let geometry = geometries.get(key);
   if (!geometry) {
-    const b = new BodyBuilder();
+    const b = new BodyBuilder(ON_ORIGINAL);
     const { web } = GEAR[kit.cloth];
     if (kit.model === "recon") lightGear(b, web);
     else armour(b, web);
@@ -451,6 +463,7 @@ export function createRig(kit: Kit): Rig {
   const inverse = new THREE.Quaternion();
   return {
     mesh,
+    back: original ? AHEAD : 0,
     mend,
     tear(off, gone) {
       mend();
@@ -569,7 +582,7 @@ export function createWeapon(gun: GunId, hostile: boolean): GunModel {
   const original = originalWeapon((hostile && ENEMY_GUN_MODELS[gun]) || GUN_MODELS[gun]);
   if (original) {
     const { model, muzzle, support } = original;
-    const reach = sidearm ? -0.45 : -0.27;
+    const reach = sidearm ? -0.39 : -0.22;
     return { model: new THREE.Group().add(model.clone()), muzzle: muzzle.z, fore: support.p.z, feed: -0.12, rise: muzzle.y, support, reach };
   }
   const model = new THREE.Group();
@@ -587,7 +600,7 @@ export function createWeapon(gun: GunId, hostile: boolean): GunModel {
     add(steel, 0, 0.032, -0.05, 0.028, 0.025, 0.14);
     add(grip, 0, -0.02, 0.01, 0.034, 0.11, 0.05, 0.22);
     if (magazine > 0) add(steel, 0, -0.06 - magazine / 2, 0.025, 0.024, magazine, 0.036, 0.22);
-    return { model, muzzle: 0.03 - slide, fore: 0, feed: 0.03, rise: 0.065, reach: -0.45 };
+    return { model, muzzle: 0.03 - slide, fore: 0, feed: 0.03, rise: 0.065, reach: -0.39 };
   }
   const { barrel, stock, feed, ...has } = BUILDS[gun];
   const grip = hostile || has.wood ? wood : furniture;
@@ -605,7 +618,7 @@ export function createWeapon(gun: GunId, hostile: boolean): GunModel {
   if (feed === "belt") add(furniture, 0, -0.05, -0.15, 0.13, 0.14, 0.14);
   else if (feed === "drum") add(steel, 0, -0.05, -0.15, 0.07, 0.15, 0.15);
   else add(steel, 0, 0.025 - feed.length / 2, gun === "sniper" ? -0.12 : -0.15, 0.03, feed.length, 0.065, hostile ? 0.4 : feed.tilt);
-  return { model, muzzle: -barrel - 0.1, fore: Math.max(-0.3, -0.24 - guard / 2), feed: -0.15, rise: 0.065, reach: -0.27 };
+  return { model, muzzle: -barrel - 0.1, fore: Math.max(-0.3, -0.24 - guard / 2), feed: -0.15, rise: 0.065, reach: -0.22 };
 }
 
 const isSidearm = (gun: GunId): gun is SecondaryId => gun in SECONDARIES;

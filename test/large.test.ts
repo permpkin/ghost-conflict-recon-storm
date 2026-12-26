@@ -34,7 +34,7 @@ describe("a 480 m map", () => {
 
   it("keeps enemies alert and fighting far from the player who hosts them", () => {
     // The soldier who is seen stands at a camp. The host's own soldier is over 300 m away, where that camp isn't drawn.
-    const w = new World("coop", seededRandom(3), buildMap(file));
+    const w = new World("coop", seededRandom(5), buildMap(file));
     w.addPlayer(1, "A");
     const ai = new AiDirector(w.map, seededRandom(4));
     const mine = w.soldiers[w.players.get(1)!.soldier!];

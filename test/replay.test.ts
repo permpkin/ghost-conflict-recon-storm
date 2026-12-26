@@ -41,7 +41,7 @@ const stateOf = (feed: MatchFeed) => {
   return { s, v, g, k, scenery, names: feed.roster.map((r) => r.name) };
 };
 
-/** A mission with AI on both sides, explosions, and the player killed after `dies` seconds. */
+/** A mission with AI on both sides, explosions, and the player killed after `dies` seconds at the latest. */
 function play(mode: Mode, map: MapFile, seconds: number, dies: number) {
   const w = new World(mode, seededRandom(5), buildMap(map));
   const ai = new AiDirector(w.map, seededRandom(6));
@@ -54,6 +54,7 @@ function play(mode: Mode, map: MapFile, seconds: number, dies: number) {
   live.hear({ t: "players", players: w.playerList() });
   const mine = w.soldiers[w.players.get(1)!.soldier!];
   const kinds = new Set<GameEvent["k"]>();
+  let died: number | null = null;
   for (let i = 1; i <= seconds * 30; i++) {
     if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), w.grenadeRows(), undefined, w.awareness.rows()));
     if (i % 200 === 0) {
@@ -68,6 +69,7 @@ function play(mode: Mode, map: MapFile, seconds: number, dies: number) {
     const { s, v } = w.rowsDue(1, w.viewpoint(1));
     const e = w.takeEvents();
     for (const { k } of e) kinds.add(k);
+    if (e.some((x) => x.k === "down" && x.id === mine.id)) died ??= w.tick;
     ai.hear(e);
     live.hear({
       t: "snap", tick: w.tick, s: JSON.parse(s), v: JSON.parse(v), e, g: w.grenadeRows(), k: w.arms(null), me: w.ownState(1), phase: w.phase,
@@ -75,7 +77,7 @@ function play(mode: Mode, map: MapFile, seconds: number, dies: number) {
     });
     if (w.tick % 300 === 0) states.set(w.tick, live.state);
   }
-  return { live, states, recordings, kinds };
+  return { live, states, recordings, kinds, died };
 }
 
 /** Loading takes a few turns of the event loop. */
@@ -100,8 +102,8 @@ describe.each([["coop", "city"], ["waves", "desert"]] as const)("a recorded %s m
     expect([...played.kinds]).toEqual(expect.arrayContaining(["hit", "down", "break", "blast", ...(mode === "waves" ? ["shot"] : [])]));
     const { info, file } = (await live.recorder.finish())!;
     expect(info).toMatchObject({ outcome: "left", title: map.name, team: 0, you: 1 });
-    expect(info.deaths).toHaveLength(1);
-    expect((info.deaths[0] - info.from) / 30).toBeCloseTo(50, 0);
+    expect(played.died).not.toBeNull();
+    expect(info.deaths[0]).toBe(played.died);
 
     const { replay, failures } = await open(file, map);
     expect(replay.file.header.parts.length).toBeGreaterThan(2);

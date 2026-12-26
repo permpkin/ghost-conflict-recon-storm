@@ -21,9 +21,9 @@ describe("joining a match", () => {
       roster: ignore, recruits: ignore, own: ignore, welcome: ignore, result: ignore, notice: ignore, closed: ignore, recorded: ignore,
       events: (list) => events.push(...list.map((e) => e.k)),
     };
-    const net = new Connection({ room: "r", mode: "coop", name: "T", map: "desert", visit: "v" as never, invite: "", size: null, team: null, ownSquad: false, outfits: STANDARD }, handlers);
+    const net = new Connection({ room: "r", mode: "coop", name: "T", map: "desert", visit: "v" as never, invite: "", size: null, difficulty: "normal", team: null, ownSquad: false, outfits: STANDARD }, handlers);
     const say = (m: object) => socket.dispatchEvent(Object.assign(new Event("message"), { data: JSON.stringify(m) }));
-    say({ t: "welcome", you: 2, room: "r", mode: "coop", size: 4, open: false, invite: "", map: file });
+    say({ t: "welcome", you: 2, room: "r", mode: "coop", size: 4, difficulty: "normal", open: false, invite: "", map: file });
     say({ t: "roster", round: 1, soldiers: [] });
     say({ t: "snap", tick: 1, s: [], v: [], g: [], hosts: [1, 1], phase: "playing", e: [{ k: "boom" }, { k: "dig", rows: [] }] });
     say({ t: "snap", tick: 2, s: [], v: [] });

@@ -1,3 +1,4 @@
+import type { Difficulty } from "./difficulty";
 import type { DiveKind } from "./dive";
 import { type Outfit, type Outfits, parseOutfits, type Role } from "./loadout";
 import type { Biome } from "./map";
@@ -65,6 +66,7 @@ export const MAX_INPUTS = 3;
 export interface WaveTraits {
   /** 0 for the first wave, 1 at their best. */
   skill: number;
+  /** Most grenades any of them carries, whatever the difficulty. */
   grenades: number;
 }
 
@@ -94,6 +96,8 @@ export interface RosterEntry {
   route?: number;
   /** Id of the vehicle this enemy crews. */
   crew?: number;
+  /** Grenades a placed enemy had when this was sent. */
+  grenades?: number;
   /** Came with a wave, and always heads for the squad. */
   wave?: WaveTraits;
 }
@@ -126,6 +130,8 @@ export interface MatchSummary {
   id: string;
   mode: Mode;
   map: string;
+  /** Missing from matches kept in the browser before there was a choice. */
+  difficulty?: Difficulty;
   open: boolean;
   ended: number;
   seconds: number;
@@ -141,6 +147,7 @@ export interface RoomInfo {
   room: string;
   mode: Mode;
   map: string;
+  difficulty: Difficulty;
   players: number;
   max: number;
   round: number;
@@ -318,7 +325,7 @@ export interface LevelRef {
 }
 
 export type ServerMessage =
-  | { t: "welcome"; you: number; room: string; mode: Mode; size: MatchSize; open: boolean; invite: string; tick: number; map: MapFile | LevelRef }
+  | { t: "welcome"; you: number; room: string; mode: Mode; size: MatchSize; difficulty: Difficulty; open: boolean; invite: string; tick: number; map: MapFile | LevelRef }
   /** Starts a round. The snapshot after it is complete. */
   | { t: "roster"; round: number; soldiers: RosterEntry[] }
   /** New people, who may take the places of some who are gone, or soldiers whose outfit changed. */

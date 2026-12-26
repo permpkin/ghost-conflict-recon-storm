@@ -67,21 +67,29 @@ interface Shape {
 }
 
 const SHAPES: Record<"stand" | "run" | "sprint" | "crouch" | "sneak" | "prone" | "fallen" | "sit" | "held", Shape> = {
-  stand: { hipY: 0.925, hipZ: 0.02, lie: 0, lean: 0.1, footY: 0, footZR: 0.1, footZL: -0.12, spread: 0.13 },
-  run: { hipY: 0.88, hipZ: 0.02, lie: 0, lean: 0.2, footY: 0, footZR: 0, footZL: 0, spread: 0.1 },
-  sprint: { hipY: 0.84, hipZ: 0.05, lie: 0, lean: 0.42, footY: 0, footZR: 0, footZL: 0, spread: 0.08 },
-  crouch: { hipY: 0.44, hipZ: 0.06, lie: 0, lean: 0.22, footY: 0, footZR: 0.3, footZL: -0.27, spread: 0.15 },
-  sneak: { hipY: 0.58, hipZ: 0.08, lie: 0, lean: 0.42, footY: 0, footZR: 0.05, footZL: -0.05, spread: 0.13 },
-  prone: { hipY: 0.17, hipZ: 0.3, lie: 1.42, lean: -0.28, footY: 0.02, footZR: 1.08, footZL: 1.12, spread: 0.2 },
+  stand: { hipY: 0.965, hipZ: 0.02, lie: 0, lean: 0.1, footY: 0, footZR: 0.1, footZL: -0.12, spread: 0.13 },
+  run: { hipY: 0.92, hipZ: 0.02, lie: 0, lean: 0.2, footY: 0, footZR: 0, footZL: 0, spread: 0.1 },
+  sprint: { hipY: 0.88, hipZ: 0.05, lie: 0, lean: 0.42, footY: 0, footZR: 0, footZL: 0, spread: 0.08 },
+  crouch: { hipY: 0.48, hipZ: 0.06, lie: 0, lean: 0.22, footY: 0, footZR: 0.3, footZL: -0.27, spread: 0.15 },
+  sneak: { hipY: 0.62, hipZ: 0.08, lie: 0, lean: 0.42, footY: 0, footZR: 0.05, footZL: -0.05, spread: 0.13 },
+  prone: { hipY: 0.17, hipZ: 0.26, lie: 1.42, lean: -0.28, footY: 0.02, footZR: 1.08, footZL: 1.12, spread: 0.2 },
   sit: { hipY: 0.45, hipZ: 0.02, lie: 0, lean: 0.02, footY: 0, footZR: -0.44, footZL: -0.4, spread: 0.13 },
-  held: { hipY: 0.86, hipZ: 0.02, lie: 0, lean: -0.22, footY: 0, footZR: -0.12, footZL: 0.06, spread: 0.15 },
-  fallen: { hipY: 0.15, hipZ: 0, lie: -1.5, lean: 0, footY: 0.02, footZR: -0.78, footZL: -0.68, spread: 0.18 },
+  held: { hipY: 0.9, hipZ: 0.02, lie: 0, lean: -0.22, footY: 0, footZR: -0.12, footZL: 0.06, spread: 0.15 },
+  fallen: { hipY: 0.15, hipZ: 0.04, lie: -1.5, lean: 0, footY: 0.02, footZR: -0.78, footZL: -0.68, spread: 0.18 },
 };
 
 /** How far each model's pack sticks out behind the chest. */
 const PACK: Record<ModelId, number> = { rifleman: 0.29, support: 0.38, scout: 0.27, medic: 0.36, recon: 0.25, breacher: 0.26 };
 /** Armbands of the two sides in versus. */
 const BANDS = [0x2f7fe0, 0xd23c28] as const;
+
+/** How far a leg stretches before the hips sink or the heel lifts. A little short of straight, where knees would snap. */
+const REACH = (LEG.upper + LEG.lower) * 0.985;
+/** From the ankle to the ball of the foot, which stays down when the heel lifts. */
+const BALL = new THREE.Vector3(0, -LEG.ankle, -0.13);
+
+/** Closest the support hand comes to the trigger, along the barrel. */
+const NEAREST_GRIP = -0.14;
 
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -149,6 +157,8 @@ export class SoldierView {
   private readonly walk = new Frame();
   private readonly act = new Frame();
   private moving = 0;
+  /** How much of the recorded torso the legs have lately left room for. */
+  private stoop = 1;
   private reloadedFor = 0;
 
   constructor(
@@ -170,8 +180,8 @@ export class SoldierView {
       band: versus ? BANDS[info.team] : null,
     });
     this.guns = [createWeapon(primary, hostile), createWeapon(secondary, hostile)];
-    this.backZ = hostile ? (info.radio ? 0.36 : 0.19) : PACK[model];
-    this.ragdoll = new Ragdoll(map, physics, this.backZ > 0.25);
+    this.backZ = (hostile ? (info.radio ? 0.36 : 0.19) : PACK[model]) + this.rig.back;
+    this.ragdoll = new Ragdoll(map, physics, this.backZ - this.rig.back > 0.25);
     this.group.add(this.rig.mesh, ...this.guns.map((g) => g.model));
     const foot = (): Foot => ({
       planted: new THREE.Vector3(),
@@ -336,7 +346,8 @@ export class SoldierView {
     this.stepMotion(dt, s, speed);
     this.stepFeet(dt, s, speed);
     this.poseTorso(s);
-    this.actTorso(s);
+    this.actTorso(dt, s);
+    this.sinkToFeet();
     this.poseDive();
     this.poseLegs(s);
     this.poseWeapon(s);
@@ -537,7 +548,7 @@ export class SoldierView {
   }
 
   /** Take over the recorded torso, bent further by aim, lean and cover, with the head where the server has it. */
-  private actTorso(s: SoldierState): void {
+  private actTorso(dt: number, s: SoldierState): void {
     if (this.acted < 0.001) return;
     const { hips, belly, chest, head } = this.pose;
     const { act } = this;
@@ -558,27 +569,54 @@ export class SoldierView {
       for (const [, from, n] of up) hips.p.sub(boneOffset(n).applyQuaternion(from.q));
     };
     // The recorded people stoop more than ours, which would lift the hips too high for the feet to stay down.
-    let [least, most] = [0, this.acted];
+    let [least, most] = [0, 1];
     bendTo(most);
-    if (!this.legsReach()) {
-      for (let i = 0; i < 5; i++) {
-        const middle = (least + most) / 2;
-        bendTo(middle);
-        if (this.legsReach()) least = middle;
-        else most = middle;
-      }
-      bendTo(least);
+    if (this.legsReach()) least = most;
+    for (let i = 0; i < 5 && least < most; i++) {
+      const middle = (least + most) / 2;
+      bendTo(middle);
+      if (this.legsReach()) least = middle;
+      else most = middle;
     }
+    // What the legs allow changes with every step. The torso and the gun shouldn't swing along.
+    this.stoop = damp(this.stoop, least, 2.5, dt);
+    bendTo(this.stoop * this.acted);
     for (const [to, from, n] of up) to.p.copy(boneOffset(n)).applyQuaternion(from.q).add(from.p);
   }
 
-  /** Whether the lower foot can stay where it is with the hips where they are. */
+  /** Whether the feet can stay where they are, once the hips have sunk as far as they may. A lifted foot matters less. */
   private legsReach(): boolean {
+    const { R, L } = this.feet;
+    const low = Math.min(R.now.y, L.now.y);
+    return (["R", "L"] as const).every((k) => this.sinkFor(k) - (this.feet[k].now.y - low) * 3 <= this.mostSink());
+  }
+
+  private ankleAt(k: "R" | "L"): THREE.Vector3 {
+    const at = this.feet[k].now.clone();
+    at.y += this.groundUnder(at) + LEG.ankle + this.shape.footY;
+    return at;
+  }
+
+  /** How far the hips have to come down for a leg to reach its foot without locking the knee. */
+  private sinkFor(k: "R" | "L"): number {
     const { hips } = this.pose;
-    const k = this.feet.R.now.y < this.feet.L.now.y ? "R" : "L";
-    const { x, y, z } = this.feet[k].now;
-    const ankle = new THREE.Vector3(x, y + this.groundUnder(this.feet[k].now) + LEG.ankle + this.shape.footY, z);
-    return boneOffset(`leg${k}`).applyQuaternion(hips.q).add(hips.p).distanceTo(ankle) < (LEG.upper + LEG.lower) * 0.995;
+    const root = boneOffset(`leg${k}`).applyQuaternion(hips.q).add(hips.p);
+    const ankle = this.ankleAt(k);
+    const aside = Math.hypot(root.x - ankle.x, root.z - ankle.z);
+    return root.y - ankle.y - Math.sqrt(Math.max(0, REACH * REACH - aside * aside));
+  }
+
+  /** The head may be this much lower than the server has it, which keeps it well inside its hit area. */
+  private mostSink(): number {
+    return THREE.MathUtils.clamp(THREE.MathUtils.mapLinear(this.shape.hipY, 0.92, 0.62, 0.06, 0.12), 0.06, 0.12);
+  }
+
+  /** Bring the whole body down where the legs would otherwise be too short for the step. */
+  private sinkToFeet(): void {
+    const upright = 1 - Math.min(1, Math.abs(this.shape.lie));
+    if (this.ride || upright === 0) return;
+    const sink = THREE.MathUtils.clamp(Math.max(this.sinkFor("R"), this.sinkFor("L")), 0, this.mostSink()) * upright;
+    for (const n of ["hips", "belly", "chest", "head"] as const) this.pose[n].p.y -= sink;
   }
 
   // -- Legs --------------------------------------------------------------------
@@ -603,7 +641,10 @@ export class SoldierView {
     }
     const flat = Math.abs(this.shape.lie) > 0.7;
     const [vx, vz] = this.localVelocity(s);
-    const cycle = flat ? 0.9 : 1.15 + speed * 0.29;
+    const across = speed > 0.05 ? Math.abs(vx) / speed : 0;
+    // Legs reach less far to the side, and further back than ahead, because the heel comes up.
+    const cycle = flat ? 0.9 : (0.95 + speed * 0.29) * (1 - 0.2 * across);
+    const behind = flat ? 0 : 0.09 * (1 - across) * THREE.MathUtils.smoothstep(speed, 0.15, 0.9);
     const duty = THREE.MathUtils.clamp(0.66 - speed * 0.05, 0.36, 0.62);
     // Recorded steps have their own length.
     if (this.acted < 0.001) this.phase = (this.phase + (speed * dt) / cycle) % 1;
@@ -621,7 +662,7 @@ export class SoldierView {
         const along =
           t < duty ? half - t * cycle : THREE.MathUtils.lerp(-half, half, THREE.MathUtils.smoothstep(swing, 0, 1));
         walk.x += (vx / speed) * along * (flat ? 0.3 : 1);
-        walk.z += (vz / speed) * along * (flat ? 0.3 : 1);
+        walk.z += (vz / speed) * along * (flat ? 0.3 : 1) + behind;
         if (t >= duty && !flat) walk.y += Math.sin(swing * Math.PI) * (0.06 + speed * 0.05);
       }
       if (this.acted >= 0.001) {
@@ -641,7 +682,7 @@ export class SoldierView {
     if (release) {
       foot.planted.copy(g.localToWorld(foot.now.clone()));
       foot.swing = 1;
-    } else if (foot.swing >= 1 && other.swing >= 1 && Math.hypot(want.x - foot.planted.x, want.z - foot.planted.z) > 0.14) {
+    } else if (foot.swing >= 1 && other.swing >= 1 && Math.hypot(want.x - foot.planted.x, want.z - foot.planted.z) > 0.1) {
       foot.from.copy(foot.planted);
       foot.swing = 0;
     }
@@ -687,8 +728,7 @@ export class SoldierView {
       const out = k === "R" ? 1 : -1;
       const root = boneOffset(`leg${k}`).applyQuaternion(hips.q).add(hips.p);
       const foot = this.feet[k].now;
-      const target = foot.clone();
-      target.y += this.groundUnder(foot) + LEG.ankle + this.shape.footY;
+      const target = this.ankleAt(k);
       const upright = new THREE.Vector3(out * 0.18, 0, -1);
       const lying = new THREE.Vector3(out * 0.8, this.shape.lie > 0 ? -0.5 : 1, 0);
       const pole = upright.lerp(lying, flat);
@@ -703,22 +743,46 @@ export class SoldierView {
         target.lerp(tucked, share);
         pole.lerp(new THREE.Vector3(out * 0.18, 0, -1).applyQuaternion(hips.q), share);
       }
-      const leg = solveLimb(root, target, LEG.upper, LEG.lower, pole);
       const thigh = this.pose[`leg${k}`];
       const shin = this.pose[`shin${k}`];
       const ankle = this.pose[`foot${k}`];
-      thigh.p.copy(root);
-      shin.p.copy(leg.mid);
-      ankle.p.copy(leg.end);
-      pointBone(root, leg.mid, leg.bend, thigh.q);
-      pointBone(leg.mid, leg.end, leg.bend, shin.q);
       // Toes drop as the heel lifts, and trail behind when prone.
       const lift = THREE.MathUtils.clamp(foot.y * 2.6, 0, 0.8);
       const kneel = s.stance === Stance.Crouch && foot.z > 0.15 ? 0.7 : 0;
       const toe = this.shape.lie > 0 ? this.shape.lie * 0.95 : this.shape.lie * 0.8;
       ankle.q.setFromAxisAngle(X, -(lift + kneel * (1 - flat) + toe));
       if (this.acted >= 0.001) ankle.q.slerp(this.act.turn(`foot${k}`), this.acted);
+      if (share === 0 && !this.ride) {
+        this.liftHeel(root, target, ankle.q, 1 - flat);
+        shortenStep(root, target);
+      }
+      const leg = solveLimb(root, target, LEG.upper, LEG.lower, pole);
+      thigh.p.copy(root);
+      shin.p.copy(leg.mid);
+      ankle.p.copy(leg.end);
+      pointBone(root, leg.mid, leg.bend, thigh.q);
+      pointBone(leg.mid, leg.end, leg.bend, shin.q);
       if (share > 0) ankle.q.slerp(shin.q.clone().multiply(new THREE.Quaternion().setFromAxisAngle(X, -0.7)), share);
+    }
+  }
+
+  /** Roll a foot that trails too far behind over its ball, as far as the leg needs. */
+  private liftHeel(root: THREE.Vector3, target: THREE.Vector3, turn: THREE.Quaternion, share: number): void {
+    if (share < 0.01 || target.z <= root.z || target.distanceTo(root) <= REACH) return;
+    const flat = turn.clone();
+    const ball = BALL.clone().applyQuaternion(flat).add(target);
+    const roll = (angle: number) => {
+      turn.copy(flat).multiply(new THREE.Quaternion().setFromAxisAngle(X, -angle * share));
+      return target.copy(BALL).applyQuaternion(turn).negate().add(ball).distanceTo(root) <= REACH;
+    };
+    let [least, most] = [0, 0.9];
+    if (roll(most)) {
+      for (let i = 0; i < 7; i++) {
+        const middle = (least + most) / 2;
+        if (roll(middle)) most = middle;
+        else least = middle;
+      }
+      roll(most);
     }
   }
 
@@ -788,7 +852,7 @@ export class SoldierView {
       .add(head.p);
 
     const readyQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.pitch * 0.4 - 0.42 + s.tilt, side * 0.3 + s.twist, 0, "YXZ"));
-    const readyP = new THREE.Vector3(side * 0.13, 0.08, -0.25).applyQuaternion(chest.q).add(chest.p);
+    const readyP = new THREE.Vector3(side * 0.12, 0.05, -0.25).applyQuaternion(chest.q).add(chest.p);
 
     const runQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.5, side * 1.05, side * 0.3, "YXZ"));
     const swing = Math.sin(this.phase * Math.PI * 2) * 0.05;
@@ -878,7 +942,17 @@ export class SoldierView {
       new THREE.Vector3(x, y, z).applyQuaternion(w.quaternion).add(w.position);
     const original = this.gun.support;
     const trigger = original ? w.position.clone() : onWeapon(0, 0, 0.015);
-    const support = original ? onWeapon(original.p.x * Math.sign(this.side || 1), original.p.y, original.p.z) : onWeapon(this.held === 1 ? -this.side * 0.035 : 0, 0.01, this.gun.fore);
+    const [gripX, gripY, grip] = original ? [original.p.x * Math.sign(this.side || 1), original.p.y, original.p.z] : [this.held === 1 ? -this.side * 0.035 : 0, 0.01, this.gun.fore];
+    const support = onWeapon(gripX, gripY, grip);
+    if (this.held === 0) {
+      // On long guns the hand comes back along the barrel to where the arm still has a bend in it.
+      const shoulder = boneOffset(this.side > 0 ? "armL" : "armR").applyQuaternion(chest.q).add(chest.p);
+      const most = (ARM.upper + ARM.lower) * 0.97;
+      for (let z = grip; z < NEAREST_GRIP && support.distanceTo(shoulder) > most; ) {
+        z = Math.min(NEAREST_GRIP, z + support.distanceTo(shoulder) - most + 0.002);
+        support.copy(onWeapon(gripX, gripY, z));
+      }
+    }
     const onGun = support.clone();
     // Some of the recorded ways to stand leave that hand free.
     if (this.held === 0 && this.acted >= 0.001) support.lerp(this.act.place("support").applyQuaternion(chest.q).add(chest.p), this.acted * (1 - this.raised));
@@ -944,6 +1018,16 @@ export class SoldierView {
       hand.q.slerp(grip, Math.max(isTrigger, 1 - THREE.MathUtils.smoothstep(support.distanceTo(onGun), 0.03, 0.15)));
     }
   }
+}
+
+/** Bring a foot that is still out of reach in along the ground, instead of locking the knee and lifting the foot. */
+function shortenStep(root: THREE.Vector3, target: THREE.Vector3): void {
+  const [x, z] = [target.x - root.x, target.z - root.z];
+  const aside = Math.hypot(x, z);
+  const most = Math.sqrt(Math.max(0, REACH * REACH - (target.y - root.y) ** 2));
+  if (aside <= most) return;
+  target.x = root.x + (x * most) / aside;
+  target.z = root.z + (z * most) / aside;
 }
 
 function moodOf(s: SoldierState): Mood {

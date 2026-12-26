@@ -89,6 +89,8 @@ interface Clip {
   stride: number;
   /** Direction of travel. */
   way: THREE.Vector3;
+  /** How far along it each ankle is on average. */
+  middle: Record<"ankleR" | "ankleL", number>;
 }
 
 // How the original bones, which point along Y, map onto ours, which hang down -Y and face -Z.
@@ -101,6 +103,8 @@ const TORSO = basis([-1, 0, 0], [0, 1, 0], [0, 0, -1]);
 const GUN = basis([1, 0, 0], [0, 0, 1], [0, -1, 0]);
 const FOOT_TURN = new THREE.Quaternion().setFromRotationMatrix(FOOT);
 const RATE = 30;
+/** Middle of our shoulders, from the chest. */
+const SHOULDERS = boneOffset("armR").setX(0);
 
 function bake(scene: THREE.Object3D, clip: THREE.AnimationClip): Clip {
   const bone = (name: string) => {
@@ -113,7 +117,7 @@ function bake(scene: THREE.Object3D, clip: THREE.AnimationClip): Clip {
     const node = bone(track.name.slice(0, dot));
     return { read: track.InterpolantFactoryMethodLinear(new Float32Array(track.getValueSize())), node, moves: track.name.endsWith("position") };
   });
-  const [hips, belly, chest, hand, support] = ["SpineRoot01", "SpineMid", "SpineTop", "RHand", "LHand"].map(bone);
+  const [hips, belly, chest, neck, hand, support] = ["SpineRoot01", "SpineMid", "SpineTop", "Neck", "RHand", "LHand"].map(bone);
   const limbs = (["R", "L"] as const).map((k) => ({
     k,
     thigh: bone(`${k}Thigh`), calf: bone(`${k}Calf`), foot: bone(`${k}Foot`), upper: bone(`${k}Bicep`), fore: bone(`${k}Forearm`), hand: bone(`${k}Hand`),
@@ -157,12 +161,13 @@ function bake(scene: THREE.Object3D, clip: THREE.AnimationClip): Clip {
     frame.set("hips", turn(hips, TORSO));
     frame.set("belly", turn(belly, TORSO));
     frame.set("chest", chestTurn);
-    const head = ["belly", "chest", "head"] as const;
-    const lengths = [turn(hips, TORSO), turn(belly, TORSO), chestTurn];
-    frame.set("head", head.reduce((sum, n, j) => sum.add(boneOffset(n).applyQuaternion(lengths[j])), place(hips).sub(at)));
+    frame.set("head", place(neck).sub(at));
+    // Hands are measured from the shoulders, which are where the arms have to reach from.
+    const shoulders = place(limbs[0].upper).add(place(limbs[1].upper)).multiplyScalar(0.5);
+    const fromChest = (o: THREE.Object3D) => place(o).sub(shoulders).applyQuaternion(inChest).add(SHOULDERS);
     frame.set("gun", inChest.clone().multiply(turn(hand, GUN)));
-    frame.set("gunAt", place(hand).sub(place(chest)).applyQuaternion(inChest));
-    frame.set("support", place(support).sub(place(chest)).applyQuaternion(inChest));
+    frame.set("gunAt", fromChest(hand));
+    frame.set("support", fromChest(support));
     for (const { k, thigh, calf, foot, upper, fore, hand: end } of limbs) {
       frame.set(`foot${k}`, turn(foot, FOOT_TURN));
       const ankle = place(foot).sub(at);
@@ -173,7 +178,13 @@ function bake(scene: THREE.Object3D, clip: THREE.AnimationClip): Clip {
     frames.set(frame.data, i * SIZE);
   }
   const way = stride > 0.05 ? travel.divideScalar(stride) : new THREE.Vector3();
-  return { frames: stride > 0.05 ? alignSteps(frames, count, way) : frames, count, seconds, stride, way };
+  const average = (name: PlaceName) => {
+    const at = TURNS.length * 4 + PLACES.indexOf(name) * 3;
+    let sum = 0;
+    for (let i = 0; i < count; i++) sum += new THREE.Vector3().fromArray(frames, i * SIZE + at).dot(way);
+    return sum / count;
+  };
+  return { frames: stride > 0.05 ? alignSteps(frames, count, way) : frames, count, seconds, stride, way, middle: { ankleR: average("ankleR"), ankleL: average("ankleL") } };
 }
 
 /** Start every walk with the right foot furthest along, so walks can be mixed without crossing the legs. */
@@ -207,7 +218,7 @@ function sample(clip: Clip, phase: number, share: number, out: Frame, loop = tru
 type Way = Exclude<keyof Gait, "idle">;
 const WAYS: readonly (readonly [Way, number, number])[] = [["ahead", 0, -1], ["back", 0, 1], ["left", -1, 0], ["right", 1, 0]];
 /** Beyond this, running faster means quicker steps rather than longer ones. */
-const LONGEST_STEPS = 1.7;
+const LONGEST_STEPS = 1.35;
 
 /** Every motion in use, ready to mix. */
 export class Motions {
@@ -260,7 +271,7 @@ export class Motions {
       if (stretch > 1) {
         for (const k of ["ankleR", "ankleL"] as const) {
           const p = one.place(k);
-          one.set(k, p.addScaledVector(clip.way, p.dot(clip.way) * (stretch - 1)));
+          one.set(k, p.addScaledVector(clip.way, (p.dot(clip.way) - clip.middle[k]) * (stretch - 1)));
         }
       }
       out.add(one.data, share * moving * part);
