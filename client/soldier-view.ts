@@ -157,6 +157,8 @@ export class SoldierView {
   private readonly walk = new Frame();
   private readonly act = new Frame();
   private moving = 0;
+  /** How much of the recorded torso the legs have lately left room for. */
+  private stoop = 1;
   private reloadedFor = 0;
 
   constructor(
@@ -344,7 +346,7 @@ export class SoldierView {
     this.stepMotion(dt, s, speed);
     this.stepFeet(dt, s, speed);
     this.poseTorso(s);
-    this.actTorso(s);
+    this.actTorso(dt, s);
     this.sinkToFeet();
     this.poseDive();
     this.poseLegs(s);
@@ -546,7 +548,7 @@ export class SoldierView {
   }
 
   /** Take over the recorded torso, bent further by aim, lean and cover, with the head where the server has it. */
-  private actTorso(s: SoldierState): void {
+  private actTorso(dt: number, s: SoldierState): void {
     if (this.acted < 0.001) return;
     const { hips, belly, chest, head } = this.pose;
     const { act } = this;
@@ -567,17 +569,18 @@ export class SoldierView {
       for (const [, from, n] of up) hips.p.sub(boneOffset(n).applyQuaternion(from.q));
     };
     // The recorded people stoop more than ours, which would lift the hips too high for the feet to stay down.
-    let [least, most] = [0, this.acted];
+    let [least, most] = [0, 1];
     bendTo(most);
-    if (!this.legsReach()) {
-      for (let i = 0; i < 5; i++) {
-        const middle = (least + most) / 2;
-        bendTo(middle);
-        if (this.legsReach()) least = middle;
-        else most = middle;
-      }
-      bendTo(least);
+    if (this.legsReach()) least = most;
+    for (let i = 0; i < 5 && least < most; i++) {
+      const middle = (least + most) / 2;
+      bendTo(middle);
+      if (this.legsReach()) least = middle;
+      else most = middle;
     }
+    // What the legs allow changes with every step. The torso and the gun shouldn't swing along.
+    this.stoop = damp(this.stoop, least, 2.5, dt);
+    bendTo(this.stoop * this.acted);
     for (const [to, from, n] of up) to.p.copy(boneOffset(n)).applyQuaternion(from.q).add(from.p);
   }
 
@@ -749,7 +752,10 @@ export class SoldierView {
       const toe = this.shape.lie > 0 ? this.shape.lie * 0.95 : this.shape.lie * 0.8;
       ankle.q.setFromAxisAngle(X, -(lift + kneel * (1 - flat) + toe));
       if (this.acted >= 0.001) ankle.q.slerp(this.act.turn(`foot${k}`), this.acted);
-      if (share === 0 && !this.ride) this.liftHeel(root, target, ankle.q, 1 - flat);
+      if (share === 0 && !this.ride) {
+        this.liftHeel(root, target, ankle.q, 1 - flat);
+        shortenStep(root, target);
+      }
       const leg = solveLimb(root, target, LEG.upper, LEG.lower, pole);
       thigh.p.copy(root);
       shin.p.copy(leg.mid);
@@ -1012,6 +1018,16 @@ export class SoldierView {
       hand.q.slerp(grip, Math.max(isTrigger, 1 - THREE.MathUtils.smoothstep(support.distanceTo(onGun), 0.03, 0.15)));
     }
   }
+}
+
+/** Bring a foot that is still out of reach in along the ground, instead of locking the knee and lifting the foot. */
+function shortenStep(root: THREE.Vector3, target: THREE.Vector3): void {
+  const [x, z] = [target.x - root.x, target.z - root.z];
+  const aside = Math.hypot(x, z);
+  const most = Math.sqrt(Math.max(0, REACH * REACH - (target.y - root.y) ** 2));
+  if (aside <= most) return;
+  target.x = root.x + (x * most) / aside;
+  target.z = root.z + (z * most) / aside;
 }
 
 function moodOf(s: SoldierState): Mood {
