@@ -5,7 +5,7 @@ import { SURFACES } from "../../shared/surface";
 import { find, make, makeButton } from "../dom";
 import { Looks } from "../level-made";
 import { type LevelModel, litBy, loadLevelModel } from "../level-view";
-import { AT_HOME, fetchLocal, listConverted } from "../local-files";
+import { CONVERTED, fetchLocal, listConverted } from "../local-files";
 import { deleteMade, fetchMade, listMade, saveMade } from "../made-levels";
 import { loadOriginals } from "../originals";
 import type { BuildAnswer, BuildJob } from "./build";
@@ -1068,7 +1068,7 @@ groundChoice.addEventListener("close", () => {
 // -- Start -------------------------------------------------------------------------------
 
 buildTools();
-if (AT_HOME) await loadOriginals();
+if (CONVERTED) await loadOriginals();
 const wanted = new URLSearchParams(location.search).get("level");
 openBlank();
 if (wanted !== null && isLevelId(wanted)) await during("Opening the level…", () => openLevel(wanted));
