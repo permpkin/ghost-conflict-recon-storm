@@ -3,7 +3,7 @@ import {
   settleCover, slideAlong,
 } from "./cover";
 import { Dive, DIVE_SPEED, DIVE_TIME, diveDrag, type DiveKind, divePoints, VAULT_CLIMB } from "./dive";
-import { Grip, type GripId, HOLD, holderInput, keepRoom } from "./hold";
+import { Grip, type GripId, HAUL_SPEED, haulerInput, HOLD, holderInput, keepRoom } from "./hold";
 import { isKnockedDown, land, LIMP, lyingShare, ONE_ARM, RISE_TIME, stepImpact } from "./impact";
 import type { Gun } from "./kits";
 import { type Level, LEVEL_STEP } from "./level";
@@ -362,6 +362,7 @@ export function stepBody(map: GameMap, b: Body, guns: Guns, raw: Input, vehicles
   if (isKnockedDown(b)) input = { ...input, mx: 0, mz: 0, buttons: input.buttons & NO_CONTROL };
   else if (b.stagger > 0 || b.badLeg > 0 || b.load === 1) input = { ...input, buttons: input.buttons & ~Button.Sprint };
   if (b.hold === Grip.Holding) input = holderInput(input);
+  if (b.hold === Grip.Hauling) input = haulerInput(input);
   const depth = waterDepth(map, b.x, b.z);
   startVault(map, b, input, vehicles);
   const lock = stepLock(map, b, input, vehicles);
@@ -395,6 +396,7 @@ export function stepBody(map: GameMap, b: Body, guns: Guns, raw: Input, vehicles
   if (b.stagger > 0) speed *= 0.45;
   if (b.badLeg > 0) speed *= LIMP.pace;
   if (b.hold === Grip.Holding) speed *= HOLD.pace;
+  if (b.hold === Grip.Hauling) speed = Math.min(speed, HAUL_SPEED);
   speed *= 1 - 0.55 * Math.min(1, depth / MAX_WADE);
   // Stumbling feet can't stop the push of a hit straight away.
   const grip = 1 - Math.exp(-(b.stagger > 0 || isKnockedDown(b) ? 4 : 11) * DT);

@@ -6,7 +6,7 @@ import { find, make } from "./dom";
 import { bySquad } from "./squads";
 
 export const ROLE_TEXT: Record<Role, string> = { assault: "Assault", gunner: "Gunner", sniper: "Sniper", medic: "Medic" };
-export const ORDER_TEXT: Record<Order, string> = { follow: "Following", hold: "Holding", go: "To marker", man: "Gun crew", ride: "Vehicle crew", grab: "Sneaking up" };
+export const ORDER_TEXT: Record<Order, string> = { follow: "Following", hold: "Holding", go: "To marker", man: "Gun crew", ride: "Vehicle crew", grab: "Sneaking up", hide: "Hiding a body" };
 const STANCE = ["Standing", "Crouched", "Prone"];
 
 function setText(el: HTMLElement, text: string): void {

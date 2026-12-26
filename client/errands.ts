@@ -52,10 +52,12 @@ function gestureOf(kind: (typeof JOBS)[number], stage: 0 | 1): Gesture | null {
 
 /** Have everyone who is busy with something look the part. */
 export function addGestures(states: readonly SoldierState[], jobs: readonly JobRow[]): void {
-  for (const [id, kind, stage, x, z] of jobs) {
+  for (const [id, kind, stage, x, z, , other] of jobs) {
     const s = states[id];
     const gesture = gestureOf(JOBS[kind], stage);
-    if (s && gesture) s.gesture = { kind: gesture, x, z };
+    // The place in the row is where a body goes, but the hand is on the body.
+    const at = (gesture === "drag" && other !== null && states[other]) || { x, z };
+    if (s && gesture) s.gesture = { kind: gesture, x: at.x, z: at.z };
     // Asleep on their feet, chin on the chest.
     if (s && JOBS[kind] === "doze") s.pitch = -0.75;
   }

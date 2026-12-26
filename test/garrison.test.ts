@@ -4,6 +4,7 @@ import { ALERT } from "../shared/awareness";
 import { CHAIN } from "../shared/chain";
 import { CHORES } from "../shared/chores";
 import { Dive } from "../shared/dive";
+import { HAUL } from "../shared/haul";
 import { JOBS, type JobKind } from "../shared/jobs";
 import type { Box, GameMap } from "../shared/map";
 import { createDesertMap } from "../shared/maps";
@@ -212,7 +213,7 @@ describe("the dead", () => {
       return dead.every((s) => distance2d(s.body, site) < 5);
     });
     expect(done).toBeLessThan(150);
-    expect(stretch).toBeLessThan(CHORES.drag + 0.4);
+    expect(stretch).toBeLessThan(HAUL.gap + 0.4);
   });
 });
 

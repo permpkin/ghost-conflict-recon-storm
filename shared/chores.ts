@@ -1,10 +1,11 @@
 import type { Awareness } from "./awareness";
 import { Dive, DIVE_SPEED } from "./dive";
 import type { Fleet, Vehicle } from "./fleet";
+import { pullBody } from "./haul";
 import { Grip } from "./hold";
 import { isKnockedDown } from "./impact";
 import { findSpot, type Job, type JobKind, type Place, ticks, walkTicks } from "./jobs";
-import { type GameMap, type Site, standingHeight, terrainHeight } from "./map";
+import { type GameMap, type Site, terrainHeight } from "./map";
 import { distance2d, seededRandom } from "./math";
 import { type CargoRow, round } from "./protocol";
 import { DT, Life, Stance } from "./soldier";
@@ -47,8 +48,6 @@ export const CHORES = {
   /** Bodies this close to whoever called off a search are cleared away, to a place no further than this. */
   bodies: 45,
   dump: 70,
-  /** How far behind someone the body they drag lies. */
-  drag: 0.95,
   /** Seconds before a friend's vehicle would hit them that people jump aside. */
   warning: 0.9,
   /** Shouting at the driver afterwards. */
@@ -201,12 +200,12 @@ export class Chores {
       case "drag": {
         const body = this.soldiers[job.other!];
         // Somebody of a later wave took the place, or the body is gone for another reason.
-        if (body.life !== Life.Dead || body.gone) return false;
+        if (body.life !== Life.Dead || body.gone || body.body.hold !== Grip.None) return false;
         if (job.stage === 0) {
           if (near < REACH) this.arrive(s.id, job, this.goals.get(s.id)!);
           return true;
         }
-        this.pull(s, body);
+        pullBody(this.map, s.body, body.body);
         if (near > REACH) return true;
         this.bodies.delete(body.id);
         return false;
@@ -373,6 +372,7 @@ export class Chores {
   private clearBodies(): void {
     for (const [id, goal] of this.bodies) {
       const body = this.soldiers[id];
+      if (body.body.hold !== Grip.None) continue;
       if ([...this.jobs.values(), ...this.plans.values()].some((j) => j.kind === "drag" && j.other === id)) continue;
       const men = this.soldiers.filter((s) => this.isFree(s) && distance2d(s.body, body.body) < CHORES.bodies);
       if (men.length === 0) continue;
@@ -383,13 +383,9 @@ export class Chores {
     }
   }
 
-  /** The body slides along behind whoever drags it. */
-  private pull({ body: by }: Soldier, { body }: Soldier): void {
-    const gap = distance2d(by, body);
-    if (gap <= CHORES.drag) return;
-    const x = by.x + ((body.x - by.x) / gap) * CHORES.drag;
-    const z = by.z + ((body.z - by.z) / gap) * CHORES.drag;
-    Object.assign(body, { x, y: standingHeight(this.map, x, z, by.y), z });
+  /** Whether an enemy is dragging this body somewhere. */
+  isDragging(body: number): boolean {
+    return [...this.jobs.values()].some((j) => j.kind === "drag" && j.stage === 1 && j.other === body);
   }
 
   // -- Vehicles --------------------------------------------------------------------

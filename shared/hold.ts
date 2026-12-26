@@ -4,9 +4,9 @@ import { type GameMap, hasLineOfSight, raycastWorld, standingHeight } from "./ma
 import { angleDelta, clamp, distance2d, headingTo, type Vec3 } from "./math";
 import { type Body, BODY_RADIUS, Button, DT, has, type Input, Life, type LifeId, Stance } from "./soldier";
 
-/** Part someone has in a hold: an arm round somebody's neck, or the neck. */
-export const Grip = { None: 0, Holding: 1, Held: 2 } as const;
-export type GripId = 0 | 1 | 2;
+/** Part someone has in a hold: an arm round somebody's neck, the neck, or a hand on a dead body. Bodies being dragged are held too. */
+export const Grip = { None: 0, Holding: 1, Held: 2, Hauling: 3 } as const;
+export type GripId = 0 | 1 | 2 | 3;
 
 /** Everything that decides how holds work. Distances in metres, times in seconds. */
 export const HOLD = {
@@ -42,6 +42,19 @@ export function holderInput(input: Input): Input {
   const free = Button.Fire | Button.Aim | Button.Reload | Button.Use | Button.LeftShoulder;
   return { ...input, stance: Stance.Stand, buttons: (input.buttons & free) | Button.Sidearm };
 }
+
+/** Most metres per second with a body in tow. */
+export const HAUL_SPEED = 1.9;
+
+/** Buttons that need both hands, so pressing any of them lets go of a body. */
+export const handsNeeded = (): number => Button.Fire | Button.Aim | Button.Reload | Button.Throw;
+
+/** Bent over with one hand on a body. */
+export const haulerInput = (input: Input): Input => ({
+  ...input,
+  stance: input.stance === Stance.Prone ? Stance.Crouch : input.stance,
+  buttons: input.buttons & ~(handsNeeded() | Button.Sprint | Button.Cover | Button.Vault),
+});
 
 /** Distance to a wall, up to `max`, in front of someone or behind them. */
 function roomToward(map: GameMap, b: Stander, way: 1 | -1, max: number): number {

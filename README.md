@@ -163,7 +163,7 @@ or press O during a match. O goes back to being a soldier: the picked one, if on
 Mission whether the match has commanders (on unless switched off). It works in co-op, waves and versus.
 
 - **Picking:** click, drag a box, or 1 to 4. Shift adds and Tab picks everyone.
-- **Orders:** right-click sends those picked, or has them man a gun, get in a vehicle or grab someone. Drag with the right
+- **Orders:** right-click sends those picked, or has them man a gun, get in a vehicle, grab someone or hide a body. Drag with the right
   button to set which way they face. Shift adds a waypoint. H holds, B watches toward the pointer, and M is the planning map.
   N, J and K mark enemies, give the go code and fit silencers (see "Marking enemies").
 - **View:** WASD or the arrows move, Q and E turn, the wheel zooms, Space goes to those picked. [ and ] take roofs off and
@@ -481,6 +481,10 @@ The server gives enemies jobs (`shared/jobs.ts`) and sends them to everyone. The
 - **Bodies:** a guard who sees a dead comrade within 28 m runs over and checks them ("Man down!"). A few seconds later everyone
   in earshot searches around the place. Stop the finder first and nobody else knows. Bushes and tall grass hide a body
   from anyone further than 3 m away.
+- **Hiding bodies:** G beside a dead enemy drags the body along at a slow walk, and G again lets go. So does anything that needs both
+  hands: aiming, firing, reloading or a grenade. F on a body, or a right click as commander, has a teammate do it. They take it to the nearest
+  foliage within 45 m, or without any to the most sheltered place nearby, then go back to what they were doing. `shared/haul.ts`
+  has the rules, with the numbers in `HAUL`.
 - **Missing:** a radio carrier calls all posts every 70 to 110 s. When a dead guard nobody has found doesn't answer, someone goes to
   look at their post. Without a living carrier in reach, nobody is missed.
 - **Glimpses and noises:** a guard who nearly recognises somebody goes to look, as they do for a noise. The two closest

@@ -1,5 +1,7 @@
 import { VehicleStatus } from "../shared/fleet";
+import { isTuckedAway } from "../shared/haul";
 import { KITS } from "../shared/kits";
+import type { GameMap } from "../shared/map";
 import type { Vec3 } from "../shared/math";
 import type { GunRow, Station } from "../shared/protocol";
 import { Life } from "../shared/soldier";
@@ -10,6 +12,7 @@ import type { CarState } from "./vehicle-view";
 
 /** Guns, vehicles and people as they are drawn now. */
 export interface Surroundings {
+  map: GameMap;
   cars: readonly CarState[];
   guns: readonly GunRow[];
   /** By soldier id. */
@@ -19,11 +22,11 @@ export interface Surroundings {
 }
 
 /** Something under the reticle that teammates can be sent to. */
-export type Offer = { kind: "man"; on: number } | { kind: "grab"; on: number } | { kind: "ride"; on: number; seats: number[] };
+export type Offer = { kind: "man"; on: number } | { kind: "grab"; on: number } | { kind: "hide"; on: number } | { kind: "ride"; on: number; seats: number[] };
 
 /** Extra room for error when pointing, for each metre away. */
 const SLACK = 0.02;
-/** Teammates are sent to grab an enemy up to this far away. */
+/** Teammates are sent to grab an enemy, or hide a body, up to this far away. */
 const GRAB_ORDER_RANGE = 80;
 
 /** How far a sight line passes from a point, or Infinity when it is behind or past `reach`. */
@@ -34,13 +37,13 @@ export function missBy(from: Vec3, dir: Vec3, reach: number, p: Vec3): number {
 }
 
 /**
- * The gun, vehicle or enemy a player points at, if anyone could be sent there. `isMate` tells who may be moved out of the way:
+ * The gun, vehicle, enemy or body a player points at, if anyone could be sent there. `isMate` tells who may be moved out of the way:
  * AI on the player's own team.
  */
 export function offerInSight(
   { from, dir }: { from: Vec3; dir: Vec3 },
   reach: number,
-  { cars, guns, people, alarmed }: Surroundings,
+  { map, cars, guns, people, alarmed }: Surroundings,
   mine: number | null,
   isMate: (id: number) => boolean,
   isFoe: (id: number) => boolean,
@@ -66,6 +69,13 @@ export function offerInSight(
     bestMiss = miss;
   });
   people.forEach((s, on) => {
+    if (isFoe(on) && !s.hidden && s.life === Life.Dead && !isTuckedAway(map, s)) {
+      const miss = missBy(from, dir, Math.min(reach + 1, GRAB_ORDER_RANGE), { x: s.x, y: s.y + 0.2, z: s.z }) - 0.8;
+      if (miss >= bestMiss) return;
+      best = { kind: "hide", on };
+      bestMiss = miss;
+      return;
+    }
     if (!isFoe(on) || s.hidden || s.life !== Life.Active || s.ride || s.hands || alarmed.has(on)) return;
     // Someone a teammate already holds can be killed. A person's prisoner is theirs to deal with.
     if (s.grip !== 0 && !(s.grip < 0 && isMate(-s.grip - 1))) return;
@@ -79,9 +89,9 @@ export function offerInSight(
 
 /** Where a station's marker goes. Null once it is gone. */
 export function placeOf(station: Station, { cars, guns, people }: Surroundings): Vec3 | null {
-  if (station.kind === "grab") {
+  if (station.kind === "grab" || station.kind === "hide") {
     const s = people[station.on];
-    return s && !s.hidden && s.life === Life.Active ? { x: s.x, y: s.y, z: s.z } : null;
+    return s && !s.hidden && s.life === (station.kind === "grab" ? Life.Active : Life.Dead) ? { x: s.x, y: s.y, z: s.z } : null;
   }
   if (station.kind === "man") {
     const row = guns.find((g) => g[0] === station.on);
@@ -95,7 +105,7 @@ export function placeOf(station: Station, { cars, guns, people }: Surroundings):
 
 /** Whether a soldier is already behind that gun, or aboard that vehicle. */
 export function isManned(station: Station, id: number, { cars, guns }: Surroundings): boolean {
-  if (station.kind === "grab") return false;
+  if (station.kind === "grab" || station.kind === "hide") return false;
   if (station.kind === "man") return guns.some((g) => g[0] === station.on && g[10] === id);
   return cars[station.on]?.seats.includes(id) ?? false;
 }
@@ -103,6 +113,7 @@ export function isManned(station: Station, id: number, { cars, guns }: Surroundi
 /** What a marker tells people to do there. */
 export function instruction(station: Station, { cars, guns, people }: Surroundings): string {
   if (station.kind === "grab") return people[station.on]?.grip ? "Kill them!" : "Grab them!";
+  if (station.kind === "hide") return "Hide the body!";
   if (station.kind === "man") {
     const row = guns.find((g) => g[0] === station.on);
     return row ? `Man the ${KITS[gunOfRow(row).kind].label}!` : "Man the gun!";

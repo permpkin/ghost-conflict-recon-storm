@@ -1124,8 +1124,12 @@ export class SoldierView {
       }
       case "carry":
         return shoulder.add(new THREE.Vector3(out * 0.1, -0.54, -0.02));
-      case "drag":
-        return new THREE.Vector3(out * 0.1, 0.5, -0.52);
+      case "drag": {
+        // Toward the body, which trails behind people who walk forward.
+        const to = this.group.worldToLocal(new THREE.Vector3(x, 0, z)).setY(0);
+        if (to.lengthSq() < 0.01) to.set(0, 0, -1);
+        return to.normalize().multiplyScalar(0.52).add(new THREE.Vector3(out * 0.1, 0.5, 0));
+      }
       case "relieve":
         return hips.p.clone().add(new THREE.Vector3(out * 0.03, 0.02, -0.21));
     }

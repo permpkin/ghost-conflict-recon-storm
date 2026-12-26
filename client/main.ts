@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { boardable, poseOf, VehicleStatus } from "../shared/fleet";
 import { DIFFICULTIES, DIFFICULTY_NAMES, difficultyOf, HARDNESS } from "../shared/difficulty";
 import { GRENADE_BLAST } from "../shared/grenade";
+import { JOBS } from "../shared/jobs";
+import { canReachBody, isTuckedAway } from "../shared/haul";
 import { Grip, isBehind, prisonerSpot } from "../shared/hold";
 import { injuries, lyingShare } from "../shared/impact";
 import { crateInReach, gunInReach, KIT_KINDS, KITS, limitAim, setupSpot } from "../shared/kits";
@@ -1365,9 +1367,13 @@ function promptFor(own: Body | null, mine: number | null): string {
     if (progress > 0) return `Choking ${Math.round(progress * 100)}%`;
     return has(own.buttons, Button.Aim) ? "Fire past your prisoner" : "Hold G to choke. Fire to shoot them. Aim to shoot past them. X to let go";
   }
+  if (own.hold === Grip.Hauling) {
+    const body = states[net.latest.j.find(([id, kind]) => id === mine && JOBS[kind] === "drag")?.[6] ?? -1];
+    return body && isTuckedAway(map, body) ? "Hidden. G to let go" : "G to let go";
+  }
   if (predictor.post) return progress > 0 ? `Packing up ${Math.round(progress * 100)}%` : "";
   if (progress > 0) return `Treating ${Math.round(progress * 100)}%`;
-  const near = vehiclePrompt(own) || armsPrompt(own, mine);
+  const near = vehiclePrompt(own) || bodyPrompt(own) || armsPrompt(own, mine);
   const medic = roster(mine)?.role === "medic";
   for (const r of net.latest.s) {
     if (r[0] === mine || roster(r[0])?.team !== myTeam()) continue;
@@ -1377,6 +1383,15 @@ function promptFor(own: Body | null, mine: number | null): string {
     if (medic && r[7] === Life.Active && r[9] < 100) return `Hold G to heal ${label(r[0])}`;
   }
   return grabPrompt(own, mine) || near || coverPrompt(own);
+}
+
+/** Whether G would take hold of a body, by the same rules as the server. */
+function bodyPrompt(own: Body): string {
+  if (own.load === 1) return "";
+  const me = { ...own, yaw: controls.yaw };
+  const dragged = new Set(net!.latest!.j.filter(([, kind, stage]) => JOBS[kind] === "drag" && stage === 1).map((j) => j[6]));
+  const open = states.some((s, id) => roster(id)?.team !== myTeam() && !s.hidden && s.life === Life.Dead && !dragged.has(id) && canReachBody(map, me, s));
+  return open ? "G to drag the body" : "";
 }
 
 /** Whether G would get hold of an enemy, by the same rules as the server. */

@@ -23,12 +23,12 @@ import type { Wind } from "./wind";
 export const MODES = ["coop", "waves", "versus"] as const;
 export type Mode = (typeof MODES)[number];
 export type Team = 0 | 1;
-/** `man` is a gun somebody set up, and `ride` a vehicle. Whoever is at the wheel drives to where `go` says. `grab` is an enemy to sneak up on. */
-export const ORDERS = ["follow", "hold", "go", "man", "ride", "grab"] as const;
+/** `man` is a gun somebody set up, and `ride` a vehicle. Whoever is at the wheel drives to where `go` says. `grab` is an enemy to sneak up on, and `hide` a dead one to drag out of sight. */
+export const ORDERS = ["follow", "hold", "go", "man", "ride", "grab", "hide"] as const;
 export type Order = (typeof ORDERS)[number];
 
-/** A gun to man, a vehicle to get into, or an enemy to grab. Without a seat, any will do. */
-export type Station = { kind: "man"; on: number } | { kind: "grab"; on: number } | { kind: "ride"; on: number; seat: number | null };
+/** A gun to man, a vehicle to get into, an enemy to grab, or a body to hide. Without a seat, any will do. */
+export type Station = { kind: "man"; on: number } | { kind: "grab"; on: number } | { kind: "hide"; on: number } | { kind: "ride"; on: number; seat: number | null };
 export type Phase = "playing" | "won0" | "won1" | "draw";
 export const TEAM_NAMES = ["Alpha", "Bravo"] as const;
 /** Squads share orders, and their AI follows its own people. */
@@ -492,7 +492,7 @@ const isId = (v: unknown): v is number => Number.isInteger(v) && inRange(v, 0, 1
 function parseStation(v: unknown): Station | null | undefined {
   if (v === null) return null;
   if (!isObject(v) || !isId(v.on)) return undefined;
-  if (v.kind === "man" || v.kind === "grab") return { kind: v.kind, on: v.on };
+  if (v.kind === "man" || v.kind === "grab" || v.kind === "hide") return { kind: v.kind, on: v.on };
   return v.kind === "ride" && isRecipient(v.seat) ? { kind: "ride", on: v.on, seat: v.seat } : undefined;
 }
 

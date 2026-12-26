@@ -73,7 +73,7 @@ export class SquadOrders {
   private spot: Vec3 | null = null;
   private sight: Sight | null = null;
   private sentAt = -Infinity;
-  private around: Surroundings = { cars: [], guns: [], people: [], alarmed: new Set() };
+  private around: Surroundings;
   /** Paths changed on the planning map that the server hasn't confirmed yet. */
   private readonly drafts = new Map<number, { stops: readonly Vec3[]; until: number }>();
   /** Show everybody's paths, for the planning map, rather than only those this player gave. */
@@ -88,7 +88,9 @@ export class SquadOrders {
   constructor(
     private readonly scene: THREE.Scene,
     private readonly links: Links,
-  ) {}
+  ) {
+    this.around = { map: links.map, cars: [], guns: [], people: [], alarmed: new Set() };
+  }
 
   reset(): void {
     this.pick = null;
@@ -246,7 +248,7 @@ export class SquadOrders {
   update(camera: THREE.PerspectiveCamera, sight: Sight | null, states: SoldierState[], cars: CarState[]): void {
     const net = this.links.net();
     if (!net?.latest) return;
-    this.around = { cars, guns: net.latest.k.guns, people: states, alarmed: new Set(net.alerts.filter((a) => MOODS[a[4]] === "watching").map((a) => a[0])) };
+    this.around = { map: this.links.map, cars, guns: net.latest.k.guns, people: states, alarmed: new Set(net.alerts.filter((a) => MOODS[a[4]] === "watching").map((a) => a[0])) };
     if (this.pick !== null && !this.mates().includes(this.pick)) this.pick = null;
     if (!sight) this.pressedAt = null;
     this.toggleIfHeld();
@@ -302,7 +304,7 @@ export class SquadOrders {
   private refineHint(station: Station | null, to: number[]): string | undefined {
     if (performance.now() - this.sentAt > HINT_MS || to.length === 0 || !to.every((id) => this.isPicked(id))) return undefined;
     if (station?.kind === "ride") return this.pick !== null && this.openSeats(station.on).length > 1 ? "B: another seat" : undefined;
-    if (station?.kind === "grab") return undefined;
+    if (station?.kind === "grab" || station?.kind === "hide") return undefined;
     if (station) return lobs(station.on, this.around) ? "Fires at enemies the squad can see" : "B: watch where you point";
     return to.every((id) => this.drivenBy(id) !== undefined) ? undefined : "B: watch where you point";
   }
@@ -344,6 +346,8 @@ export class SquadOrders {
     const drive = this.drivenBy(id);
     const goal = net && this.destination(net, id);
     const stops = goal ? [goal, ...(row?.[9] ?? []).map(([x, y, z]) => ({ x, y, z }))] : [];
+    // From the body on to where they will leave it.
+    if (goal && row && order === "hide") stops.push({ x: row[3], y: row[8] ?? goal.y, z: row[4] });
     const draft = this.drafts.get(id);
     if (draft && !isRestOf(stops, draft.stops) && performance.now() < draft.until) {
       return { order: draft.stops.length > 0 ? "go" : "hold", stops: draft.stops, station: null, yaw: row?.[5] ?? null, drive };
@@ -441,7 +445,7 @@ export class SquadOrders {
   }
 }
 
-/** The gun, vehicle or enemy an order is about. */
+/** The gun, vehicle, enemy or body an order is about. */
 function stationOf(order: Order, on: number | null, seat: number | null): Station | null {
   if (on === null || order === "go" || order === "follow" || order === "hold") return null;
   return order === "ride" ? { kind: order, on, seat } : { kind: order, on };

@@ -7,7 +7,8 @@ import { type Difficulty, GrenadeIssue, HARDNESS } from "./difficulty";
 import { Dive } from "./dive";
 import { Fleet } from "./fleet";
 import { type Grenade, GRENADE_BLAST, stepGrenade, throwGrenade } from "./grenade";
-import { Holds, HOLD, isBehind, type Pair } from "./hold";
+import { canReachBody, Hauls, hidingSpot, isTuckedAway } from "./haul";
+import { Grip, HAUL_SPEED, Holds, HOLD, isBehind, type Pair } from "./hold";
 import { damageLeft, DEADLY, energyAt, forceAt, partHit, tearsOff, type Torn } from "./ballistics";
 import { applyImpact, injure, injuries, isKnockedDown, type Push, RISE_TIME } from "./impact";
 import { Feed, MAX_LAG, type Subject, type Viewpoint } from "./interest";
@@ -26,11 +27,11 @@ import {
   type WorldHit,
 } from "./map";
 import { clamp, distance2d, headingTo, pointAlong, turnToward, type Vec3 } from "./math";
-import { jobRow } from "./jobs";
+import { jobRow, walkTicks } from "./jobs";
 import type { Gun } from "./kits";
 import { fullLoad, gunIn, type Outfit, type Outfits, type Role, SQUAD_ROLES, STANDARD } from "./loadout";
 import type { Point } from "./nav";
-import { type Command, endOf, followOrder } from "./orders";
+import { afterOrder, type Command, endOf, followOrder } from "./orders";
 import {
   ALONE,
   type AiInput,
@@ -278,6 +279,7 @@ export class World {
   private chores: Chores | null = null;
   private vigil: Vigil | null = null;
   holds!: Holds<Soldier>;
+  private hauls!: Hauls<Soldier>;
   private targets!: Targets;
   private waves: WaveDirector | null = null;
   /** Worked out once, because the ways in don't depend on the round. */
@@ -789,6 +791,7 @@ export class World {
     if (station) {
       if (station.kind === "man") this.sendToGuns(p, to, yaw, station.on);
       else if (station.kind === "grab") this.sendToGrab(p, to, station.on);
+      else if (station.kind === "hide") this.sendToHide(p, to, station.on);
       else if (station.kind === "ride") this.sendToVehicle(p, to, station.on, station.seat);
       this.dropFinishedMarks();
       return;
@@ -993,6 +996,34 @@ export class World {
     this.station(p, s, prey.body, null, { kind: "grab", on: id });
   }
 
+  /** One soldier drags a dead enemy out of sight, and then goes back to what they were doing. */
+  private sendToHide(p: Player, to: number | null, id: number): void {
+    const dead = this.soldiers[id];
+    if (!dead || dead.team === p.team || !this.canBeHidden(dead)) return;
+    const holder = this.hauls.all.find(({ body }) => body === dead)?.by;
+    if (holder && (holder.controller !== NOBODY || !this.inSquad(p, holder))) return;
+    const crew = this.crewFor(p, to, dead.body);
+    // Those already moving a body finish that first, if anyone else can go.
+    const s = crew.find(({ order }) => order.kind !== "hide" || order.on === id) ?? crew[0];
+    if (!s) return;
+    if (s.controller !== NOBODY) return this.station(p, s, dead.body, null, { kind: "hide", on: id });
+    const spot = hidingSpot(this.map, (x, z) => this.isOpen(x, z), dead.body);
+    if (!spot) return;
+    if (holder && holder !== s) this.hauls.drop(holder.id);
+    for (const o of this.soldiers) if (o !== s && o.team === p.team && o.order.kind === "hide" && o.order.on === id) o.order = afterOrder(o.order);
+    const before = s.order.kind === "hide" || s.order.kind === "grab" ? afterOrder(s.order) : s.order;
+    const { x, y, z } = s.body;
+    const stays = before.kind === "hold" || (before.kind === "follow" && p.commands);
+    const then: Command = stays ? { ...followOrder(p.id), kind: "go", ...this.placeFor({ x, y, z }) } : before.by === NOBODY ? followOrder(p.id) : before;
+    this.station(p, s, dead.body, null, { kind: "hide", on: id });
+    Object.assign(s.order, this.placeFor(spot), { then });
+  }
+
+  /** A dead enemy who still lies in the open. */
+  private canBeHidden({ life, gone, body }: Soldier): boolean {
+    return life === Life.Dead && !gone && !isTuckedAway(this.map, body);
+  }
+
   /** On foot, and not behind a mounted gun. */
   private isWithinReach(s: Soldier): boolean {
     return !this.fleet.rideOf(s.id) && !this.arsenal.gunOf(s.id);
@@ -1009,7 +1040,7 @@ export class World {
 
   /**
    * Orders about a gun or vehicle that is gone, empty or taken by somebody else turn back into following. So do those
-   * to grab an enemy who has noticed or got away.
+   * to grab an enemy who has noticed or got away. Whoever has hidden a body goes back to the order before that.
    */
   private dropDeadOrders(): void {
     for (const s of this.soldiers) {
@@ -1025,8 +1056,18 @@ export class World {
       } else if (kind === "grab") {
         const prey = this.soldiers[on!];
         if (prey.life !== Life.Active || this.holds.involves(prey.id) || !this.isWithinReach(prey) || this.isOnto(prey)) s.order = followOrder(by);
+      } else if (kind === "hide") {
+        const load = this.hauls.of(s.id);
+        if (load ? this.isDelivered(s, load.until) : !this.canBeHidden(this.soldiers[on!]) || this.hauls.isDragged(on!)) s.order = afterOrder(s.order);
       }
+      // Whoever is told to do something else leaves the body where it is.
+      if (s.controller === NOBODY && s.order.kind !== "hide") this.hauls.drop(s.id);
     }
+  }
+
+  /** Whether a teammate has dragged a body to where they were to take it, or has tried for long enough. */
+  private isDelivered({ body, order }: Soldier, until: number): boolean {
+    return distance2d(body, order) < 0.7 || this.tick > until;
   }
 
   /** AI soldiers keep their marker until their order changes. People see theirs for a while. */
@@ -1167,6 +1208,7 @@ export class World {
       killed: (prisoner, by) => this.fall(prisoner, by, "body"),
       freed: (prisoner, from) => this.awareness.saw(prisoner, from),
     });
+    this.hauls = new Hauls(this.map);
     this.targets = new Targets(this.soldiers, {
       sees: ({ team, squad }, enemy) => {
         const near = this.soldiers.filter((s) => s.team === team && s.squad !== undefined && (squad < 0 || s.squad === squad) && distance2d(s.body, enemy.body) < TARGET.range * this.map.sight);
@@ -1410,9 +1452,10 @@ export class World {
     return r;
   }
 
-  /** What enemies are busy with. */
+  /** What enemies are busy with, and anyone who drags a body. */
   jobRows(): JobRow[] {
-    return [...(this.chain?.jobs ?? []), ...(this.vigil?.jobs ?? []), ...(this.chores?.jobs ?? [])].map(([id, job]) => jobRow(this.map, id, job));
+    const hauls = this.hauls.all.map(({ by, body, until }) => [by.id, { x: body.body.x, y: body.body.y, z: body.body.z, kind: "drag", stage: 1, other: body.id, until }] as const);
+    return [...(this.chain?.jobs ?? []), ...(this.vigil?.jobs ?? []), ...(this.chores?.jobs ?? []), ...hauls].map(([id, job]) => jobRow(this.map, id, job));
   }
 
   /** Enemies who are on edge after an alarm. */
@@ -1488,6 +1531,7 @@ export class World {
       }
     }
     this.holds.step();
+    this.hauls.step();
     this.fleet.step();
     this.arsenal.step();
     this.stepGrenades();
@@ -1580,19 +1624,25 @@ export class World {
     if (captive) return this.holds.struggle(captive, s.zone === undefined && (s.controller === NOBODY || has(input.buttons, Button.Use)));
     const pair = this.holds.byHolder(s.id);
     if (pair) return this.stepHolder(s, pair, input, view);
+    const load = this.hauls.of(s.id);
+    if (load && this.hauls.letsGo(load, input)) {
+      this.hauls.drop(s.id);
+      // The same press mustn't pick it up again.
+      s.body.buttons |= input.buttons & Button.Ride;
+    }
     const down = isKnockedDown(s.body) || s.body.dive !== Dive.None;
     const pressed = has(input.buttons & ~s.body.buttons, Button.Ride) && !down;
     const gun = this.arsenal.gunOf(s.id);
     if (gun && !pressed) return this.arsenal.control(s, gun, input, view);
     if (gun) this.arsenal.leave(s);
-    else if (pressed && !this.takeStation(s) && !this.canRevive(s) && !this.grab(s) && !this.fleet.toggle(s)) this.arsenal.use(s);
+    else if (pressed && !this.takeStation(s) && !this.canRevive(s) && !this.grab(s) && !this.fleet.toggle(s) && !this.takeBody(s, input.buttons)) this.arsenal.use(s);
     const ride = this.fleet.rideOf(s.id);
     if (ride) {
       s.useProgress = 0;
       if (this.fleet.control(s, ride, input)) this.shoot(s, view);
       return;
     }
-    const busy = has(input.buttons, Button.Use) && !down && this.stepUse(s);
+    const busy = has(input.buttons, Button.Use) && !down && !this.hauls.of(s.id) && this.stepUse(s);
     if (!busy) s.useProgress = 0;
     const applied = busy ? { ...input, mx: 0, mz: 0, buttons: input.buttons & ~Button.Fire } : input;
     const falling = -s.body.vy;
@@ -1626,6 +1676,20 @@ export class World {
     } else if (s.order.kind === "grab") {
       s.order = { ...followOrder(s.order.by), kind: "hold" };
     }
+    return true;
+  }
+
+  /** Take hold of the nearest dead enemy, or of one in particular, to drag them away. */
+  private takeBody(s: Soldier, buttons: number, only: number | null = null): boolean {
+    if (s.body.load === 1) return false;
+    const [dead] = this.soldiers
+      .filter((o) => o.team !== s.team && o.life === Life.Dead && !o.gone && o.body.hold === Grip.None && !this.chores?.isDragging(o.id))
+      .filter((o) => (only === null || o.id === only) && canReachBody(this.map, s.body, o.body))
+      .sort((a, b) => distance2d(a.body, s.body) - distance2d(b.body, s.body));
+    if (!dead) return false;
+    const { order } = s;
+    this.hauls.take(s, dead, buttons, this.tick + walkTicks(order.kind === "hide" ? distance2d(dead.body, order) : 0, HAUL_SPEED));
+    s.useProgress = 0;
     return true;
   }
 
@@ -1669,6 +1733,7 @@ export class World {
     const { kind, on, seat } = s.order;
     if (s.controller !== NOBODY || on === null || this.fleet.rideOf(s.id)) return false;
     if (kind === "grab") this.grab(s);
+    else if (kind === "hide") this.takeBody(s, s.body.buttons | Button.Ride, on);
     else if (kind === "man") this.arsenal.manById(s, on);
     else this.fleet.boardById(s, on, seat);
     return true;
@@ -1963,6 +2028,7 @@ export class World {
     s.bleedOut = BLEED_OUT_TICKS;
     s.useProgress = 0;
     this.holds.drop(s.id);
+    this.hauls.drop(s.id);
     this.fleet.eject(s);
     this.awareness.drop(s.id);
     Object.assign(s.body, { vx: 0, vz: 0, buttons: s.body.buttons & (Button.Sidearm | Button.Torch), lean: 0, twist: 0, tilt: 0, stagger: 0, badArm: 0, badLeg: 0, knock: 0, dive: 0, diveTime: 0, windup: 0, cover: 0, peek: 0, rise: 0, coverX: 0, coverZ: 0 });

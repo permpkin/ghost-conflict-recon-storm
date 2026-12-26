@@ -290,6 +290,8 @@ const STEADY = 0.2;
 const PATIENCE = 1.5;
 /** How far a teammate with a target lets the leader walk ahead before catching up. */
 const TETHER = 14;
+/** A teammate takes hold of a body this close. The server allows a little more. */
+const HAUL_FROM = 1.2;
 const FORMATION: readonly Point[] = [
   { x: -2.6, z: 2.4 },
   { x: 2.6, z: 2.8 },
@@ -706,12 +708,14 @@ export class AiDirector {
     if (b.dash) return this.dashOn(u, b, b.dash);
     const mark = enemy ?? b.lead;
     const quiet = low || (enemy !== null && this.waitsForLeader(u, enemy, order));
-    const gun = low ? null : this.findPost(u, b, enemy, order);
+    const gun = low || order.kind === "hide" ? null : this.findPost(u, b, enemy, order);
     if (gun) return this.goToPost(u, b, gun);
     if (mark && !quiet && b.nextThrowAt < this.now && this.windUp(u, b, mark)) {
       return input(STILL, b.throwing!.yaw, b.throwing!.pitch, Stance.Stand, 0);
     }
     if (enemy && !quiet) return this.fight(u, b, enemy, skill, order);
+    const dead = order.kind === "hide" ? this.units[order.on!] : undefined;
+    if (dead?.life === Life.Dead && !this.pickPatient(u, 12)) return this.hideBody(u, b, dead, order);
     if (b.lead && b.chase && isPlaced(u)) return this.awaitOrders(u, b, b.lead, skill);
     if (b.cover && b.lead && shields(b.cover, b.lead) && this.now - b.leadAt < COVER_PATIENCE && distance2d(u, b.cover) < 1) {
       const stale = this.now - b.leadAt > 2 && this.shouldPush(u, b, distance2d(u, b.lead), order);
@@ -1780,16 +1784,28 @@ export class AiDirector {
         return job.stage === 1 || u.id < job.other! ? stand(headingTo(u, job)) : this.advance(u, b, job, { slow: true });
       case "drag": {
         if (job.stage === 0) return this.advance(u, b, job, {});
-        // Backwards, bent over what they pull.
-        const back = headingTo(b.path[0] ?? job, u);
-        const { mx, mz } = this.moveTo(u, b, job, back);
-        return input({ mx: mx * 0.4, mz: mz * 0.4 }, back, 0, Stance.Stand, 0);
+        return this.pullTo(u, b, job, 0.4);
       }
       default:
         b.path = [];
         b.goal = null;
         return stand(headingTo(u, job));
     }
+  }
+
+  /** Backwards, bent over what they pull. */
+  private pullTo(u: Unit, b: Brain, to: Point, pace: number): Input {
+    const back = headingTo(b.path[0] ?? to, u);
+    const { mx, mz } = this.moveTo(u, b, to, back);
+    return input({ mx: mx * pace, mz: mz * pace }, back, 0, Stance.Stand, 0);
+  }
+
+  /** Told to get a body out of sight. The order has the place, and the server says when it is done. */
+  private hideBody(u: Unit, b: Brain, dead: Unit, order: Command): Input {
+    this.dropCover(b);
+    if (this.jobs.get(u.id)?.kind === "drag") return this.pullTo(u, b, order, 1);
+    if (distance2d(u, dead) < HAUL_FROM) return input(STILL, headingTo(u, dead), -0.6, Stance.Crouch, this.pressRide(b));
+    return this.advance(u, b, dead, { stance: this.isQuiet(u, order) ? Stance.Crouch : Stance.Stand });
   }
 
   /** Go to where a player was last known to be, then check places around it until the server says to give up. */
