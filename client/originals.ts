@@ -66,6 +66,9 @@ export function dressFor({ level, biome }: GameMap): void {
   land = theme === "desert" ? "desert" : biome;
 }
 
+/** The look and the land that were chosen last. */
+export const landscape = () => ({ theme, land });
+
 const pick = <T>(from: (c: Collection) => T | undefined): T | undefined => (theme && from(themed[theme])) ?? from(usual);
 
 /** Which uniforms are the ones to wear for each camouflage. The rest are dyed. */

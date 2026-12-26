@@ -7,9 +7,9 @@ import { crateInReach, gunInReach, KIT_KINDS, KITS, limitAim, setupSpot } from "
 import { isLevelId, levelMap } from "../shared/level";
 import { isLevelEdit, type LevelEdit, type MapFile } from "../shared/map-file";
 import { type GameMap, raycastWorld, terrainHeight } from "../shared/map";
-import { buildMap, isTooMuch, TOO_MUCH } from "../shared/map-build";
+import { buildMap, daylight, isTooMuch, TOO_MUCH } from "../shared/map-build";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
-import { gunIn, type Outfit, STANDARD } from "../shared/loadout";
+import { gunIn, type GunId, type Outfit, STANDARD } from "../shared/loadout";
 import { aimDirection, angleDelta, clamp, damp, pointAlong } from "../shared/math";
 import {
   type GameEvent,
@@ -43,7 +43,7 @@ import {
   Stance,
 } from "../shared/soldier";
 import { headingOf } from "../shared/quat";
-import { countFlats, COVER_SPEED, dutyOf, isOverturned, seatPoint, vehicleCover, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
+import { countFlats, COVER_SPEED, dutyOf, isOverturned, seatPoint, vehicleCover, type VehicleKind, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
 import { cellBox, Scenery } from "../shared/scenery";
 import { ArsenalView, gunOfRow } from "./arsenal-view";
 import { Board } from "./board";
@@ -52,6 +52,7 @@ import { COVER_COLOR, CoverMove } from "./cover-move";
 import { Effects } from "./effects";
 import { GlassShards } from "./glass";
 import { Leaves } from "./leaves";
+import { Foley } from "./foley";
 import { Gear } from "./gear";
 import { Gore, goreIsOn, setGore } from "./gore";
 import { GrenadeView } from "./grenades";
@@ -79,13 +80,14 @@ import { AT_HOME, CONVERTED } from "./local-files";
 import { type LevelFiles, loadLevel } from "./level-view";
 import { fetchMap, fillMapMenu, reportMap } from "./maps";
 import { loadMotions } from "./motion";
-import { dressFor, loadOriginals } from "./originals";
+import { dressFor, landscape, loadOriginals } from "./originals";
 import { chooseLines, chosenLines, describe, drawnRatio, RESOLUTIONS } from "./resolution";
 import { buildScene, disposeScene, moveSun } from "./scene";
 import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
 import { StepEase } from "./step-ease";
 import { Sound } from "./sound";
+import { loadSounds } from "./sound-bank";
 import { WAVES } from "../shared/waves";
 import { findVantage } from "./vantage";
 import { type CarState, VehicleView } from "./vehicle-view";
@@ -113,7 +115,7 @@ renderer.shadowMap.enabled = true;
 if (CONVERTED) {
   menu.inert = true;
   notice.textContent = "Loading models…";
-  await Promise.all([loadOriginals(), loadMotions()]);
+  await Promise.all([loadOriginals(), loadMotions(), loadSounds()]);
   notice.textContent = "";
   menu.inert = false;
 }
@@ -202,6 +204,7 @@ interface Stage {
   glass: GlassShards;
   leaves: Leaves;
   gore: Gore;
+  foley: Foley;
   grenades: GrenadeView;
   arsenal: ArsenalView;
   predictor: Predictor;
@@ -214,6 +217,7 @@ interface Stage {
 
 function openStage(map: GameMap, files?: LevelFiles): Stage {
   dressFor(map);
+  sound.dress(landscape().theme);
   const { scene, sun, zones, reshape } = buildScene(map, files);
   const scenery = new Scenery(map);
   scenery.listen((area, change) => {
@@ -250,6 +254,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
     glass: new GlassShards(scene, (x, z, y) => terrainHeight(map, x, z, y)),
     leaves: new Leaves(scene, scenery),
     gore,
+    foley: new Foley(sound, map, { heardAt, hostile: isHostile, gun: heldBy }),
     grenades: new GrenadeView(scene, map),
     arsenal: new ArsenalView(scene, zones, map, effects, (at) => {
       const { distance, pan } = heardAt(at);
@@ -267,6 +272,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
       squad: () => mySquad().map((r) => r.id),
       name: (id) => label(id),
       alert: () => sound.ping(),
+      ordered: (ids) => ids.length > 0 && foley.radio(ids[Math.floor(Math.random() * ids.length)], "order", performance.now() / 1000),
       paths,
     }),
     signs: new EnemySigns(map),
@@ -276,7 +282,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
 const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gore, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(
+let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gore, foley, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(
   buildMap(BUILT_IN[firstMap]()),
 );
 
@@ -301,7 +307,7 @@ function changeMap(next: GameMap, files?: LevelFiles): void {
   signs.reset();
   sceneryView.physics.dispose();
   disposeScene(scene);
-  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gore, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next, files));
+  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gore, foley, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next, files));
   planner.opened(map);
   vantage = findVantage(map);
   pictured = false;
@@ -348,6 +354,7 @@ function onRoster(soldiers: RosterEntry[]): void {
   clearViews();
   views = soldiers.map((r) => new SoldierView(r, map, sceneryView.physics, shown()?.mode === "versus"));
   scene.add(...views.map((v) => v.group));
+  foley.reset();
   predictor.reconcile(null);
   orders.reset();
 }
@@ -410,6 +417,7 @@ function onEvents(events: GameEvent[]): void {
           playShot(e.id, from, e.mounted);
         }
         effects.shot(from, to, e.hit, e.hit === "ground" ? surfaceAt(map, to.x, to.z, to.y) : null);
+        foley.bullet(from, to, e.hit, mine ? null : camera.position);
         leaves.shot(from, to, camera.position, roster(e.id)?.team !== myTeam());
         for (const v of carViews) v?.passed(from, to);
         const turret = currentTurret(e.id);
@@ -429,7 +437,7 @@ function onEvents(events: GameEvent[]): void {
       case "gun": {
         const at = new THREE.Vector3(e.at.x, e.at.y + 0.6, e.at.z);
         const { distance, pan } = heardAt(at);
-        sound.crumble(false, distance, pan);
+        sound.crumble("metal", distance, pan);
         if (e.did === "wrecked") {
           effects.dust(at, 4);
           effects.smoke(at, 1);
@@ -444,10 +452,13 @@ function onEvents(events: GameEvent[]): void {
           force: e.force,
         });
         gore.hit(e, views[e.id]);
+        foley.cry(e.id, states[e.id], false);
         if (e.by === predictor.soldier) hud.hit();
         break;
       }
       case "down":
+        foley.cry(e.id, states[e.id], true);
+        reportDown(e.id, e.by, e.dead);
         if (e.dead) gore.killed(e.id, views[e.id]);
         if (e.id === e.by) hud.addFeed(e.dead ? `${label(e.id)} died` : `${label(e.id)} went down`);
         else hud.addFeed(`${label(e.by)} ${e.dead ? "killed" : "downed"} ${label(e.id)}`);
@@ -465,7 +476,7 @@ function onEvents(events: GameEvent[]): void {
         for (const v of views) v.blast(at, e.radius);
         gore.blast(e, views);
         effects.explosion(at, distance);
-        sound.explosion(distance, pan);
+        sound.explosion(e.radius !== GRENADE_BLAST.radius, distance, pan);
         break;
       }
       case "break": {
@@ -480,7 +491,7 @@ function onEvents(events: GameEvent[]): void {
         }
         const heavy = kind === "wall" || kind === "brick" || kind === "sandbag" || kind === "trunk";
         if (heavy) effects.dust(at, e.cells.length + e.fell.length);
-        sound.crumble(heavy, distance, pan);
+        sound.crumble(heavy ? (kind === "trunk" ? "trunk" : "stone") : kind === "metal" || kind === "roof" || kind === "barrel" ? "metal" : "wood", distance, pan);
         break;
       }
       case "bump":
@@ -491,6 +502,15 @@ function onEvents(events: GameEvent[]): void {
         break;
     }
   }
+}
+
+/** Someone in our squad tells the others over the radio. */
+function reportDown(id: number, by: number, dead: boolean): void {
+  const mates = mySquad().map((r) => r.id).filter((m) => m !== id && m !== predictor.soldier && states[m]?.life === Life.Active);
+  const now = performance.now() / 1000;
+  if (mySquad().some((r) => r.id === id)) {
+    if (mates.length > 0) foley.radio(mates[Math.floor(Math.random() * mates.length)], dead ? "lost" : "hurt", now);
+  } else if (mates.includes(by) && roster(id)?.team !== myTeam()) foley.radio(by, "killed", now);
 }
 
 function heardAt(at: THREE.Vector3): { distance: number; pan: number } {
@@ -506,14 +526,18 @@ function heardBreaking(what: "tyre" | "glass", at: THREE.Vector3): void {
 }
 
 const gunOf = (id: number) => gunIn(outfitOf(id), slotOf(states[id]?.buttons ?? 0));
+/** Enemies in co-op and waves, who look and sound different from players. */
+const isHostile = (id: number) => roster(id)?.team === 1 && shown()?.mode !== "versus";
+function heldBy(id: number): GunId {
+  const { primary, secondary } = outfitOf(id);
+  return slotOf(states[id]?.buttons ?? 0) === 1 ? secondary : primary;
+}
 
 function playShot(id: number, at: THREE.Vector3, mounted = false): void {
   const { distance, pan } = heardAt(at);
   const turret = currentTurret(id);
-  if (turret) return sound.shot(turret.blast ? "cannon" : "autocannon", distance, pan);
-  if (mounted) return sound.shot(currentPost(id)?.gun.kind ?? "turret", distance, pan);
-  const { primary, secondary } = outfitOf(id);
-  sound.shot(slotOf(states[id]?.buttons ?? 0) === 1 ? secondary : primary, distance, pan);
+  const gun = turret ? (turret.blast ? "cannon" : "autocannon") : mounted ? (currentPost(id)?.gun.kind ?? "turret") : heldBy(id);
+  sound.shot(gun, id, isHostile(id), distance, pan);
 }
 
 // -- Frame loop ------------------------------------------------------------------
@@ -833,6 +857,7 @@ function drawSoldiers(dt: number): void {
   views.forEach((v, i) => states[i] && v.update(dt, states[i]));
   sceneryView.update(dt, states, cars);
   views.forEach((v, i) => states[i] && v.settle());
+  foley.update(dt, states, shown()?.grenades() ?? []);
 }
 
 /** What shots, blasts and engines leave in the air. */
@@ -843,6 +868,7 @@ function drawTraces(dt: number, now: number): void {
   leaves.update(dt);
   gore.update(dt, views);
   updateEngine();
+  sound.surround(landscape().land, daylight(map.hour) < 0.3);
 }
 
 /** The same picture as in a match, without anyone to steer. */
@@ -864,7 +890,7 @@ function replayFrame(played: Replay, dt: number, now: number): void {
       grenades.update(step, played.grenades(), null, cars);
       drawTraces(step, now);
     } else {
-      sound.engine(0, 0, false, 0);
+      sound.engine(0, 0, null, 0);
       // The camera may have turned to someone who was out of its view.
       views.forEach((v, i) => (v.group.visible = states[i]?.hidden === false));
     }
@@ -909,16 +935,16 @@ function plannedSpot(own: Body, mine: number) {
 
 /** Only the loudest running engine is heard. */
 function updateEngine(): void {
-  let best = { volume: 0, effort: 0, deep: false, pan: 0 };
+  let best: { volume: number; effort: number; kind: VehicleKind | null; pan: number } = { volume: 0, effort: 0, kind: null, pan: 0 };
   cars.forEach((c, i) => {
     const view = carViews[i];
     if (!view || c.seats[0] === null || c.status === VehicleStatus.Wreck) return;
     const { distance, pan } = heardAt(view.group.position);
     const effort = Math.min(1, Math.abs(view.speed) / VEHICLES[c.kind].topSpeed);
     const volume = (0.55 + effort * 0.45) / (1 + distance / 12);
-    if (volume > best.volume) best = { volume, effort, deep: VEHICLES[c.kind].type !== "car", pan };
+    if (volume > best.volume) best = { volume, effort, kind: c.kind, pan };
   });
-  sound.engine(best.volume, best.effort, best.deep, best.pan);
+  sound.engine(best.volume, best.effort, best.kind, best.pan);
 }
 
 function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
@@ -1194,7 +1220,6 @@ function closeReplay(message: string): void {
   replay = null;
   panel.close();
   clearViews();
-  sound.engine(0, 0, false, 0);
   showMenu(message);
 }
 
@@ -1222,6 +1247,7 @@ const replayList = new ReplayList({ watch, notice: (text) => (notice.textContent
 document.getElementById("replay-offer")!.addEventListener("click", () => void watchLast());
 
 function showMenu(message: string): void {
+  sound.hush();
   planner.close(false);
   gear.close();
   menu.hidden = false;

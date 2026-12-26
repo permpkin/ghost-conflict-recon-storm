@@ -11,7 +11,7 @@ const localAssets = (): Plugin => ({
   configureServer(server) {
     server.middlewares.use("/local", (request, response, next) => {
       const file = path.join(ASSETS, path.normalize(decodeURIComponent(new URL(request.url ?? "/", "http://localhost").pathname)));
-      if (!file.startsWith(ASSETS + path.sep) || !/\.(glb|png)$/.test(file) || !existsSync(file)) return next();
+      if (!file.startsWith(ASSETS + path.sep) || !/\.(glb|png|bin)$/.test(file) || !existsSync(file)) return next();
       createReadStream(file).on("error", next).pipe(response);
     });
   },

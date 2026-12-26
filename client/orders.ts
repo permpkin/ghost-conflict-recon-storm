@@ -54,6 +54,8 @@ interface Links {
   squad(): number[];
   name(id: number): string;
   alert(): void;
+  /** These AI teammates just got an order. */
+  ordered(ids: number[]): void;
   paths: GroundPaths;
 }
 
@@ -130,6 +132,7 @@ export class SquadOrders {
     if (!net) return true;
     const ai = this.targets(net);
     net.setOrder(ai.some((id) => net.orderOf(id) === "follow") ? "hold" : "follow", this.pick);
+    this.links.ordered(ai);
     this.pickedAt = performance.now();
     return true;
   }
@@ -143,7 +146,10 @@ export class SquadOrders {
     const { station } = this;
     const at = station ? placeOf(station, this.around) : this.spot;
     if (!at) return;
-    this.links.net()?.placeMark(at, this.pickFor(station), null, station);
+    const net = this.links.net();
+    if (!net) return;
+    net.placeMark(at, this.pickFor(station), null, station);
+    this.links.ordered(this.targets(net));
     this.pickedAt = this.sentAt = performance.now();
   }
 
@@ -160,6 +166,7 @@ export class SquadOrders {
         const at = placeOf(station, this.around);
         if (next === undefined || next === seat || !at) return;
         net.placeMark(at, this.pick, null, station);
+        this.links.ordered(this.targets(net));
         this.sentAt = performance.now();
         return;
       }
@@ -333,6 +340,7 @@ export class SquadOrders {
     if (stops.length > 0) net.setPath(id, stops);
     else net.setOrder("hold", id);
     this.drafts.set(id, { stops, until: performance.now() + DRAFT_MS });
+    this.links.ordered([id]);
   }
 
   /** Follow, hold or a direction to watch, for one teammate. */
@@ -341,6 +349,7 @@ export class SquadOrders {
     if (typeof what === "string") {
       this.drafts.delete(id);
       net?.setOrder(what, id);
+      this.links.ordered([id]);
     } else net?.setFacing(what, id);
   }
 

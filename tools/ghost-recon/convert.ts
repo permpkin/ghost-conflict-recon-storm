@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { CARDS, COVERS, LOOKS, SOLDIERS, TREES, VEHICLE_MODELS, WEAPONS } from "../../client/model-list.ts";
 import { MOTION_NAMES } from "../../client/motion-list.ts";
+import { SOUND_LOOKS, SOUNDS } from "../../client/sound-list.ts";
 import { type Character, parseCharacter, parseModel, parseVehicle, type Shape } from "./model.ts";
 import { packLevel, type Theme } from "../../shared/level.ts";
 import { convertLevel } from "./levels.ts";
@@ -13,6 +14,7 @@ import { type Motion, parseMotion } from "./motion.ts";
 import { packLevelModel } from "./pack-level.ts";
 import { packCharacters, packShapes, VEHICLE } from "./pack-models.ts";
 import { packMotions } from "./pack-motions.ts";
+import { convertSounds } from "./sound.ts";
 import { vehicleParts } from "./vehicle.ts";
 import { bleach, crop, parseTexture, type Picture, toPng, trim } from "./texture.ts";
 
@@ -137,6 +139,8 @@ await save("vehicles.glb", packShapes(await loadVehicles(VEHICLE_MODELS), pictur
 await save("trees.glb", packShapes(await loadTrees(TREES), picture));
 for (const [name, file] of Object.entries(CARDS)) await save(`${name}.png`, toPng(bleach(trim(await loadPicture(file)))));
 
+await save("sounds.bin", await convertSounds(SOUNDS, library, readFile));
+
 /** A picture, or the part of it that was chosen. */
 const part = async (from: string | readonly [string, Parameters<typeof crop>[1]], near?: string) =>
   typeof from === "string" ? loadPicture(from, near) : crop(await loadPicture(from[0], near), from[1]);
@@ -153,6 +157,7 @@ for (const [theme, look] of Object.entries(LOOKS)) {
   await save(`${theme}/soldiers.glb`, packCharacters(await loadCharacters(look.soldiers, near), picture));
   await save(`${theme}/weapons.glb`, packShapes(await loadWeapons(Object.entries(look.weapons), near), picture));
   await save(`${theme}/vehicles.glb`, packShapes(await loadVehicles(look.vehicles, near), picture, VEHICLE));
+  await save(`${theme}/sounds.bin`, await convertSounds(SOUND_LOOKS[theme as Theme], library, readFile, near));
   if (Object.keys(look.trees).length > 0) await save(`${theme}/trees.glb`, packShapes(await loadTrees(look.trees, near), picture));
   for (const [name, from] of Object.entries(look.cards)) await save(`${theme}/${name}.png`, toPng(bleach(trim(await part(from, near)))));
 }

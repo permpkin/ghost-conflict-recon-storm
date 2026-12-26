@@ -28,7 +28,8 @@ terminals and open http://localhost:5173.
 
 ## Original Ghost Recon models
 
-If you own Ghost Recon (2001), the game can show its soldiers, weapons, animations, vehicles, trees, grass, walls and props, and you can play its levels.
+If you own Ghost Recon (2001), the game can show its soldiers, weapons, animations, vehicles, trees, grass, walls and props, play its
+sounds and voices, and you can play its levels.
 
 1. Copy the game's `Data` and `Mods` folders into `TEMP_DATA_AND_MODS`, next to this file. If the expansions Desert Siege
    and Island Thunder are installed, they are in `Mods` as `Mp1` and `Mp2`, and are converted too.
@@ -39,7 +40,7 @@ If you own Ghost Recon (2001), the game can show its soldiers, weapons, animatio
   you need its permission for that. Move `.local/assets` away first to deploy the game with its own look.
 - **Never in git:** it ignores the original folders, `.local/` and `dist/`. A build from a fresh clone has none of them.
 - **Limits:** Cloudflare takes files of up to 25 MiB, and 20,000 of them on the free plan. A first visit downloads about
-  26 MB of models, and each level adds its own files when it's opened.
+  26 MB of models and 4 MB of sounds, and each level adds its own files when it's opened.
 - **Which ones are used** is listed in `client/model-list.ts` and `client/motion-list.ts`.
 - **Without them**, or for anything missing, everything keeps its own look. Palms do
   without Desert Siege.
@@ -51,7 +52,11 @@ If you own Ghost Recon (2001), the game can show its soldiers, weapons, animatio
   buildings to place: they are part of the ground of each level.
 - **Vehicles** are scaled and moved to fit the game's wheels: `VEHICLE_MODELS` in `client/model-list.ts`. Only the look
   changes, never how they drive or where they can be hit.
-- `tools/ghost-recon/` reads the original formats: `.chr`, `.qob`, `.pob` and `.map` models, `.bmf` motions, `.rsb` textures,
+- **Sounds** are listed in `client/sound-list.ts`: guns, reloads, bullets, blasts, engines, footsteps, wind and birds, cries of
+  pain, and what teammates say. `sounds.bin` holds them at 4 bits per sample (`client/sound-pack.ts`). `client/foley.ts` decides
+  when soldiers make a sound, `client/sound.ts` how loud it is. Without them, the game makes its own for shots, breaking
+  things and engines, and is silent for the rest. Enemies noticing, searching or calling others have no sound, on purpose.
+- `tools/ghost-recon/` reads the original formats: `.wav` sounds, `.chr`, `.qob`, `.pob` and `.map` models, `.bmf` motions, `.rsb` textures,
   and `.mis` and `.env` missions.
 
 ### Levels
@@ -141,7 +146,7 @@ title, boxes and Back and Deploy at the bottom. Sizes are in `--u`, one step of 
 of the four soldiers. The browser remembers them.
 
 - **To add a gun, model or camouflage**, add it to its list in `shared/loadout.ts`. The compiler then asks for the rest: a
-  shape in `client/rig.ts`, a sound in `client/sound.ts`, and originals in `client/model-list.ts`. Any soldier can carry any
+  shape in `client/rig.ts`, a sound in `client/sound.ts`, and originals in `client/model-list.ts` and `client/sound-list.ts`. Any soldier can carry any
   gun. Only the medic heals.
 - **Who wears what:** the soldier someone plays gets that player's choice. AI soldiers get that of the squad's leader, who is
   whoever has been in the match longest. `dress()` in `shared/world.ts` holds the rules.
@@ -458,4 +463,4 @@ the yellow outline shows, and whoever sets it up is on the gun. G leaves it, and
 - Nothing stops a modified client from aiming for its player, or a host from aiming too well for their own AI.
 - While one side has no players, the other side's host sees everything, because it runs both sides' AI.
 - Discord sign-in has only been tested against a stand-in, and Google sign-in hasn't been tried.
-- All models, textures and sounds are generated placeholders.
+- Without converted files, all models, textures and sounds are generated placeholders.
