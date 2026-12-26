@@ -215,7 +215,8 @@ describe("a human shield", () => {
     const side = standoff(12, 0, Math.PI / 2, 6);
     expect(side.first).not.toBeNull();
     const front = standoff(0, -12, Math.PI, 20);
-    expect(front.first ?? Infinity).toBeGreaterThan(side.first! + 0.8);
+    // The one with a clear shot needs a moment to take it in, too.
+    expect(front.first ?? Infinity).toBeGreaterThan(side.first! + 0.3);
     // By then they are well off to one side of the way the prisoner faces.
     const { x, z } = front.foes[1].body;
     expect(front.first).not.toBeNull();

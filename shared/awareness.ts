@@ -4,7 +4,7 @@ import { type GameMap, hasLineOfSight } from "./map";
 import { clamp, distance2d, type Vec3 } from "./math";
 import { type AlertRow, type GameEvent, type RosterEntry, round, type Team } from "./protocol";
 import { SILENCER } from "./silencer";
-import { type Body, eyePosition, Life, type LifeId, TICK_RATE } from "./soldier";
+import { type Body, DT, eyePosition, Life, type LifeId, TICK_RATE } from "./soldier";
 
 /** Everything that decides how hard enemies are to shake off. Distances in metres, times in seconds. */
 export const ALERT = {
@@ -31,6 +31,49 @@ export const ALERT = {
   hearingError: 0.15,
 } as const;
 
+/**
+ * How enemies work out what is going on. Certainty goes from 0 to 1. Everything they see, hear or are told is evidence, and
+ * how sure they are climbs toward what the evidence is worth, because making sense of it takes a moment. Times in seconds.
+ */
+export const SURE = {
+  /** What one bullet that lands beside them is worth, and one within `felt` metres. A shooter within `loud` metres is easier to place. */
+  bullet: 0.13,
+  struck: 0.2,
+  felt: 2.5,
+  loud: 25,
+  /** From out of earshot it is worth less, and a shot at somebody else hardly anything. */
+  distant: 0.6,
+  elsewhere: 0.04,
+  /** Most that shots alone, noises, a glimpse and being sent somewhere can be worth. Only seeing a player leaves no doubt. */
+  shots: 0.9,
+  noise: 0.2,
+  glimpse: 0.3,
+  sent: 0.5,
+  /** Share of what a teammate knows that comes across in a shout and over the radio, and what hearing it from someone else adds. */
+  shout: 0.75,
+  radio: 0.6,
+  agree: 0.1,
+  /** Surer by this much each second, or twice as fast with a player in view. A fight adds a little evidence of its own. */
+  climb: 0.2,
+  fight: 0.04,
+  /** Seconds a fight counts as going on after the last news, and until they start to doubt it, with what is lost each second then. */
+  fresh: 3,
+  doubt: 6,
+  fade: 0.03,
+  /** Doubt that is always left after a search has gone on for long. */
+  least: 0.3,
+  /** Under fire and less sure than this, they are confused, for at most this long. Then they go and look. */
+  clear: 0.35,
+  daze: 5,
+  dazeMore: 2.5,
+  /** Metres that they are wrong about where a shot came from, for each metre of distance, without any idea. */
+  vague: 0.4,
+  /** They are never further off than this. */
+  furthest: 16,
+  /** Shots from within this distance of each other seem to come from one place. */
+  same: 8,
+} as const;
+
 /** Someone still counts as watching a player this long after the last report. */
 const FRESH_TICKS = 0.5 * TICK_RATE;
 /** Automatic fire doesn't need a new guess for every round. */
@@ -50,6 +93,15 @@ interface Place {
   z: number;
 }
 
+/** Where a shot really came from, and which way they are wrong about it. The surer they get, the closer their guess is. */
+interface Source extends Place {
+  way: number;
+  share: number;
+  /** Metres off at best, and how much more at worst. */
+  error: number;
+  vague: number;
+}
+
 interface Member extends RosterEntry {
   life: LifeId;
   body: Body;
@@ -65,6 +117,12 @@ export interface Alert extends Place {
   /** Last tick they saw a player themselves. */
   seenAt: number;
   shoutAt: number;
+  /** How sure they are, and what the evidence is worth. */
+  sure: number;
+  clue: number;
+  /** Came under fire out of nowhere, and has until this tick to work out where from. */
+  dazedUntil: number;
+  source: Source | null;
 }
 
 /**
@@ -85,6 +143,8 @@ export class Awareness {
     private readonly map: GameMap,
     private readonly random: () => number,
     private readonly emit: (e: GameEvent) => void,
+    /** How quickly they work things out, compared with normal. */
+    private readonly wits = 1,
   ) {}
 
   /** The AI host says `s` can see `target` right now. */
@@ -94,6 +154,8 @@ export class Awareness {
     const watching = before !== undefined && this.tick - before.seenAt <= FRESH_TICKS;
     const alert = this.learn(s, target.body, this.tick, true);
     alert.seenAt = this.tick;
+    alert.clue = 1;
+    alert.dazedUntil = 0;
     if (!watching) alert.shoutAt = Math.max(alert.shoutAt, this.tick + ALERT.shoutDelay * TICK_RATE);
     this.startCall(s);
   }
@@ -101,12 +163,13 @@ export class Awareness {
   /** The AI host says `s` had a glimpse of `target`, too short to be sure. They go and look, unless they know of something already. */
   glimpsed(s: Member, target: Member | undefined): void {
     if (!canKnow(s) || !target || target.team === s.team || target.life !== Life.Active || this.alerts.has(s.id)) return;
-    this.learn(s, this.guess(target.body, ALERT.shoutError), this.tick, false);
+    this.hint(this.learn(s, this.guess(target.body, ALERT.shoutError), this.tick, false), SURE.glimpse);
   }
 
   /**
    * A noise that carries `loud` metres on a calm day tells everyone in earshot roughly where it came from, and they go and check. With `impact`, it was
-   * a shot: whoever it lands near is under attack, so they hunt the shooter and may radio it in.
+   * a shot: whoever it lands near is under attack. They are confused at first, and hunt the shooter once they know more. Every
+   * shot makes them a little surer.
    */
   heard(team: Team, from: Vec3, loud: number, impact?: Place): void {
     const reach = loud * climateOf(this.map).hearing;
@@ -116,11 +179,18 @@ export class Awareness {
       const attacked = impact !== undefined && distance2d(s.body, impact) <= ALERT.nearMiss;
       if (range > reach && !attacked) continue;
       const known = this.alerts.get(s.id);
-      if (known && this.tick - known.at < REHEAR_TICKS && (known.chase || !attacked)) continue;
+      const worth = impact ? this.worthOf(range, reach, distance2d(s.body, impact)) : 0;
+      if (known && this.tick - known.at < REHEAR_TICKS && (known.chase || !attacked)) {
+        known.clue = Math.max(known.clue, Math.min(SURE.shots, known.clue + worth));
+        continue;
+      }
       // Walls and hills muffle everything quieter than a shot.
       if (!impact && range > reach * MUFFLED && !hasLineOfSight(this.map, { ...from, y: from.y + 1 }, eyePosition(s.body))) continue;
-      this.learn(s, this.guess(from, (range * ALERT.hearingError) / 2), this.tick, attacked);
-      if (attacked) this.startCall(s);
+      if (!impact) {
+        this.hint(this.learn(s, this.guess(from, (range * ALERT.hearingError) / 2), this.tick, false), SURE.noise);
+        continue;
+      }
+      this.shotAt(s, from, (range * ALERT.hearingError) / 2, attacked, worth);
     }
   }
 
@@ -133,20 +203,54 @@ export class Awareness {
     for (const s of this.soldiers) {
       if (!canKnow(s) || s.team === team) continue;
       if (s.id === struck) {
-        this.learn(s, this.guess(from, (distance2d(s.body, from) * SILENCER.error) / 2), this.tick, true);
-        this.startCall(s);
+        this.shotAt(s, from, (distance2d(s.body, from) * SILENCER.error) / 2, true, SURE.struck);
       } else if (distance2d(s.body, impact) <= SILENCER.thud) {
         const known = this.alerts.get(s.id);
-        if (!known || this.tick - known.at >= REHEAR_TICKS) this.learn(s, this.guess(impact, 0.5), this.tick, false);
+        if (!known || this.tick - known.at >= REHEAR_TICKS) this.hint(this.learn(s, this.guess(impact, 0.5), this.tick, false), SURE.noise);
       }
     }
+  }
+
+  /** What a shot says about where it came from. */
+  private worthOf(range: number, reach: number, missedBy: number): number {
+    if (missedBy > ALERT.nearMiss) return SURE.elsewhere;
+    const near = (missedBy <= SURE.felt ? SURE.struck : SURE.bullet) * (1 + 1.5 * Math.max(0, 1 - range / SURE.loud));
+    return range > reach ? near * SURE.distant : near;
+  }
+
+  /** A shot at `s`, or at someone else in earshot. */
+  private shotAt(s: Member, from: Vec3, error: number, attacked: boolean, worth: number): void {
+    const known = this.alerts.get(s.id);
+    // Out of nowhere, so they need a moment. Someone who already hunts a player doesn't.
+    const surprised = attacked && !known?.chase && !s.wave;
+    const before = known?.source;
+    // More shots from the same place don't start the guessing over.
+    const { way, share } = before && distance2d(before, from) < SURE.same ? before : this.offset();
+    const alert = this.learn(s, from, this.tick, attacked);
+    alert.source = { x: from.x, y: from.y, z: from.z, way, share, error, vague: distance2d(s.body, from) * SURE.vague };
+    alert.clue = Math.max(alert.clue, Math.min(SURE.shots, alert.clue + worth));
+    this.settle(alert);
+    if (surprised) alert.dazedUntil = this.tick + ((SURE.daze + SURE.dazeMore * ((s.id * 0.618) % 1)) / this.wits) * TICK_RATE;
+    if (attacked && !this.confused(s.id)) this.startCall(s);
+  }
+
+  private hint(alert: Alert, worth: number): void {
+    alert.clue = Math.max(alert.clue, worth);
+  }
+
+  /** Move their guess of where a shot came from to where they think now. */
+  private settle(alert: Alert): void {
+    const { source } = alert;
+    if (!source) return;
+    const off = Math.min(SURE.furthest, source.error + source.vague * (1 - alert.sure));
+    Object.assign(alert, this.beside(source, source, off));
   }
 
   /** Send one enemy to a place, as if told over the radio. Anything newer they know wins. */
   inform(s: Member, place: Place): void {
     const known = this.alerts.get(s.id);
     if (!canKnow(s) || (known && this.tick - known.at < ORDER_AGE_TICKS)) return;
-    this.learn(s, this.guess(place, ALERT.radioError), this.tick - ORDER_AGE_TICKS, true);
+    this.hint(this.learn(s, this.guess(place, ALERT.radioError), this.tick - ORDER_AGE_TICKS, true), SURE.sent);
   }
 
   /** The latest this soldier knows, if anything. */
@@ -157,6 +261,12 @@ export class Awareness {
   /** Whether this soldier has a player in view. */
   watching(id: number): boolean {
     return this.tick - (this.alerts.get(id)?.seenAt ?? -Infinity) <= FRESH_TICKS;
+  }
+
+  /** Whether this soldier is under fire without any idea where from. */
+  confused(id: number): boolean {
+    const alert = this.alerts.get(id);
+    return alert !== undefined && this.tick < alert.dazedUntil && alert.sure < SURE.clear;
   }
 
   /** Call when a soldier can no longer act. Stops a call that hasn't gone out. */
@@ -173,6 +283,8 @@ export class Awareness {
         this.drop(id);
         continue;
       }
+      if (!s.wave) this.ponder(alert);
+      if (alert.dazedUntil > 0 && !this.confused(id)) this.comeRound(s, alert);
       // Nobody talks while flat on the ground.
       if (s.body.knock > 0) continue;
       if (tick - alert.seenAt <= FRESH_TICKS && tick >= alert.shoutAt) this.shout(s, alert);
@@ -191,11 +303,31 @@ export class Awareness {
         round(a.x, 1),
         round(a.z, 1),
         round((this.tick - a.at) / TICK_RATE, 1),
-        this.tick - a.seenAt <= FRESH_TICKS ? 2 : a.chase ? 1 : 0,
+        this.tick - a.seenAt <= FRESH_TICKS ? 2 : this.confused(id) ? 3 : a.chase ? 1 : 0,
         call === undefined ? null : round(call / TICK_RATE, 1),
         this.map.level && a.y !== undefined ? round(a.y, 1) : null,
+        round(a.sure, 1),
       ];
     });
+  }
+
+  /** One tick of making sense of things. */
+  private ponder(alert: Alert): void {
+    const age = (this.tick - alert.at) / TICK_RATE;
+    if (age > SURE.doubt) alert.clue = Math.min(alert.clue, Math.max(SURE.least, alert.clue - SURE.fade * DT));
+    else if (age < SURE.fresh && alert.chase && alert.dazedUntil === 0) alert.clue = Math.max(alert.clue, Math.min(SURE.shots, alert.clue + SURE.fight * DT));
+    const watching = this.tick - alert.seenAt <= FRESH_TICKS;
+    alert.sure = Math.min(alert.clue, alert.sure + SURE.climb * (watching ? 2 : 1) * this.wits * DT);
+    this.settle(alert);
+  }
+
+  /** The confusion is over. Whoever worked it out tells the others, and the rest go and look. */
+  private comeRound(s: Member, alert: Alert): void {
+    alert.dazedUntil = 0;
+    this.startCall(s);
+    const worth = alert.sure * SURE.shout;
+    if (alert.sure < SURE.clear || s.body.knock > 0) return;
+    if (this.listeners(s, ALERT.shoutRange).some((o) => (this.alerts.get(o.id)?.clue ?? 0) < worth)) this.shout(s, alert);
   }
 
   private learn(s: Member, { x, y, z }: Place, at: number, chase: boolean): Alert {
@@ -204,7 +336,12 @@ export class Awareness {
     const alert: Alert = {
       seenAt: -Infinity,
       shoutAt: 0,
+      // Waves are on the attack, and know what they came for.
+      sure: s.wave ? 1 : 0,
+      clue: s.wave ? 1 : 0,
+      dazedUntil: 0,
       ...old,
+      source: null,
       x,
       y,
       z,
@@ -219,7 +356,7 @@ export class Awareness {
   private shout(s: Member, alert: Alert): void {
     alert.shoutAt = this.tick + ALERT.shoutEvery * TICK_RATE;
     this.emit({ k: "shout", id: s.id });
-    for (const o of this.tell(s, alert, ALERT.shoutRange, ALERT.shoutError)) this.startCall(o);
+    for (const o of this.tell(s, alert, ALERT.shoutRange, ALERT.shoutError, SURE.shout)) this.startCall(o);
   }
 
   private startCall(s: Member): void {
@@ -232,28 +369,44 @@ export class Awareness {
     this.quietUntil.set(s.id, this.tick + ALERT.callPause * TICK_RATE);
     this.emit({ k: "radio", id: s.id, sent: true });
     // People who learn it over the radio don't pass it on, or one call would wake the whole map.
-    this.tell(s, alert, ALERT.radioRange, ALERT.radioError);
+    this.tell(s, alert, ALERT.radioRange, ALERT.radioError, SURE.radio);
   }
 
-  /** Pass a place on to everyone in range who knows nothing newer. Returns who learned it. */
-  private tell(from: Member, alert: Alert, range: number, error: number): Member[] {
-    const told = this.soldiers.filter(
-      (o) =>
-        o !== from &&
-        o.team === from.team &&
-        canKnow(o) &&
-        distance2d(o.body, from.body) <= range &&
-        (this.alerts.get(o.id)?.at ?? -Infinity) < alert.at,
-    );
-    for (const o of told) this.learn(o, this.guess(alert, error), alert.at, true);
+  private listeners(from: Member, range: number): Member[] {
+    return this.soldiers.filter((o) => o !== from && o.team === from.team && canKnow(o) && distance2d(o.body, from.body) <= range);
+  }
+
+  /**
+   * Pass a place on to everyone in range who knows nothing newer, and returns who learned it. The others get surer of what
+   * they know. `share` is how much of it comes across.
+   */
+  private tell(from: Member, alert: Alert, range: number, error: number, share: number): Member[] {
+    const all = this.listeners(from, range);
+    const told = all.filter((o) => (this.alerts.get(o.id)?.at ?? -Infinity) < alert.at);
+    for (const o of all) {
+      const had = this.alerts.get(o.id);
+      const now = told.includes(o) ? this.learn(o, this.guess(alert, error), alert.at, true) : had!;
+      // Told where to look, so there is nothing left to be confused about.
+      if (now !== had) now.dazedUntil = 0;
+      const agreed = had ? Math.min(SURE.shots, had.clue + SURE.agree) : 0;
+      this.hint(now, Math.max(alert.sure * share, agreed));
+    }
     return told;
   }
 
   private guess(p: Place, error: number): Place {
-    const a = this.random() * Math.PI * 2;
-    const r = Math.sqrt(this.random()) * error;
+    return this.beside(p, this.offset(), error);
+  }
+
+  /** A random way to be wrong, and by how much of the error. */
+  private offset(): { way: number; share: number } {
+    return { way: this.random() * Math.PI * 2, share: Math.sqrt(this.random()) };
+  }
+
+  private beside(p: Place, { way, share }: { way: number; share: number }, error: number): Place {
+    const r = share * error;
     const edge = this.map.size / 2 - MARGIN;
-    return { x: clamp(p.x + Math.cos(a) * r, -edge, edge), y: p.y, z: clamp(p.z + Math.sin(a) * r, -edge, edge) };
+    return { x: clamp(p.x + Math.cos(way) * r, -edge, edge), y: p.y, z: clamp(p.z + Math.sin(way) * r, -edge, edge) };
   }
 }
 

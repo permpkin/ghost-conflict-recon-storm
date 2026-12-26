@@ -1203,7 +1203,7 @@ export class World {
       },
       random: this.random,
     });
-    this.awareness = new Awareness(this.soldiers, this.map, this.random, (e) => this.events.push(e));
+    this.awareness = new Awareness(this.soldiers, this.map, this.random, (e) => this.events.push(e), 1 / HARDNESS[this.difficulty].reaction);
     this.holds = new Holds(this.map, {
       killed: (prisoner, by) => this.fall(prisoner, by, "body"),
       freed: (prisoner, from) => this.awareness.saw(prisoner, from),

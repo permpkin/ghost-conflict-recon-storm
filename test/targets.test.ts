@@ -203,7 +203,8 @@ describe("silencers", () => {
     expect(Math.hypot(row[1] - 2, row[2] + 60)).toBeLessThan(1);
     expect(row[4]).toBe(0);
     w.awareness.heardSilenced(0, { x: 0, y: 1, z: 0 }, 14, { x: 0, z: -60 }, foe.id);
-    expect(w.awareness.rows()[0][4]).toBe(1);
+    // Hit out of nowhere, they are confused at first.
+    expect(w.awareness.rows()[0][4]).toBe(3);
     expect(w.awareness.rows()[0][2]).toBeGreaterThan(-60 * SILENCER.error - 1);
   });
 

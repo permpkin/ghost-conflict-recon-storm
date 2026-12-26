@@ -354,7 +354,7 @@ describe("guards who suspect something", () => {
     const seen = { x: 0, z: -14 };
     Object.assign(me.body, seen);
     w.setAiInputs(1, [{ id: foes[0].id, input: { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, stance: 0 }, sees: me.id, unsure: true }]);
-    expect(w.awareness.rows()).toEqual([[foes[0].id, expect.any(Number), expect.any(Number), 0, 0, null, null]]);
+    expect(w.awareness.rows()).toEqual([[foes[0].id, expect.any(Number), expect.any(Number), 0, 0, null, null, 0]]);
     expect(distance2d({ x: w.awareness.rows()[0][1], z: w.awareness.rows()[0][2] }, seen)).toBeLessThanOrEqual(ALERT.shoutError + 0.1);
     Object.assign(me.body, { x: 85, z: 85 });
     w.awareness.heard(0, { x: seen.x, y: 0, z: seen.z }, 30);

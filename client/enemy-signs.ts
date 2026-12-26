@@ -18,11 +18,12 @@ const ALARM_PAUSE = 3;
 /** Room for the mark of an enemy the squad has marked, in pixels. */
 const ABOVE_MARK = 40;
 
-type Show = "alarm" | "hunting" | "curious" | "calm" | "none";
+type Show = "alarm" | "hunting" | "curious" | "confused" | "calm" | "none";
 const TEXT: Record<Show, [mark: string, label: string]> = {
   alarm: ["!", ""],
   hunting: ["?", "Hunting"],
   curious: ["?", "What was that?"],
+  confused: ["?!", "Where from?"],
   calm: ["", "Back to patrol"],
   none: ["", ""],
 };

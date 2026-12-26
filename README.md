@@ -446,10 +446,16 @@ server, so it survives a change of host, and the numbers to tune are in `ALERT` 
 - **Radios:** one enemy in each zone of two or more carries a radio, as does one in four placed singly. They have a pack
   with an antenna and an orange flag. Once they see a player, hear a shout or come under fire, a countdown of 8 seconds
   shows over them. When it ends, enemies within 70 m come running. Killing the carrier stops the call.
+- **Certainty** (`SURE` in `shared/awareness.ts`): each placed enemy is between 0 and 1 sure of what is going on. Every bullet close by, sighting
+  and report from a teammate is evidence, and they get surer over the next seconds. A single bullet out of nowhere leaves
+  them confused ("Where from?") for 5 to 7.5 s: they freeze, get low and look about without shooting. Then they go and
+  look roughly there. After several bullets they come round in about 2 s and tell the others. The surer they are, the closer their guess of the
+  shooter's place, the sooner they fire at someone they see, and the better they aim. Without news they start to doubt again. The difficulty
+  changes how fast they think. Waves always know what they came for, and work as before.
 - **Noises:** running, hard landings, engines, breaking things, gunfire and explosions each carry a set distance. Whoever
   hears one goes to check roughly where it came from, if that is close enough to their post. A shot that lands within
-  7 m counts as an attack instead: they hunt the shooter and may radio it in.
-- **Signs:** `client/enemy-signs.ts` shows "!", "Hunting", "What was that?" and "Back to patrol" over enemies the player can see.
+  7 m counts as an attack instead: once they have made sense of it, they hunt the shooter and may radio it in.
+- **Signs:** `client/enemy-signs.ts` shows "!", "Hunting", "What was that?", "Where from?" and "Back to patrol" over enemies the player can see.
 - `world.awareness.inform()` sends an enemy to a place without anyone having seen or heard anything.
 - The host's AI only reports who sees whom. `patrol()` in `shared/ai.ts` runs calm behaviour while `lead` is null.
 - Versus squads keep their simpler way of sharing sightings, which runs in the host's browser.
@@ -460,7 +466,7 @@ The server gives enemies jobs (`shared/jobs.ts`) and sends them to everyone. The
 `client/errands.ts` and `client/soldier-view.ts` draw the gestures.
 
 - **Temper** (`shared/temper.ts`): each enemy gets a rank, a level of aggression and a sense of self-worth when they appear.
-- **Under fire:** placed enemies run for cover while shooting at where the shots came from, and stay there. The highest rank
+- **Under fire:** once they know roughly where the shots came from, placed enemies run for cover while shooting there, and stay in it. The highest rank
   within 28 m sends them forward one at a time ("Move up!"). By temper they go at once, or after one or two reminders. About
   one in ten doesn't wait and runs out in the open. When the leader falls, the next in rank takes over. Waves follow the
   same orders, only faster, and push by themselves too.

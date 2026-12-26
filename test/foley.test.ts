@@ -11,7 +11,7 @@ import type { AlertRow, JobRow } from "../shared/protocol";
 const map = buildMap(desert());
 const enemy = (x: number, z: number, more: Partial<SoldierState> = {}) =>
   ({ hidden: false, x, y: 0, z, yaw: 0, pitch: 0, stance: 0, life: 0, buttons: 0, knock: 0, dive: 0, grip: 0, reloading: false, ...more }) as SoldierState;
-const watching = (id: number): AlertRow => [id, 0, 0, 0, 2, null, null];
+const watching = (id: number): AlertRow => [id, 0, 0, 0, 2, null, null, 1];
 
 describe("what enemies say", () => {
   let said: string[];

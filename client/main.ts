@@ -1292,7 +1292,7 @@ function waveLine(): string | null {
 function enemyMood(): string {
   const moods = net?.latest?.a.map((a) => MOODS[a[4]]) ?? [];
   if (moods.includes("watching")) return ". Alert";
-  if (moods.includes("hunting")) return ". Searching";
+  if (moods.includes("hunting") || moods.includes("confused")) return ". Searching";
   return net?.latest?.w.length ? ". On edge" : "";
 }
 

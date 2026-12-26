@@ -128,7 +128,7 @@ export class Chain {
 
   /** Whether someone knows of a player, and is on foot to do something about it. */
   private hunts(s: Trooper): s is Hunter {
-    return s.temper !== undefined && s.life === Life.Active && this.awareness.about(s.id)?.chase === true && !this.on.isBusy(s.id);
+    return s.temper !== undefined && s.life === Life.Active && this.awareness.about(s.id)?.chase === true && !this.awareness.confused(s.id) && !this.on.isBusy(s.id);
   }
 
   private leaderOf(s: Hunter, among: readonly Hunter[]): Hunter {

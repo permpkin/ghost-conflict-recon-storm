@@ -147,6 +147,12 @@ interface Brain {
   /** Last known enemy position, and when it was known. Placed enemies get theirs from the server. */
   lead: Point | null;
   leadAt: number;
+  /** How sure they are of what they know, from 0 to 1. Squads always are. */
+  sure: number;
+  /** Shot at since this time, without any idea where from. */
+  confusedSince: number | null;
+  /** How long they take to react to the target. */
+  think: number;
   /** Go to the lead, rather than just watch that way. */
   chase: boolean;
   /** Busy with a radio call. */
@@ -280,6 +286,13 @@ const CURIOUS = { go: 2, together: 25 };
 const BACKWARD = { every: 23, onEdge: 9, lasts: 1.4 };
 /** They fire at where a shooter they can't see must be for this long. */
 const SUPPRESS = 4;
+/** Enemies this sure shoot at, and throw grenades to, a place where they see nobody. */
+const FIRM = 0.45;
+/** Without any idea of what is going on, they take this much longer to shoot at someone they see, and aim this much worse. */
+const DOUBT = 1;
+const UNSTEADY = 0.6;
+/** Seconds that a shot out of nowhere has them frozen. */
+const STARTLED = 0.8;
 /** A shot counts as felt, rather than heard, this close to where it lands. */
 const STRUCK = 1;
 /** Told to kill someone, they aim at the head of a target this close who stands still, and at the chest otherwise. */
@@ -492,7 +505,7 @@ export class AiDirector {
         continue;
       }
       const b = this.brainOf(u);
-      if (u.zone) this.recall(b, known.get(u.id));
+      if (u.zone) this.recall(b, known.get(u.id), u.wave !== undefined);
       if (b.cover && !this.stillStands(u, b.cover)) this.dropCover(b);
       const input = this.control(u, this.given.get(u.id) ?? NO_ORDER);
       if (goesOver(u, b, input)) input.buttons |= Button.Vault;
@@ -509,7 +522,7 @@ export class AiDirector {
 
   /** Whom a placed enemy nearly recognised and then lost sight of, once. That is worth a look. */
   private glimpseOf(u: Unit, b: Brain): number | null {
-    if (!isPlaced(u) || b.lead || b.target !== null) b.glimpse = null;
+    if (!isPlaced(u) || b.lead || b.confusedSince !== null || b.target !== null) b.glimpse = null;
     else if (b.suspect !== null && b.notice > GLIMPSE.sure) b.glimpse = b.suspect;
     else if (b.glimpse !== null && b.suspect === null && b.notice < GLIMPSE.gone) {
       const who = b.glimpse;
@@ -586,6 +599,9 @@ export class AiDirector {
         spottedAt: 0,
         lead: null,
         leadAt: -Infinity,
+        sure: u.zone && !u.wave ? 0 : 1,
+        confusedSince: null,
+        think: 0,
         chase: false,
         calling: false,
         searching: null,
@@ -633,15 +649,23 @@ export class AiDirector {
   }
 
   /** Take over what the server remembers for a placed enemy. Without a row they have given up. */
-  private recall(b: Brain, row: AlertRow | undefined): void {
+  private recall(b: Brain, row: AlertRow | undefined, wave: boolean): void {
     if (row) {
-      const [, x, z, age, mood, call, y] = row;
+      const [, x, z, age, mood, call, y, sure] = row;
+      b.sure = sure;
+      if (MOODS[mood] === "confused") {
+        b.confusedSince ??= this.now;
+        b.lead = null;
+        return;
+      }
+      b.confusedSince = null;
       b.lead = { x, y: y ?? undefined, z };
       b.leadAt = this.now - age;
       b.chase = MOODS[mood] !== "curious";
       b.calling = call !== null;
-    } else if (b.lead) {
-      b.lead = null;
+    } else if (b.lead || b.confusedSince !== null) {
+      b.lead = b.confusedSince = null;
+      if (!wave) b.sure = 0;
       b.calling = false;
       b.underFire = false;
       b.searching = null;
@@ -708,12 +732,13 @@ export class AiDirector {
     if (b.dash) return this.dashOn(u, b, b.dash);
     const mark = enemy ?? b.lead;
     const quiet = low || (enemy !== null && this.waitsForLeader(u, enemy, order));
-    const gun = low || order.kind === "hide" ? null : this.findPost(u, b, enemy, order);
+    const gun = low || order.kind === "hide" || b.confusedSince !== null ? null : this.findPost(u, b, enemy, order);
     if (gun) return this.goToPost(u, b, gun);
-    if (mark && !quiet && b.nextThrowAt < this.now && this.windUp(u, b, mark)) {
+    if (mark && !quiet && (enemy || b.sure >= FIRM) && b.nextThrowAt < this.now && this.windUp(u, b, mark)) {
       return input(STILL, b.throwing!.yaw, b.throwing!.pitch, Stance.Stand, 0);
     }
     if (enemy && !quiet) return this.fight(u, b, enemy, skill, order);
+    if (b.confusedSince !== null) return this.lookAbout(u, b, this.now - b.confusedSince);
     const dead = order.kind === "hide" ? this.units[order.on!] : undefined;
     if (dead?.life === Life.Dead && !this.pickPatient(u, 12)) return this.hideBody(u, b, dead, order);
     if (b.lead && b.chase && isPlaced(u)) return this.awaitOrders(u, b, b.lead, skill);
@@ -807,6 +832,7 @@ export class AiDirector {
     b.path = [];
     b.goal = null;
     if (b.target !== on) b.spottedAt = this.now;
+    b.think = skill.reaction;
     b.target = b.lastTarget = b.contractOn = on;
     b.seenAt = b.laidAt = this.now;
     this.setLead(b, { x: enemy.x, z: enemy.z });
@@ -867,7 +893,7 @@ export class AiDirector {
       const head = headOf(u);
       const aim = this.aimAt(b, skill, { ...head, y: head.y - 0.12 }, enemy);
       this.pace(u, b, distance2d(u, enemy));
-      return input(STILL, aim.yaw, aim.pitch, Stance.Stand, Button.Aim | (this.fires(u, b, skill, aim.yaw) ? Button.Fire : 0));
+      return input(STILL, aim.yaw, aim.pitch, Stance.Stand, Button.Aim | (this.fires(u, b, aim.yaw) ? Button.Fire : 0));
     }
     if (!u.zone && b.lead && this.now - b.leadAt > LEAD_MEMORY) b.lead = null;
     const act = this.support(u, b, order);
@@ -969,7 +995,7 @@ export class AiDirector {
       const mate = id === null ? undefined : this.brains.get(id);
       if (!mate) return false;
       // Noise far away isn't worth stopping for.
-      return mate.target !== null || (mate.lead !== null && (mate.chase || distance2d(mate.lead, car.pose) < 30));
+      return mate.target !== null || mate.confusedSince !== null || (mate.lead !== null && (mate.chase || distance2d(mate.lead, car.pose) < 30));
     });
     const yaw = headingOf(car.pose.q);
     const seat = car.seats.indexOf(u.id);
@@ -1177,7 +1203,7 @@ export class AiDirector {
       if (!aim) return input(STILL, u.yaw, u.pitch, stance, 0);
       const laid = Math.abs(angleDelta(u.yaw, aim.yaw)) < 0.03 && Math.abs(u.pitch - aim.pitch) < 0.03;
       // Don't waste shells on somewhere the enemy left a while ago.
-      return input(STILL, aim.yaw, aim.pitch, stance, laid && !quiet && this.now - b.leadAt < 6 ? Button.Fire : 0);
+      return input(STILL, aim.yaw, aim.pitch, stance, laid && !quiet && (enemy || b.sure >= FIRM) && this.now - b.leadAt < 6 ? Button.Fire : 0);
     }
     if (!enemy || !covered) return input(STILL, covered ? headingTo(p, mark) : (order.yaw ?? p.yaw), 0, stance, 0);
     const aim = this.aimAt(b, skill, { x: p.x, y: p.y + pivot, z: p.z }, enemy);
@@ -1223,7 +1249,7 @@ export class AiDirector {
       const look = o.zone ? { range: [1, 0.8, 0.5][o.stance], hidden: false } : this.lookOf(o, u);
       const close = d <= STEALTH.reveal;
       if (look.hidden && !close) continue;
-      const wary = known || b.lead !== null;
+      const wary = known || b.lead !== null || b.confusedSince !== null;
       let range = Math.max(skill.sight * this.map.sight * Math.max(look.range, underTorch(this.map, u, o)) * (known ? 1.25 : wary ? 1.15 : 1), STEALTH.reveal + 0.5);
       if (d > range || d > bestD) continue;
       const off = Math.abs(angleDelta(watch ?? u.yaw, headingTo(u, o)));
@@ -1239,7 +1265,7 @@ export class AiDirector {
         bestD = d;
         continue;
       }
-      const rate = (0.35 + 4.5 * (1 - d / range) ** 2) * (off > FOCUS ? 0.5 : 1) * (wary ? 2.2 : 1) * skill.alertness * heed;
+      const rate = (0.35 + 4.5 * (1 - d / range) ** 2) * (off > FOCUS ? 0.5 : 1) * (wary ? lerp(1.4, 2.2, b.sure) : 1) * skill.alertness * heed;
       if (rate <= surer) continue;
       surer = rate;
       glimpse = o;
@@ -1258,6 +1284,7 @@ export class AiDirector {
     if (b.target !== best.id) {
       b.target = best.id;
       b.spottedAt = this.now;
+      b.think = skill.reaction * (1 + DOUBT * (1 - b.sure));
     }
     b.seenAt = this.now;
     // The server passes this on for placed enemies.
@@ -1372,7 +1399,7 @@ export class AiDirector {
   /** Aim at an enemy's chest with a wobble that shrinks the longer they are tracked. */
   private aimAt(b: Brain, skill: Skill, from: Vec3, enemy: Unit): { yaw: number; pitch: number } {
     const aim = aimAngles(from, chestOf(enemy));
-    const wobble = skill.error * (1 + 1.6 * Math.exp((b.spottedAt - this.now) * 0.8));
+    const wobble = skill.error * (1 + 1.6 * Math.exp((b.spottedAt - this.now) * 0.8)) * (1 + UNSTEADY * (1 - b.sure));
     aim.yaw += Math.sin(this.now * 2.3 + b.wobble) * wobble;
     aim.pitch += Math.sin(this.now * 3.1 + b.wobble * 2) * wobble * 0.7;
     return aim;
@@ -1389,9 +1416,9 @@ export class AiDirector {
   }
 
   /** In a burst, on target and quick enough. */
-  private fires(u: Unit, b: Brain, skill: Skill, yaw: number): boolean {
+  private fires(u: Unit, b: Brain, yaw: number): boolean {
     const onTarget = Math.abs(angleDelta(u.yaw, yaw)) < 0.12;
-    return this.now - b.spottedAt > skill.reaction && this.now < b.burstUntil && onTarget && !u.reloading;
+    return this.now - b.spottedAt > b.think && this.now < b.burstUntil && onTarget && !u.reloading;
   }
 
   private fight(u: Unit, b: Brain, enemy: Unit, skill: Skill, order: Command): Input {
@@ -1401,8 +1428,12 @@ export class AiDirector {
     if (this.wouldHitHeld(u, muzzle, enemy)) {
       return u.zone || order.kind === "follow" ? this.flank(u, b, enemy, aim) : input(STILL, aim.yaw, aim.pitch, Stance.Stand, Button.Aim);
     }
+    // Taken by surprise, they stare for a moment before they do anything.
+    if (isPlaced(u) && b.think > skill.reaction * (1 + DOUBT / 2) && this.now - b.spottedAt < b.think / 2) {
+      return input(STILL, aim.yaw, aim.pitch, u.stance, 0);
+    }
     this.pace(u, b, d);
-    const fire = this.fires(u, b, skill, aim.yaw);
+    const fire = this.fires(u, b, aim.yaw);
 
     if (this.isSentUp(u, b)) {
       // Out in the open for as long as it lasts, and then into the next cover.
@@ -1485,7 +1516,8 @@ export class AiDirector {
       return this.advance(u, b, job, { aim: job.kind === "look" && distance2d(u, job) < 18 });
     }
     const age = this.now - b.leadAt;
-    const threatened = age < SUPPRESS || this.now < b.alarmUntil;
+    // No use shooting before they have a fair idea where to.
+    const threatened = b.sure >= FIRM && (age < SUPPRESS || this.now < b.alarmUntil);
     if (this.isSentUp(u, b)) {
       this.dropCover(b);
       return this.suppress(u, b, lead, skill, input(this.moveTo(u, b, lead, yaw), yaw, 0, Stance.Stand, 0));
@@ -1516,6 +1548,22 @@ export class AiDirector {
     b.settled = true;
     const act = this.waitInCover(u, b, b.cover, lead);
     return threatened && !(this.now < b.duckUntil) ? this.suppress(u, b, lead, skill, act) : act;
+  }
+
+  /** Shot at, but where from? Freeze for a moment, then get low and look this way and that. Some shuffle about. */
+  private lookAbout(u: Unit, b: Brain, since: number): Input {
+    this.dropCover(b);
+    b.leg = b.leg === "done" ? "done" : null;
+    if (since < STARTLED * (0.7 + (u.id % 4) * 0.2)) return input(STILL, u.yaw, 0, Stance.Stand, 0);
+    if (b.lookYaw === null || this.now > b.wanderAt) {
+      b.wanderAt = this.now + 0.6 + this.random() * 0.8;
+      b.lookYaw = u.yaw + (this.random() < 0.5 ? -1 : 1) * (0.7 + this.random() * 1.4);
+      b.goal = u.id % 3 === 0 ? this.pointIn({ x: u.x, y: u.y, z: u.z, radius: 4 }) : null;
+      b.path = [];
+      b.replanAt = 0;
+    }
+    if (b.goal && distance2d(u, b.goal) > 0.8) return input(this.moveTo(u, b, b.goal, b.lookYaw), b.lookYaw, 0, Stance.Crouch, 0);
+    return input(STILL, b.lookYaw, 0, Stance.Crouch, Button.Aim);
   }
 
   /** Fire bursts at a place while doing `act`, as long as the bullets get somewhere and nobody is in the way. */

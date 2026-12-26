@@ -133,8 +133,11 @@ describe("noise", () => {
     w.awareness.heard(0, me.body, ALERT.hearing, { x: 60, z: 0 });
     expect(w.awareness.rows()).toEqual([]);
     w.awareness.heard(0, me.body, ALERT.hearing, { x: 1, z: 0 });
+    // One shot leaves them confused, and the call starts once they have come round.
+    expect(w.awareness.rows()[0]).toMatchObject({ 0: foe.id, 4: 3, 5: null });
+    for (let i = 0; i < 8 * 30 && w.awareness.confused(foe.id); i++) w.step();
     expect(w.awareness.rows()[0]).toMatchObject({ 0: foe.id, 4: 1 });
-    expect(w.awareness.rows()[0][5]).toBe(ALERT.callTime);
+    expect(w.awareness.rows()[0][5]).toBeCloseTo(ALERT.callTime, 0);
   });
 
   it("isn't needed to send someone to a place", () => {

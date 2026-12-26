@@ -235,11 +235,11 @@ export const MAX_STOPS = 12;
 
 /**
  * What an alerted enemy knows: [soldier, x, z, seconds since a player was there, index into MOODS,
- * seconds until their radio call goes out or null, y on levels or null].
+ * seconds until their radio call goes out or null, y on levels or null, how sure they are from 0 to 1].
  */
-export type AlertRow = [number, number, number, number, 0 | 1 | 2, number | null, number | null];
-/** Checking out a noise, looking for a player they lost or were told about, or looking right at one. */
-export const MOODS = ["curious", "hunting", "watching"] as const;
+export type AlertRow = [number, number, number, number, 0 | 1 | 2 | 3, number | null, number | null, number];
+/** Checking out a noise, looking for a player they lost or were told about, looking right at one, or shot at without knowing where from. */
+export const MOODS = ["curious", "hunting", "watching", "confused"] as const;
 
 /**
  * `spotted` is only for a while. `monitor` keeps an eye on them, and teammates leave them alone. `kill` has teammates aim at

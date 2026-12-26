@@ -85,6 +85,7 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 .mood.alarm { color: #ff4a35; }
 .mood.alarm b { font-size: 58px; font-weight: 800; transform-origin: bottom; animation: pop 0.28s ease-out; }
 .mood.hunting { color: var(--warn); }
+.mood.confused { color: #ffb35c; }
 .mood.curious { color: #dcebf2; }
 .mood.calm { color: #a9c4b0; animation: fade 2.5s ease-in forwards; }
 @keyframes pop { 0% { transform: scale(0.2); } 60% { transform: scale(1.35); } 100% { transform: scale(1); } }
