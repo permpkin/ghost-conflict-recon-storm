@@ -7,7 +7,7 @@ import { Grip, type GripId, HOLD, holderInput, keepRoom } from "./hold";
 import { isKnockedDown, land, LIMP, lyingShare, ONE_ARM, RISE_TIME, stepImpact } from "./impact";
 import type { Gun } from "./kits";
 import { type Level, LEVEL_STEP } from "./level";
-import { fullLoad, gunIn, type Guns, type Slot, type Weapon } from "./loadout";
+import { BURST, type FireMode, fullLoad, gunIn, type Guns, type Slot, type Weapon } from "./loadout";
 import { type GameMap, MAX_WADE, raycastWorld, standingHeight, STEP_HEIGHT, terrainHeight, waterDepth } from "./map";
 import { aimDirection, clamp, lerp, pointAlong, type Vec3 } from "./math";
 import { solidsAround } from "./solids";
@@ -40,8 +40,13 @@ export const Button = {
   Cover: 2048,
   /** Go over whatever low thing they are moving toward, as soon as it is close enough. */
   Vault: 4096,
+  /** On for as long as the selector should be on bursts, or on single shots. Without either it is on the gun's first mode. */
+  Burst: 8192,
+  Single: 16384,
+  /** On while the player looks out of the soldier's eyes, which is then where they aim from. */
+  FirstPerson: 32768,
 } as const;
-export const ALL_BUTTONS = 8191;
+export const ALL_BUTTONS = 65535;
 export const GRENADES = 3;
 
 export const Stance = { Stand: 0, Crouch: 1, Prone: 2 } as const;
@@ -89,6 +94,8 @@ export interface Body {
   /** Seconds until the gun in hand is ready after a swap. */
   swap: number;
   cooldown: number;
+  /** Shots fired since the trigger was pulled, when the gun counts them. */
+  pulled: number;
   reloading: number;
   spread: number;
   /** Sideways lean from -1 (left) to 1 (right). */
@@ -149,6 +156,7 @@ export function createBody(guns: Guns, x: number, y: number, z: number, yaw: num
     ...fullLoad(guns, 0),
     swap: 0,
     cooldown: 0,
+    pulled: 0,
     reloading: 0,
     spread: gunIn(guns, 0).minSpread,
     lean: 0,
@@ -304,6 +312,7 @@ function stepSlot(b: Body, guns: Guns, input: Input): void {
     b.swap = gun.draw;
     b.reloading = 0;
     b.cooldown = 0;
+    b.pulled = 0;
     b.spread = gun.maxSpread / 2;
   }
   // Others see the gun that is really in hand.
@@ -347,9 +356,9 @@ export function stepBody(map: GameMap, b: Body, guns: Guns, raw: Input, vehicles
   stepImpact(b);
   // Whoever holds them decides where they go.
   if (b.hold === Grip.Held) return { fired: false, thrown: null };
-  let input = raw;
-  if (isKnockedDown(b)) input = { ...raw, mx: 0, mz: 0, buttons: raw.buttons & NO_CONTROL };
-  else if (b.stagger > 0 || b.badLeg > 0 || b.load === 1) input = { ...raw, buttons: raw.buttons & ~Button.Sprint };
+  let input = finishBurst(b, guns, raw);
+  if (isKnockedDown(b)) input = { ...input, mx: 0, mz: 0, buttons: input.buttons & NO_CONTROL };
+  else if (b.stagger > 0 || b.badLeg > 0 || b.load === 1) input = { ...input, buttons: input.buttons & ~Button.Sprint };
   if (b.hold === Grip.Holding) input = holderInput(input);
   const depth = waterDepth(map, b.x, b.z);
   startVault(map, b, input, vehicles);
@@ -422,9 +431,11 @@ export function stepBody(map: GameMap, b: Body, guns: Guns, raw: Input, vehicles
 }
 
 /** Advance someone in a vehicle seat. They aim and shoot, but the vehicle moves them. */
-export function stepRider(b: Body, guns: Guns, input: Input, speed: number, { driving, shut, turret }: Duty): boolean {
+export function stepRider(b: Body, guns: Guns, raw: Input, speed: number, { driving, shut, turret }: Duty): boolean {
   stepImpact(b);
   b.windup = b.dive = b.diveTime = 0;
+  if (turret) b.pulled = 0;
+  const input = finishBurst(b, guns, raw);
   const pitch = turret ? clamp(input.pitch, ...turret.pitch) : input.pitch;
   const turned = Math.abs(b.yaw - input.yaw) + Math.abs(b.pitch - pitch);
   b.yaw = input.yaw;
@@ -549,7 +560,31 @@ function stepVaultHeight(map: GameMap, b: Body, ground: number): void {
   if (b.y > floor) b.vy = -VAULT_DROP;
 }
 
+/** What the selector of this gun is on. */
+export function fireMode({ modes }: Weapon, buttons: number): FireMode | null {
+  if (!modes) return null;
+  const wanted = has(buttons, Button.Single) ? "semi" : has(buttons, Button.Burst) ? "burst" : "auto";
+  return modes.includes(wanted) ? wanted : modes[0];
+}
+
+/** A burst that has begun goes on as if the trigger were still held, unless something keeps them from shooting. */
+function finishBurst(b: Body, guns: Guns, input: Input): Input {
+  const going = b.pulled > 0 && b.pulled < BURST && b.ammo > 0 && fireMode(gunIn(guns, b.slot), input.buttons) === "burst";
+  return going ? { ...input, buttons: input.buttons | Button.Fire } : input;
+}
+
+/** Whether the trigger asks for another shot. */
+function pullTrigger(b: Body, w: Weapon, input: Input): boolean {
+  if (!has(input.buttons, Button.Fire)) {
+    b.pulled = 0;
+    return false;
+  }
+  const mode = fireMode(w, input.buttons);
+  return b.pulled < (mode === "semi" ? 1 : mode === "burst" ? BURST : Infinity);
+}
+
 function stepWeapon(b: Body, w: Weapon, input: Input, turned: number): boolean {
+  const trigger = pullTrigger(b, w, input);
   // May run one tick negative, so the average fire rate holds although ticks are coarser than shots.
   b.cooldown = Math.max(-DT, b.cooldown - DT);
 
@@ -577,7 +612,8 @@ function stepWeapon(b: Body, w: Weapon, input: Input, turned: number): boolean {
     b.reloading = w.reload;
     return false;
   }
-  if (!has(input.buttons, Button.Fire) || b.cooldown > 0 || b.ammo === 0) return false;
+  if (!trigger || b.cooldown > 0 || b.ammo === 0) return false;
+  if (w.modes) b.pulled++;
   b.ammo--;
   b.cooldown += w.interval;
   return true;
@@ -605,10 +641,11 @@ export const RIDER_CAMERA_RISE = 0.5;
 
 /**
  * Start of the over-the-shoulder sight line. The camera sits further back on this same line,
- * so the reticle and the server agree on what is being aimed at.
+ * so the reticle and the server agree on what is being aimed at. In first person it starts at the eye.
  */
 export function sightOrigin(map: GameMap, b: Parameters<typeof eyePosition>[0] & Pick<Body, "buttons">, side = sideOf(b.buttons), rise = CAMERA_RISE): Vec3 {
   const pivot = eyePosition(b);
+  if (has(b.buttons, Button.FirstPerson)) return pivot;
   pivot.y += rise;
   const sign = Math.sign(side || 1);
   const out = rightOf(b.yaw);
@@ -634,6 +671,34 @@ export interface Target {
   fall: number;
   dive: DiveKind;
   diveTime: number;
+}
+
+/** Where carried grenades hang, from the middle of the hips, in metres: to the right, and behind. First the right back pocket, then the left. */
+export const GRENADE_POCKETS = [[0.1, 0.15], [-0.1, 0.15], [0, 0.17]] as const;
+/** How far beside the middle of a carried grenade a bullet still sets it off. A little more than the grenade itself. */
+const GRENADE_REACH = 0.065;
+
+/** Where a ray meets a grenade someone carries, and how far along. Only from behind or from the side, because the body covers them. */
+export function rayPockets(o: Vec3, d: Vec3, s: Target, grenades: number): { t: number; at: Vec3 } | null {
+  // How someone lies after a fall is up to each player's own physics, so there is no telling where they are then.
+  if (grenades === 0 || s.life !== Life.Active || s.knock > 0) return null;
+  const { chest, hips } = bodyPoints(s);
+  const right = rightOf(s.dive === Dive.None ? s.yaw : s.fall);
+  const length = Math.hypot(chest.x - hips.x, chest.y - hips.y, chest.z - hips.z) || 1;
+  const up = { x: (chest.x - hips.x) / length, y: (chest.y - hips.y) / length, z: (chest.z - hips.z) / length };
+  const back = { x: right.y * up.z - right.z * up.y, y: right.z * up.x - right.x * up.z, z: right.x * up.y - right.y * up.x };
+  if (d.x * back.x + d.y * back.y + d.z * back.z > 0.2) return null;
+  let best: { t: number; at: Vec3 } | null = null;
+  for (const [aside, behind] of GRENADE_POCKETS.slice(0, grenades)) {
+    const at = {
+      x: hips.x + right.x * aside + back.x * behind,
+      y: hips.y + right.y * aside + back.y * behind,
+      z: hips.z + right.z * aside + back.z * behind,
+    };
+    const t = raySphere(o, d, at, GRENADE_REACH);
+    if (t < (best?.t ?? Infinity)) best = { t, at };
+  }
+  return best;
 }
 
 /** Distance along a ray to a capsule from `a` to `b`, or Infinity. */

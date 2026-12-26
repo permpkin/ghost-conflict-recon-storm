@@ -5,8 +5,18 @@ import type { CalibreId } from "./ballistics";
 export type Role = "assault" | "gunner" | "sniper" | "medic";
 export const SQUAD_ROLES: readonly Role[] = ["assault", "gunner", "sniper", "medic"];
 
+/** What a pull of the trigger does: shots for as long as it is held, three of them, or one. */
+export const FIRE_MODES = { auto: "Automatic", burst: "Burst", semi: "Single shot" } as const;
+export type FireMode = keyof typeof FIRE_MODES;
+/** Shots in a burst. */
+export const BURST = 3;
+
 export interface Weapon {
   name: string;
+  /** What its selector can be set to, starting with what it is set to at first. Without one it repeats while the trigger is held. */
+  modes?: readonly FireMode[];
+  /** Aiming looks through a round scope in the middle of the screen, and `aimFov` is how close that brings things. */
+  scope?: true;
   /** How AI soldiers shoot it: in bursts, in long ones, or shot by shot from further away. */
   use: "bursts" | "heavy" | "precise";
   /** At the muzzle, to the body. */
@@ -34,6 +44,7 @@ export interface Weapon {
 export const PRIMARIES = {
   rifle: {
     name: "Assault rifle",
+    modes: ["auto", "burst", "semi"],
     use: "bursts",
     damage: 34,
     interval: 60 / 650,
@@ -50,6 +61,7 @@ export const PRIMARIES = {
   },
   carbine: {
     name: "Carbine",
+    modes: ["auto", "semi"],
     use: "bursts",
     damage: 28,
     interval: 60 / 700,
@@ -66,6 +78,7 @@ export const PRIMARIES = {
   },
   battle: {
     name: "Battle rifle",
+    modes: ["auto", "semi"],
     use: "bursts",
     damage: 51,
     interval: 60 / 400,
@@ -82,6 +95,7 @@ export const PRIMARIES = {
   },
   smg: {
     name: "Submachine gun",
+    modes: ["auto", "burst", "semi"],
     use: "bursts",
     damage: 24,
     interval: 60 / 850,
@@ -114,6 +128,7 @@ export const PRIMARIES = {
   },
   lightgun: {
     name: "Light machine gun",
+    modes: ["auto", "semi"],
     use: "heavy",
     damage: 34,
     interval: 60 / 600,
@@ -130,6 +145,7 @@ export const PRIMARIES = {
   },
   sniper: {
     name: "Sniper rifle",
+    scope: true,
     use: "precise",
     damage: 95,
     interval: 1.35,
@@ -147,6 +163,7 @@ export const PRIMARIES = {
   },
   marksman: {
     name: "Marksman rifle",
+    scope: true,
     use: "precise",
     damage: 58,
     interval: 0.3,
@@ -199,6 +216,7 @@ export const SECONDARIES = {
   },
   machinepistol: {
     name: "Machine pistol",
+    modes: ["auto", "semi"],
     use: "bursts",
     damage: 18,
     interval: 60 / 900,

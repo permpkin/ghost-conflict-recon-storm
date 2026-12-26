@@ -42,7 +42,7 @@ async function stage(x = 0, z = 64) {
   const bone = (n: "head" | "chest" | "hips" | "handR" | "handL") => view.group.localToWorld(view.bone(n));
   const step = () => {
     if (frame++ % 2 === 0 && life === Life.Active) stepBody(map, body, STANDARD.assault, still);
-    view.update(1 / 60, { ...body, life, hp: life === Life.Active ? 0.6 : 0, hidden: false, reloading: false, grip: 0, injured: 0 });
+    view.update(1 / 60, { ...body, life, hp: life === Life.Active ? 0.6 : 0, hidden: false, reloading: false, grip: 0, grenades: 0, injured: 0 });
     physics.update(1 / 60, [], [], false);
     view.settle();
   };

@@ -6,7 +6,7 @@ import type { GameMap } from "../shared/map";
 import { createDesertMap } from "../shared/maps";
 import { seededRandom } from "../shared/math";
 import type { GameEvent } from "../shared/protocol";
-import { Button, createBody, type Input, Life, Stance } from "../shared/soldier";
+import { Button, createBody, type Input, Life, muzzlePosition, Stance } from "../shared/soldier";
 import { createVehicle } from "../shared/vehicle";
 import { World } from "../shared/world";
 
@@ -124,5 +124,65 @@ describe("grenades", () => {
       .filter((i) => i.id === foe.id);
     expect(run.input.buttons & Button.Sprint).toBeTruthy();
     expect(-Math.cos(run.input.yaw)).toBeGreaterThan(0.5);
+  });
+});
+
+describe("carried grenades", () => {
+  /** One shot from 12 m at a place on the enemy: metres to their side, and height. `turn` is 0 when they face away. */
+  function hit(turn: number, x: number, y: number, change: (foe: World["soldiers"][number], w: World) => void = () => undefined) {
+    const { w, me, foe } = setup(12);
+    foe.body.yaw = turn;
+    change(foe, w);
+    for (let i = 0; i < 3; i++) w.step();
+    w.takeEvents();
+    // An AI soldier shoots along the barrel, straight from the muzzle.
+    me.controller = 0;
+    const from = muzzlePosition(me.body);
+    Object.assign(me.body, { yaw: Math.atan2(-(x - from.x), 12), pitch: Math.atan2(y - from.y, 12), spread: 0 });
+    // The muzzle moves a little with the turn.
+    const moved = muzzlePosition(me.body);
+    Object.assign(me.body, { x: me.body.x + from.x - moved.x, z: me.body.z + from.z - moved.z });
+    w["shoot"](me, w.tick);
+    return { foe, me, w, events: w.takeEvents() };
+  }
+  const blasts = (events: GameEvent[]) => events.filter((e) => e.k === "blast").length;
+
+  it("go off when someone shoots them from behind", () => {
+    const { foe, me, events } = hit(0, 0.1, 0.95);
+    expect(blasts(events)).toBe(1);
+    expect(foe.life).toBe(Life.Downed);
+    expect(foe.body.grenades).toBe(0);
+    expect(events.find((e) => e.k === "down")).toMatchObject({ id: foe.id, by: me.id });
+    expect(me.hp).toBe(100);
+  });
+
+  it("hang lower when their carrier crouches, and on top when they lie down", () => {
+    expect(blasts(hit(0, 0.1, 0.5, (f) => (f.body.stance = Stance.Crouch)).events)).toBe(1);
+    expect(blasts(hit(0, 0.1, 0.36, (f) => (f.body.stance = Stance.Prone)).events)).toBe(1);
+  });
+
+  it("are covered by the body from the front, and missed by shots elsewhere", () => {
+    for (const [turn, x, y] of [[Math.PI, 0.1, 0.95], [0, 0.1, 1.3], [0, 0.1, 0.6]]) {
+      const { foe, events } = hit(turn, x, y);
+      expect(blasts(events)).toBe(0);
+      expect(events.some((e) => e.k === "hit" && e.id === foe.id)).toBe(true);
+    }
+  });
+
+  it("are only where some are left, the right pocket last", () => {
+    expect(blasts(hit(0, 0.1, 0.95, (f) => (f.body.grenades = 0)).events)).toBe(0);
+    expect(blasts(hit(0, -0.1, 0.95, (f) => (f.body.grenades = 1)).events)).toBe(0);
+    expect(blasts(hit(0, 0.1, 0.95, (f) => (f.body.grenades = 1)).events)).toBe(1);
+  });
+
+  it("hurt others close by, and are seen by everyone", () => {
+    const { w } = hit(0, 0.1, 0.95, (f, w) => {
+      const mate = w.soldiers[5];
+      Object.assign(mate, { life: Life.Active });
+      Object.assign(mate.body, { x: 2, y: 0, z: f.body.z });
+    });
+    expect(w.soldiers[5].hp).toBeLessThan(60);
+    expect(w.rows()[4][27]).toBe(0);
+    expect(w.rows()[5][27]).toBe(3);
   });
 });

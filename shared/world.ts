@@ -80,6 +80,7 @@ import {
   MAX_HP,
   muzzlePosition,
   overCover,
+  rayPockets,
   raySoldier,
   RIDER_CAMERA_RISE,
   sightOrigin,
@@ -1629,7 +1630,7 @@ export class World {
       id: s.id,
       from: [round(from.x, 2), round(from.y, 2), round(from.z, 2)],
       to: [round(end.x, 2), round(end.y, 2), round(end.z, 2)],
-      hit: hit.soldier ? "flesh" : hit.gun ? "metal" : hit.vehicle ? (hit.vehicle.wheel === null ? "metal" : "tyre") : (hit.world?.kind ?? "none"),
+      hit: hit.grenade ? "metal" : hit.soldier ? "flesh" : hit.gun ? "metal" : hit.vehicle ? (hit.vehicle.wheel === null ? "metal" : "tyre") : (hit.world?.kind ?? "none"),
       ...(mounted && { mounted: true as const }),
     });
     s.firedAt = this.tick;
@@ -1639,7 +1640,11 @@ export class World {
     // Standing at a window, the muzzle already pokes through it.
     this.breakGlass(eyePosition(b), muzzle, s);
     this.breakGlass(muzzle, end, s);
-    if (hit.soldier) {
+    if (hit.soldier && hit.grenade) {
+      // All of them go off together, which does more than the bullet would have.
+      hit.soldier.body.grenades = 0;
+      this.explode(hit.grenade, s, GRENADE_BLAST);
+    } else if (hit.soldier) {
       const { calibre } = weapon;
       const amount = weapon.damage * damageLeft(calibre, hit.t) * ZONE_DAMAGE[hit.zone];
       const push = { at: end, dir, force: forceAt(calibre, hit.t) };
@@ -1759,6 +1764,8 @@ export class World {
     const armour = this.arsenal.raycast(o, d, t, shooter.team);
     if (armour) t = armour.t;
     let soldier: Soldier | null = null;
+    /** A grenade they carry, which is what the bullet meets. */
+    let grenade: Vec3 | null = null;
     let zone: HitZone = "body";
     let aside = 0;
     const own = this.holds.byHolder(shooter.id)?.prisoner;
@@ -1766,14 +1773,20 @@ export class World {
       // Bullets pass teammates, but not one who is held up as a shield. Holders shoot past their own.
       if (other === own || other === shooter || other.life !== Life.Active) continue;
       if (other.team === shooter.team && !this.holds.byPrisoner(other.id)) continue;
-      const hit = raySoldier(o, d, targets.get(other.id) ?? targetOf(other));
-      if (hit && hit.t < t && !this.fleet.isShut(other.id)) {
-        t = hit.t;
+      const target = targets.get(other.id) ?? targetOf(other);
+      const hit = raySoldier(o, d, target);
+      // Seats cover them.
+      const pocket = this.fleet.rideOf(other.id) ? null : rayPockets(o, d, target, other.body.grenades);
+      const near = Math.min(hit?.t ?? Infinity, pocket?.t ?? Infinity);
+      if (near < t && !this.fleet.isShut(other.id)) {
+        t = near;
         soldier = other;
-        ({ zone, aside } = hit);
+        grenade = pocket?.at ?? null;
+        zone = hit?.zone ?? "body";
+        aside = hit?.aside ?? 0;
       }
     }
-    return { t, world, soldier, zone, aside, gun: soldier ? null : (armour?.gun ?? null), vehicle: soldier || armour ? null : metal };
+    return { t, world, soldier, grenade, zone, aside, gun: soldier ? null : (armour?.gun ?? null), vehicle: soldier || armour ? null : metal };
   }
 
   private scatter(d: Vec3, spread: number): Vec3 {
@@ -1983,7 +1996,7 @@ export class World {
     return this.soldiers.map((s) =>
       !s.gone && (view === null || s.team === view || s.life !== Life.Active || this.sightings.sees(view, s.id, this.tick))
         ? this.fullRow(s)
-        : [s.id, 0, 0, 0, 0, 0, 0, s.life, 0, 0, s.controller, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        : [s.id, 0, 0, 0, 0, 0, 0, s.life, 0, 0, s.controller, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     );
   }
 
@@ -2041,6 +2054,7 @@ export class World {
       round(s.body.rise, 2),
       this.holds.row(s.id),
       injuries(s.body),
+      s.body.grenades,
     ];
   }
 

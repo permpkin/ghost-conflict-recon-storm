@@ -25,6 +25,7 @@
     </div>
     <div id="hud" hidden>
       <div id="death" role="status" hidden><b>You died</b><span id="death-hint"></span><small id="death-note"></small></div>
+      <div id="scope" hidden></div>
       <div id="reticle"><i></i><i></i><i></i><i></i><b></b></div>
       <div id="hitmark"></div>
       <div id="top"><span id="objective"></span><span id="score"></span><span id="link"></span></div>
@@ -45,6 +46,7 @@
       <div id="weapon">
         <div id="weapon-name"></div>
         <div id="ammo"></div>
+        <div id="fire-mode"></div>
         <div id="stowed"></div>
         <div id="stance"></div>
         <div id="grenades"></div>
@@ -247,6 +249,8 @@
       </section>
       <section class="screen boxes" id="screen-game" data-from="settings" data-title="Game" hidden>
         <div class="box wide">
+          <h3>View</h3>
+          <label class="pick"><input type="checkbox" id="first-person" /><span>First person<small>Y during a match</small></span></label>
           <h3>Effects</h3>
           <label class="pick"><input type="checkbox" id="gore" /><span>Blood and gore</span></label>
         </div>
@@ -259,7 +263,9 @@
             <dt>Shift</dt><dd>sprint</dd>
             <dt>Hold Alt</dt><dd>creep: slow, quiet and hard to spot</dd>
             <dt>Mouse</dt><dd>aim, fire</dd>
-            <dt>Right mouse</dt><dd>steady aim</dd>
+            <dt>Right mouse</dt><dd>steady aim, through the scope if the gun has one</dd>
+            <dt>H</dt><dd>fire mode: automatic, burst or single shot, on guns that have a choice</dd>
+            <dt>Y</dt><dd>look out of your soldier's eyes, or over the shoulder</dd>
             <dt>Q / E</dt><dd>lean left / right, and pick a side in cover</dd>
             <dt>C / Z</dt><dd>crouch / prone, or roll / slide while sprinting</dd>
             <dt>Space</dt><dd>vault over something low while moving at it. Otherwise run to the marked cover and lock on. Again to stop or let go. In cover, aim to come out. Take the wheel or pull the handbrake in a vehicle. R at the wheel of a tank or carrier moves you to its gun</dd>

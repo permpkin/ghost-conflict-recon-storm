@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { type GameMap, raycastWorld, terrainHeight } from "../../shared/map";
 import { aimDirection, angleDelta, clamp, damp, pointAlong, type Vec3 } from "../../shared/math";
 import { headingOf } from "../../shared/quat";
-import { Life, RIDER_CAMERA_RISE, sideOf, sightOrigin } from "../../shared/soldier";
+import { Button, Life, RIDER_CAMERA_RISE, sideOf, sightOrigin } from "../../shared/soldier";
 import type { SoldierState } from "../soldier-view";
 
 export const CAMERAS = { follow: "Follow", orbit: "Orbit", overhead: "Overhead", free: "Free" } as const;
@@ -104,7 +104,7 @@ export class ReplayCamera {
     this.yaw += angleDelta(this.yaw, yaw) * ease;
     this.pitch += (pitch - this.pitch) * ease;
     this.side = this.cut ? sideOf(s.buttons) : damp(this.side, sideOf(s.buttons), 12, dt);
-    const start = sightOrigin(map, { ...s, yaw: this.yaw }, this.side, riding ? RIDER_CAMERA_RISE : undefined);
+    const start = sightOrigin(map, { ...s, yaw: this.yaw, buttons: s.buttons & ~Button.FirstPerson }, this.side, riding ? RIDER_CAMERA_RISE : undefined);
     this.back(map, start, this.yaw, this.pitch, this.reach.follow * (riding ? 2.4 : 1));
   }
 

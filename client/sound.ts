@@ -406,6 +406,11 @@ export class Sound {
     source.stop(at + length);
   }
 
+  /** The selector of a gun. */
+  click(): void {
+    this.burst({ tone: 5200, length: 0.03, gain: 0.25 }, 0, 0);
+  }
+
   /** Two rising tones when a teammate marks a spot. */
   ping(): void {
     const c = this.context;

@@ -1,6 +1,6 @@
 import type { Order, PlayerInfo, RosterEntry, SoldierRow } from "../shared/protocol";
-import { gunIn, type Guns, type Role } from "../shared/loadout";
-import { type Body, Life, type LifeId, MAX_HP } from "../shared/soldier";
+import { FIRE_MODES, gunIn, type Guns, type Role } from "../shared/loadout";
+import { type Body, fireMode, Life, type LifeId, MAX_HP } from "../shared/soldier";
 import { find, make } from "./dom";
 import { bySquad } from "./squads";
 
@@ -37,6 +37,7 @@ export class Hud {
   private readonly squad = find("squad");
   private readonly weaponName = find("weapon-name");
   private readonly ammo = find("ammo");
+  private readonly mode = find("fire-mode");
   private readonly stance = find("stance");
   private readonly stowed = find("stowed");
   private readonly grenades = find("grenades");
@@ -134,6 +135,7 @@ export class Hud {
     this.reticle.hidden = !body || body.knock > 0 || body.windup > 0 || body.dive !== 0;
     if (!guns || !body) {
       setText(this.ammo, "");
+      setText(this.mode, "");
       setText(this.weaponName, "");
       setText(this.stowed, "");
       setText(this.stance, "");
@@ -144,13 +146,17 @@ export class Hud {
       this.reticle.hidden ||= !mounted.reticle;
       setText(this.weaponName, mounted.name);
       setText(this.ammo, mounted.ammo);
+      setText(this.mode, "");
       setText(this.stance, `Condition ${Math.round(mounted.hp * 100)}%`);
       setText(this.grenades, "G: leave");
       setText(this.stowed, mounted.packs ? "Hold R: pack up" : "");
       this.drawReticle(body, fov, aim);
       return;
     }
-    setText(this.weaponName, gunIn(guns, body.slot).name);
+    const gun = gunIn(guns, body.slot);
+    const mode = fireMode(gun, body.buttons);
+    setText(this.weaponName, gun.name);
+    setText(this.mode, mode ? `H: ${FIRE_MODES[mode]}` : "");
     setText(this.stowed, `X: ${gunIn(guns, body.slot === 0 ? 1 : 0).name}`);
     setText(this.ammo, body.reloading > 0 ? "Reloading" : `${body.ammo} / ${body.reserve}`);
     const injured = [body.badArm > 0 && "arm hit", body.badLeg > 0 && "leg hit"].filter((t) => t !== false);

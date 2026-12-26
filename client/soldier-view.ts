@@ -11,12 +11,13 @@ import { gunIn, type ModelId, type Slot } from "../shared/loadout";
 import { Button, has, Life, type LifeId, sideOf, slotOf, Stance, type StanceId } from "../shared/soldier";
 import { Dangle } from "./dangle";
 import { pointBone, solveLimb } from "./limb";
+import { carriedGrenades } from "./grenades";
 import type { Physics } from "./physics";
 import type { PartName } from "./skeleton";
 import { type Mood, Ragdoll, type Wound } from "./ragdoll";
 import { Frame, motions } from "./motion";
 import type { GaitName } from "./motion-list";
-import { ARM, type Back, boneOffset, type BoneName, CLOTH, createPose, createRig, createWeapon, type GunModel, HAND_IN_HAND, HAND_ON_GUN, type Joint, LEG, parentBone, type Pose, type Rig, type Skin } from "./rig";
+import { ARM, type Back, boneOffset, type BoneName, createPose, createRig, createWeapon, type GunModel, HAND_IN_HAND, HAND_ON_GUN, type Joint, kitOf, LEG, parentBone, type Pose, type Rig, type Skin } from "./rig";
 import { StepEase } from "./step-ease";
 import type { Tear, Toll } from "./wounds";
 import { STEERING_WHEEL } from "./vehicle-models";
@@ -52,6 +53,8 @@ export interface SoldierState {
   grip: number;
   /** Limbs that are of no use for now, as `injuries()` gives them. */
   injured: number;
+  /** Grenades hanging from the belt. */
+  grenades: number;
   /** Set in a vehicle seat. Position is then the floor under the seat. */
   /** World positions of the right and left hand on a gun this soldier is manning. */
   hands?: [THREE.Vector3, THREE.Vector3];
@@ -85,8 +88,6 @@ const SHAPES: Record<"stand" | "run" | "sprint" | "crouch" | "sneak" | "prone" |
 
 /** How far each model's pack sticks out behind the chest. */
 const PACK: Record<ModelId, number> = { rifleman: 0.29, support: 0.38, scout: 0.27, medic: 0.36, recon: 0.25, breacher: 0.26 };
-/** Armbands of the two sides in versus. */
-const BANDS = [0x2f7fe0, 0xd23c28] as const;
 
 /** How far a leg stretches before the hips sink or the heel lifts. A little short of straight, where knees would snap. */
 const REACH = (LEG.upper + LEG.lower) * 0.985;
@@ -95,6 +96,9 @@ const BALL = new THREE.Vector3(0, -LEG.ankle, -0.13);
 
 /** Closest the support hand comes to the trigger, along the barrel. */
 const NEAREST_GRIP = -0.14;
+
+/** Draws nothing, but still casts a shadow. */
+const UNSEEN = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 
 const X = new THREE.Vector3(1, 0, 0);
 /** Joints to aim at when a shot passed just beside the drawn body. */
@@ -133,6 +137,9 @@ export class SoldierView {
   private dead = false;
   private ride: SoldierState["ride"];
   private hands: SoldierState["hands"];
+  private belt: { count: number; model: THREE.Mesh } | null = null;
+  /** What everything drawn of this soldier was made of, while only their shadow shows. */
+  private readonly made = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
   private pack: { kit: KitKind; model: THREE.Object3D } | null = null;
   /** Turn away from the seat while shooting. */
   private seatTurn = 0;
@@ -190,18 +197,9 @@ export class SoldierView {
     physics: Physics,
     versus: boolean,
   ) {
-    const { primary, secondary, model, camo, tone } = info.outfit;
+    const { primary, secondary, model } = info.outfit;
     const hostile = (this.hostile = info.team === 1 && !versus);
-    this.rig = createRig({
-      side: hostile ? "hostile" : info.team === 1 ? "red" : "squad",
-      role: info.role,
-      model,
-      camo,
-      cloth: hostile ? "hostile" : camo !== "auto" ? camo : info.team === 1 ? "red" : CLOTH[map.biome],
-      tone,
-      radio: info.radio ?? false,
-      band: versus ? BANDS[info.team] : null,
-    });
+    this.rig = createRig(kitOf(info, map.biome, versus));
     this.guns = [createWeapon(primary, hostile), createWeapon(secondary, hostile)];
     this.back = this.rig.back ?? { z: hostile ? (info.radio ? 0.36 : 0.19) : PACK[model], tilt: 0 };
     this.ragdoll = new Ragdoll(map, physics, hostile ? (info.radio ?? false) : PACK[model] > 0.25);
@@ -245,6 +243,28 @@ export class SoldierView {
     if (this.pack) this.group.remove(this.pack.model);
     this.pack = kit && { kit, model: model(kit) };
     if (this.pack) this.group.add(this.pack.model);
+  }
+
+  /** Leave only the shadow, for a player who looks out of this soldier's eyes, or draw everything again. */
+  showShadowOnly(on: boolean): void {
+    if (!on) {
+      for (const [mesh, material] of this.made) mesh.material = material;
+      this.made.clear();
+      return;
+    }
+    // Every time, because kits, grenades and wounds come and go.
+    this.group.traverse((o) => {
+      if (!(o instanceof THREE.Mesh) || o.material === UNSEEN) return;
+      this.made.set(o, o.material);
+      o.material = UNSEEN;
+    });
+  }
+
+  private hangGrenades(count: number): void {
+    if (count === (this.belt?.count ?? 0)) return;
+    if (this.belt) this.group.remove(this.belt.model);
+    this.belt = count > 0 ? { count, model: carriedGrenades(count).clone() } : null;
+    if (this.belt) this.group.add(this.belt.model);
   }
 
   tossed(): void {
@@ -381,6 +401,7 @@ export class SoldierView {
     }
     if (back) this.mend();
     if (state.hidden) return;
+    this.hangGrenades(state.grenades);
     this.ride = state.ride;
     this.hands = state.hands;
     const s = state.ride ? this.sit(dt, state, state.ride) : state;
@@ -449,6 +470,11 @@ export class SoldierView {
     if (this.hands) this.stow(this.held);
     // Hanging on the back it would stick through whoever holds them.
     if (this.captive > 0.5) for (const { model } of this.guns) model.visible = false;
+    if (this.belt) {
+      const { hips } = this.pose;
+      this.belt.model.position.set(0, 0, this.rig.seat).applyQuaternion(hips.q).add(hips.p);
+      this.belt.model.quaternion.copy(hips.q);
+    }
     if (this.pack) {
       const { chest } = this.pose;
       this.pack.model.position.set(0, 0.02, this.back.z).applyQuaternion(chest.q).add(chest.p);
@@ -1119,24 +1145,33 @@ export class SoldierView {
       if (this.holding > 0.01) pole.lerp(new THREE.Vector3(out, -0.15, isTrigger ? 0.6 : 0), this.holding * (1 - this.raised * isTrigger));
       if (this.held === 0 && this.acted >= 0.001) pole.normalize().lerp(this.act.place(`elbow${k}`).applyQuaternion(chest.q), this.acted * (1 - this.raised));
       if (loose && free.endsWith(k)) pole.normalize().lerp(loose.pole, hang);
-      const arm = solveLimb(root, target, ARM.upper, ARM.lower, pole);
-      const upper = this.pose[`arm${k}`];
-      const fore = this.pose[`fore${k}`];
+      bendArm(this.pose, k, root, target, pole);
       const hand = this.pose[`hand${k}`];
-      upper.p.copy(root);
-      fore.p.copy(arm.mid);
-      hand.p.copy(arm.end);
-      pointBone(root, arm.mid, arm.bend, upper.q);
-      pointBone(arm.mid, arm.end, arm.bend, fore.q);
-      hand.q.copy(fore.q);
       if (!original || this.ride?.driving || this.hands) continue;
       // Hands close around the weapon while they are on it.
-      const held = original.q.clone().multiply(HAND_IN_HAND);
-      if (this.side < 0) held.set(held.x, -held.y, -held.z, held.w);
-      const grip = held.slerp(HAND_ON_GUN, isTrigger).premultiply(w.quaternion);
+      const grip = gripOf(original, this.side, isTrigger).premultiply(w.quaternion);
       hand.q.slerp(grip, Math.max(isTrigger, 1 - THREE.MathUtils.smoothstep(support.distanceTo(onGun), 0.03, 0.15)));
     }
   }
+}
+
+/** Solve one arm from its shoulder to where its hand goes. */
+export function bendArm(pose: Pose, k: "R" | "L", root: THREE.Vector3, target: THREE.Vector3, pole: THREE.Vector3): void {
+  const arm = solveLimb(root, target, ARM.upper, ARM.lower, pole);
+  const [upper, fore, hand] = [pose[`arm${k}`], pose[`fore${k}`], pose[`hand${k}`]];
+  upper.p.copy(root);
+  fore.p.copy(arm.mid);
+  hand.p.copy(arm.end);
+  pointBone(root, arm.mid, arm.bend, upper.q);
+  pointBone(arm.mid, arm.end, arm.bend, fore.q);
+  hand.q.copy(fore.q);
+}
+
+/** How a hand lies on an original weapon, in the space of that weapon. */
+export function gripOf(support: NonNullable<GunModel["support"]>, side: number, isTrigger: number): THREE.Quaternion {
+  const held = support.q.clone().multiply(HAND_IN_HAND);
+  if (side < 0) held.set(held.x, -held.y, -held.z, held.w);
+  return held.slerp(HAND_ON_GUN, isTrigger);
 }
 
 /** Bring a foot that is still out of reach in along the ground, instead of locking the knee and lifting the foot. */

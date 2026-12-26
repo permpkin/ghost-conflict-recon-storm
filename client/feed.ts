@@ -182,6 +182,7 @@ function blend(a: SoldierRow, b: SoldierRow, t: number): SoldierState {
     grip: b[25],
     // Older replays don't have it.
     injured: b[26] ?? 0,
+    grenades: b[27] ?? 0,
     fall: b[22] === 0 && a[22] !== 0 ? a[18] : b[18],
     ...blendDive(a, b, t),
   };

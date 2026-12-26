@@ -51,6 +51,8 @@ interface Unit extends RosterEntry {
   /** Player steering this soldier, or 0. */
   human: number;
   reloading: boolean;
+  /** Grenades they have left. */
+  carried: number;
   /** Holding the pistol. */
   sidearm: boolean;
   lean: number;
@@ -383,6 +385,7 @@ export class AiDirector {
       hp: r[9],
       human: r[10],
       reloading: r[11] === 1,
+      carried: r[27],
       sidearm: slotOf(r[8]) === 1,
       lean: r[13],
       rise: r[24],
@@ -1135,7 +1138,7 @@ export class AiDirector {
   private windUp(u: Unit, b: Brain, at: Point): boolean {
     const d = distance2d(u, at);
     b.nextThrowAt = this.now + 1;
-    if (b.grenades === 0 || d < 11 || d > 27 || this.random() > 0.2) return false;
+    if (b.grenades === 0 || u.carried === 0 || d < 11 || d > 27 || this.random() > 0.2) return false;
     if (this.units.some((o) => o.team === u.team && o.life !== Life.Dead && distance2d(o, at) < 10)) return false;
     // The AI holds in tenths of a second, so pick the shortest hold that reaches and adjust the angle.
     for (let held = AI_INTERVAL; held <= FULL_WINDUP + 0.01; held += AI_INTERVAL) {

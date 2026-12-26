@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { type CamoId, type GunId, type ModelId, type PrimaryId, type Role, SECONDARIES, type SecondaryId, type ToneId } from "../shared/loadout";
 import type { Biome } from "../shared/map";
+import type { RosterEntry } from "../shared/protocol";
 import { BODY_MODELS, ENEMY_GUN_MODELS, GUN_MODELS } from "./model-list";
 import { type OriginalSoldier, originalSoldier, originalWeapon } from "./originals";
 import type { CamoName } from "./textures";
@@ -82,7 +83,26 @@ const GEAR: Record<CamoName, { web: number; boots: number }> = {
   hostile: { web: 0x4a3f2c, boots: 0x2b2521 },
 };
 /** What blends in where nobody picked anything. */
-export const CLOTH: Record<Biome, CamoName> = { desert: "desert", forest: "woodland", swamp: "jungle", city: "urban" };
+const CLOTH: Record<Biome, CamoName> = { desert: "desert", forest: "woodland", swamp: "jungle", city: "urban" };
+
+/** Armbands of the two sides in versus. */
+const BANDS = [0x2f7fe0, 0xd23c28] as const;
+
+/** What a soldier wears. */
+export function kitOf({ team, role, outfit, radio = false }: Pick<RosterEntry, "team" | "role" | "outfit" | "radio">, biome: Biome, versus: boolean): Kit {
+  const { model, camo, tone } = outfit;
+  const hostile = team === 1 && !versus;
+  return {
+    side: hostile ? "hostile" : team === 1 ? "red" : "squad",
+    role,
+    model,
+    camo,
+    cloth: hostile ? "hostile" : camo !== "auto" ? camo : team === 1 ? "red" : CLOTH[biome],
+    tone,
+    radio,
+    band: versus ? BANDS[team] : null,
+  };
+}
 
 class BodyBuilder {
   readonly parts: [THREE.BufferGeometry[], THREE.BufferGeometry[]] = [[], []];
@@ -332,18 +352,25 @@ export interface Back {
   tilt: number;
 }
 
+interface Hangs {
+  back: Back;
+  holster: number;
+  seat: number;
+}
+
 /** Room for half the width of a gun. */
 const HALF_GUN = 0.03;
-const measured = new Map<string, { back: Back; holster: number }>();
+const measured = new Map<string, Hangs>();
 
 /** Where things can hang on an original body without sinking in or floating behind it. */
-function measure({ geometry, bones: list }: OriginalSoldier, gear: THREE.BufferGeometry | null): { back: Back; holster: number } {
+function measure({ geometry, bones: list }: OriginalSoldier, gear: THREE.BufferGeometry | null): Hangs {
   const key = `${geometry.uuid}:${gear?.uuid}`;
   const known = measured.get(key);
   if (known) return known;
   const rest = restPositions();
   const back: THREE.Vector3[] = [];
   let side = 0;
+  let seat = 0;
   const look = (g: THREE.BufferGeometry, boneOf: (i: number) => BoneName, place: (p: THREE.Vector3) => THREE.Vector3) => {
     const { position, skinIndex, skinWeight } = g.attributes;
     for (let i = 0; i < position.count; i++) {
@@ -354,6 +381,7 @@ function measure({ geometry, bones: list }: OriginalSoldier, gear: THREE.BufferG
       const y = p.y - rest.chest.y;
       if (y > -0.2 && y < 0.24 && Math.abs(p.x) < 0.22) back.push(new THREE.Vector3(p.x, y, p.z));
       if (bone === "hips" && Math.abs(p.y - rest.hips.y) < 0.1 && Math.abs(p.z) < 0.1) side = Math.max(side, p.x);
+      if (bone === "hips" && Math.abs(p.y - rest.hips.y) < 0.06 && Math.abs(p.x) < 0.15) seat = Math.max(seat, p.z);
     }
   };
   look(geometry, (i) => carrier(list[i].name).bone, (p) => p.applyMatrix4(TORSO).add(rest.hips));
@@ -364,7 +392,7 @@ function measure({ geometry, bones: list }: OriginalSoldier, gear: THREE.BufferG
     const z = back.reduce((most, p) => Math.max(most, p.z - p.y * Math.tan(tilt)), 0);
     if (z < best.z) best = { z, tilt };
   }
-  const found = { back: { ...best, z: best.z + HALF_GUN }, holster: (side || 0.2) - 0.005 };
+  const found = { back: { ...best, z: best.z + HALF_GUN }, holster: (side || 0.2) - 0.005, seat: (seat || 0.12) + 0.03 };
   measured.set(key, found);
   return found;
 }
@@ -386,6 +414,8 @@ export interface Rig {
   back: Back | null;
   /** How far to the side the pistol hangs. */
   holster: number;
+  /** How far behind the hips their grenades hang. */
+  seat: number;
   apply(pose: Pose): void;
   /** Take the model apart at these joints, and leave out what is gone. */
   tear(off: readonly Tear[], gone: readonly Tear[]): void;
@@ -546,6 +576,8 @@ export function createRig(kit: Kit): Rig {
     isGone: (bone) => missing.has(bone.name as BoneName),
     back: hangs && (kit.radio ? { z: 0.36 + AHEAD, tilt: 0 } : hangs.back),
     holster: hangs?.holster ?? (kit.side === "hostile" ? 0.195 : 0.24),
+    // Ragged cloaks reach down over the hips.
+    seat: hangs?.seat ?? (kit.side !== "hostile" && kit.model === "scout" ? 0.25 : 0.15),
     mend,
     tear(off, gone) {
       mend();
@@ -607,6 +639,45 @@ export function createRig(kit: Kit): Rig {
       }
     },
   };
+}
+
+const armsOf = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+/** Only what hangs from the bones of the arms. Shares everything but the list of corners. */
+function onlyArms(whole: THREE.BufferGeometry, { bones }: THREE.Skeleton): THREE.BufferGeometry {
+  const known = armsOf.get(whole);
+  if (known) return known;
+  const { position, skinIndex, skinWeight } = whole.attributes;
+  const onArm = Array.from({ length: position.count }, (_, i) => {
+    const heaviest = [0, 1, 2, 3].reduce((a, b) => (skinWeight.getComponent(i, b) > skinWeight.getComponent(i, a) ? b : a));
+    return /^(arm|fore|hand)/.test(bones[skinIndex.getComponent(i, heaviest)].name);
+  });
+  const corners = whole.index ? Array.from(whole.index.array) : onArm.map((_, i) => i);
+  const out = new THREE.BufferGeometry();
+  for (const [name, attribute] of Object.entries(whole.attributes)) out.setAttribute(name, attribute);
+  const kept: number[] = [];
+  const groups = whole.groups.length > 0 ? whole.groups : [{ start: 0, count: corners.length, materialIndex: 0 }];
+  for (const { start, count, materialIndex } of groups) {
+    const from = kept.length;
+    for (let i = start; i < start + count; i += 3) {
+      const three = corners.slice(i, i + 3);
+      if (three.every((v) => onArm[v])) kept.push(...three);
+    }
+    if (whole.groups.length > 0) out.addGroup(from, kept.length - from, materialIndex);
+  }
+  out.setIndex(kept);
+  armsOf.set(whole, out);
+  return out;
+}
+
+/** The arms alone, for the player who looks out of this soldier's eyes. */
+export function createArms(kit: Kit): Rig {
+  const rig = createRig(kit);
+  rig.mesh.traverse((o) => {
+    if (!(o instanceof THREE.SkinnedMesh)) return;
+    o.geometry = onlyArms(o.geometry, o.skeleton);
+    o.castShadow = false;
+  });
+  return rig;
 }
 
 // -- Weapons ------------------------------------------------------------------

@@ -5,7 +5,7 @@ import { buildMap } from "../shared/map-build";
 import { sketch } from "../shared/maps/sketch";
 import { damp } from "../shared/math";
 import type { Team } from "../shared/protocol";
-import { Button, Life, Stance } from "../shared/soldier";
+import { Button, GRENADES, Life, Stance } from "../shared/soldier";
 import { Physics } from "./physics";
 import { type SoldierState, SoldierView } from "./soldier-view";
 
@@ -92,6 +92,6 @@ export class Lineup {
 }
 
 const standing = (x: number, z: number, yaw: number, sidearm: boolean): SoldierState => ({
-  hidden: false, grip: 0, injured: 0, x, y: 0, z, yaw, pitch: 0, stance: Stance.Stand, life: Life.Active, buttons: sidearm ? Button.Sidearm : 0, reloading: false,
+  hidden: false, grip: 0, injured: 0, grenades: GRENADES, x, y: 0, z, yaw, pitch: 0, stance: Stance.Stand, life: Life.Active, buttons: sidearm ? Button.Sidearm : 0, reloading: false,
   lean: 0, twist: 0, tilt: 0, rise: 0, stagger: 0, knock: 0, fall: 0, hp: 1, dive: 0, diveTime: 0, coverX: 0, coverZ: 0,
 });

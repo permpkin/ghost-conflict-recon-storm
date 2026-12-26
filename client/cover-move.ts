@@ -8,6 +8,7 @@ import { dropPassed, type Nav, navFor, type Point, type Waypoint } from "../shar
 import type { Area } from "../shared/scenery";
 import { type Body, Button, DT, has, type Input, isSprinting, moveDirection, Stance } from "../shared/soldier";
 import { findVault, VAULT_REACH } from "../shared/vault";
+import { NOT_IN_SCOPE } from "./scope";
 import { markPaint, SpotRing } from "./spot-ring";
 
 /** How far away cover can be picked with the reticle, and the longest way there. */
@@ -284,6 +285,7 @@ class Marker {
     this.material.color.set(COVER_COLOR);
     this.group.add(this.ring.group, this.bar);
     this.group.visible = false;
+    this.group.traverse((o) => o.layers.set(NOT_IN_SCOPE));
   }
 
   show(spot: CoverSpot | null, eye: THREE.Vector3, chosen: boolean): void {

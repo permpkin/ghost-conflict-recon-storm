@@ -3,15 +3,15 @@ import { boardable, poseOf, VehicleStatus } from "../shared/fleet";
 import { DIFFICULTIES, DIFFICULTY_NAMES, difficultyOf, HARDNESS } from "../shared/difficulty";
 import { GRENADE_BLAST } from "../shared/grenade";
 import { Grip, isBehind, prisonerSpot } from "../shared/hold";
-import { injuries } from "../shared/impact";
+import { injuries, lyingShare } from "../shared/impact";
 import { crateInReach, gunInReach, KIT_KINDS, KITS, limitAim, setupSpot } from "../shared/kits";
 import { isLevelId, levelMap } from "../shared/level";
 import { isLevelEdit, type MapFile } from "../shared/map-file";
 import { type GameMap, raycastWorld, terrainHeight } from "../shared/map";
 import { buildMap, daylight, isTooMuch, TOO_MUCH } from "../shared/map-build";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
-import { gunIn, type GunId, type Outfit, SQUAD_ROLES, STANDARD } from "../shared/loadout";
-import { aimDirection, angleDelta, clamp, damp, pointAlong } from "../shared/math";
+import { type FireMode, gunIn, type GunId, type Outfit, SQUAD_ROLES, STANDARD } from "../shared/loadout";
+import { aimDirection, angleDelta, clamp, damp, lerp, pointAlong } from "../shared/math";
 import {
   type GameEvent,
   type GrenadeRow,
@@ -58,6 +58,7 @@ import { Effects } from "./effects";
 import { GlassShards } from "./glass";
 import { Leaves } from "./leaves";
 import { BulletHoles } from "./bullet-holes";
+import { FirstPerson } from "./first-person";
 import { Foley } from "./foley";
 import { Gear } from "./gear";
 import { Gore, goreIsOn, setGore } from "./gore";
@@ -89,6 +90,7 @@ import { loadMotions } from "./motion";
 import { dressFor, landscape, loadOriginals } from "./originals";
 import { chooseLines, chosenLines, describe, drawnRatio, RESOLUTIONS } from "./resolution";
 import { buildScene, disposeScene, moveSun } from "./scene";
+import { NOT_IN_SCOPE, Scope } from "./scope";
 import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
 import { Spotter } from "./spotter";
@@ -119,6 +121,7 @@ const roomField = document.querySelector<HTMLInputElement>("#room")!;
 const notice = document.querySelector<HTMLElement>("#notice")!;
 
 const camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.08, 900);
+camera.layers.enable(NOT_IN_SCOPE);
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.shadowMap.enabled = true;
 
@@ -132,6 +135,8 @@ if (CONVERTED) {
 }
 
 const hud = new Hud();
+const scope = new Scope();
+if (CONVERTED) scope.dress().catch((error: unknown) => console.error("The scope's picture didn't load", error));
 const sound = new Sound();
 let net: Connection | null = null;
 let replay: Replay | null = null;
@@ -188,7 +193,34 @@ const controls = new Controls(canvas, {
   openMap,
   takeCommand: () => net?.command(true),
   watchReplay: () => void watchLast(),
+  nextFireMode() {
+    const { body, soldier, post, ride } = predictor;
+    if (!body || soldier === null || post || ride?.duty.driving || ride?.duty.shut || ride?.duty.turret) return;
+    const { modes } = gunIn(outfitOf(soldier), body.slot);
+    if (!modes) return;
+    selectors.set(gunInHand(), modes[(modes.indexOf(controls.mode) + 1) % modes.length]);
+    sound.click();
+  },
+  switchView: () => chooseView(!eyes.wanted),
 });
+
+/** What the player last set each kind of gun to. */
+const selectors = new Map<GunId, FireMode>();
+/** The gun our soldier has out, or is taking out. */
+const gunInHand = (): GunId => outfitOf(predictor.soldier!)[controls.sidearm ? "secondary" : "primary"];
+
+const viewField = document.querySelector<HTMLInputElement>("#first-person")!;
+function chooseView(first: boolean): void {
+  eyes.choose(first);
+  viewField.checked = first;
+}
+
+/** On foot or as a passenger in the open. Driving, manning guns and holding someone need a wider view. */
+function seesFromEyes(): boolean {
+  const { body, ride, post } = predictor;
+  if (!eyes.wanted || !body || isDown() || commander.open || post || body.hold !== Grip.None) return false;
+  return !ride || !(ride.duty.driving || ride.duty.shut || ride.duty.turret);
+}
 
 function openMap(): void {
   if (!net?.latest) return;
@@ -273,6 +305,7 @@ interface Stage {
   cover: CoverMove;
   orders: SquadOrders;
   signs: EnemySigns;
+  eyes: FirstPerson;
 }
 
 function openStage(map: GameMap, files?: LevelFiles): Stage {
@@ -345,13 +378,14 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
       paths,
     }),
     signs: new EnemySigns(map),
+    eyes: new FirstPerson(scene, map),
   };
 }
 
 const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, holes, gore, foley, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(
+let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, holes, gore, foley, grenades, arsenal, predictor, driver, paths, cover, orders, signs, eyes } = openStage(
   buildMap(BUILT_IN[firstMap]()),
 );
 
@@ -379,7 +413,8 @@ function changeMap(next: GameMap, files?: LevelFiles): void {
   signs.reset();
   sceneryView.physics.dispose();
   disposeScene(scene);
-  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, holes, gore, foley, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next, files));
+  eyes.dispose();
+  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, holes, gore, foley, grenades, arsenal, predictor, driver, paths, cover, orders, signs, eyes } = openStage(next, files));
   planner.opened(map);
   commander.opened(map, scene);
   vantage = findVantage(map);
@@ -488,7 +523,7 @@ function onEvents(events: GameEvent[]): void {
         holes.shot(new THREE.Vector3(...e.from), new THREE.Vector3(...e.to), e.hit, carViews);
         if (isUnseen(e.id)) break;
         if (e.mounted) arsenal.fired(e.id, shown()!.latest!.k);
-        const from = view?.group.visible && !e.mounted ? view.muzzleWorld() : new THREE.Vector3(...e.from);
+        const from = mine && eyes.active && !e.mounted ? eyes.muzzleWorld() : view?.group.visible && !e.mounted ? view.muzzleWorld() : new THREE.Vector3(...e.from);
         const to = new THREE.Vector3(...e.to);
         if (!mine) {
           view?.fired();
@@ -639,8 +674,10 @@ const carOk = (id: number | null) => id !== null && net?.latest?.v[id]?.[11] !==
 const isDown = () => predictor.soldier !== null && (net?.latest?.s[predictor.soldier]?.[7] ?? Life.Active) !== Life.Active;
 
 function tick(): void {
-  if (!net?.latest || isDown()) return;
+  if (!net?.latest || isDown()) return controls.spend();
   if (predictor.post) Object.assign(controls, limitAim(predictor.post.gun, controls.yaw, controls.pitch));
+  if (predictor.soldier !== null) controls.mode = selectors.get(gunInHand()) ?? gunIn(outfitOf(predictor.soldier), controls.sidearm ? 1 : 0).modes?.[0] ?? "auto";
+  controls.firstPerson = seesFromEyes();
   const input = cover.steer({ seq: ++seq, ...controls.read() }, usesCover() ? predictor.body : null, predictor.covers);
   const s = predictor.soldier;
   // The server applies Use as "stand still", so predict it the same way.
@@ -648,18 +685,20 @@ function tick(): void {
   const fired = predictor.apply(
     using ? { ...input, mx: 0, mz: 0, buttons: input.buttons & ~Button.Fire } : input,
   );
+  controls.spend();
   if (carOk(driver.driving)) driver.apply(input);
   net.sendInput(input);
   if (fired && s !== null) {
     meter.sinceShot = 0;
     views[s]?.fired();
+    eyes.fired();
     playShot(s, camera.position, predictor.post !== null);
   }
 }
 
 /** Takes steps as smoothly as the soldier in view does. */
 const cameraSteps = new StepEase();
-const cam = { side: 1, eye: 1.62, back: 2.5, fov: BASE_FOV, yaw: 0, pitch: 0 };
+const cam = { side: 1, eye: 1.62, back: 2.5, fov: BASE_FOV, yaw: 0, pitch: 0, scope: 0 };
 
 /** Share of a hit's twist that also turns the view. The rest shows as the reticle being thrown off. */
 const VIEW_TWIST = 0.35;
@@ -667,13 +706,22 @@ const VIEW_TWIST = 0.35;
 const sightFrom = (body: Body) =>
   sightOrigin(map, body, cam.side, predictor.ride || predictor.post ? RIDER_CAMERA_RISE : undefined);
 
-function placeCamera(body: Body, aimFov: number, dt: number): void {
+/** What is still seen around the scope, and how far it has to be up before anything shows in it. */
+const AROUND_SCOPE = 46;
+const SCOPE_UP = 0.7;
+
+const zoomOf = (fov: number) => Math.tan((fov * Math.PI) / 360) / Math.tan((BASE_FOV * Math.PI) / 360);
+
+function placeCamera(body: Body, { aimFov, scope: scoped }: { aimFov: number; scope?: true }, first: boolean, dt: number): void {
   const aiming = has(controls.read().buttons, Button.Aim);
   cam.side = damp(cam.side, sideOf(body.buttons), 12, dt);
   // Ease stance changes. Leaning and falling are already smooth in the simulation.
   cam.eye = damp(cam.eye, eyeHeight(body.stance), 9, dt);
-  cam.back = damp(cam.back, predictor.ride?.duty.turret ? 5 : aiming ? 1.5 : predictor.ride ? 3.4 : 2.5, 11, dt);
-  cam.fov = damp(cam.fov, aiming ? aimFov : BASE_FOV, 12, dt);
+  const busy = body.swap > 0 || body.reloading > 0 || body.windup > 0 || body.knock > 0 || body.dive !== 0;
+  cam.scope = damp(cam.scope, scoped && aiming && !busy ? 1 : 0, 14, dt);
+  if (first) cam.back = 0;
+  else cam.back = damp(cam.back, predictor.ride?.duty.turret ? 5 : aiming ? 1.5 : predictor.ride ? 3.4 : 2.5, 11, dt);
+  cam.fov = damp(cam.fov, aiming ? (scoped ? AROUND_SCOPE : aimFov) : BASE_FOV, 12, dt);
   const yaw = controls.yaw + body.twist * VIEW_TWIST;
   const pitch = controls.pitch + body.tilt * VIEW_TWIST;
   const start = sightFrom({ ...body, yaw: controls.yaw });
@@ -685,10 +733,12 @@ function placeCamera(body: Body, aimFov: number, dt: number): void {
   const wall = raycastWorld(map, start, back, far + 0.25);
   const p = pointAlong(start, back, wall ? Math.max(0, wall.t - 0.25) : far);
   camera.position.set(p.x, p.y, p.z);
-  camera.rotation.set(pitch, yaw, -body.lean * 0.05, "YXZ");
+  // Going down turns the view on its side.
+  const roll = first ? -body.lean * 0.1 + lyingShare(body.knock) * 0.5 : -body.lean * 0.05;
+  camera.rotation.set(pitch, yaw, roll, "YXZ");
   camera.updateMatrixWorld();
   // Slow the mouse to match the zoom.
-  controls.zoom = Math.tan((cam.fov * Math.PI) / 360) / Math.tan((BASE_FOV * Math.PI) / 360);
+  controls.zoom = lerp(zoomOf(cam.fov), zoomOf(aimFov), cam.scope);
 }
 
 const chase = { heading: 0, id: -1, yaw: 0, pitch: 0, still: 0 };
@@ -804,6 +854,9 @@ function drawPicture(): void {
   canvas.style.setProperty("--bright", String(clamp(PICTURE_LIGHT / brightnessOf(canvas), 0.6, 2.4)));
 }
 
+/** The soldier whose eyes the player looks out of. */
+let shadowOnly: SoldierView | null = null;
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   const dt = Math.min((now - lastFrame) / 1000, 0.25);
@@ -867,9 +920,20 @@ function frame(now: number): void {
   } else {
     chase.id = -1;
   }
-  drawSoldiers(dt);
-
   const alive = own && mine !== null && states[mine]?.life === Life.Active;
+  // The gun they see hangs from the camera, so that has to be in place first.
+  const first = alive && seesFromEyes();
+  const gun = own && mine !== null ? (predictor.ride?.duty.turret?.gun ?? gunIn(outfitOf(mine), own.slot)) : null;
+  if (first) placeCamera(own, gun!, true, dt);
+  const looksOut = first ? views[mine] : null;
+  if (shadowOnly !== looksOut) shadowOnly?.showShadowOnly(false);
+  shadowOnly = looksOut;
+  drawSoldiers(dt);
+  if (first) {
+    looksOut?.showShadowOnly(true);
+    eyes.update(dt, camera, roster(mine)!, net.mode === "versus", own, cam.scope > SCOPE_UP);
+  } else eyes.hide();
+
   const post = alive ? predictor.post : null;
   const impact = arsenal.target(post?.gun ?? null, controls.yaw, controls.pitch);
   arsenal.plan(alive && !post && !ride ? plannedSpot(own, mine) : null);
@@ -881,7 +945,7 @@ function frame(now: number): void {
   } else if (alive && car && ride.seat === 0) {
     placeChaseCamera(car, dt);
   } else if (alive) {
-    placeCamera(own, (predictor.ride?.duty.turret?.gun ?? gunIn(outfitOf(mine), own.slot)).aimFov, dt);
+    if (!first) placeCamera(own, gun!, false, dt);
   } else {
     const mate = states.find((s, i) => roster(i)?.team === myTeam() && s.life !== Life.Dead);
     const focus = mine === null ? mate : (states[mine] ?? mate);
@@ -904,7 +968,8 @@ function frame(now: number): void {
   const thrown = net?.grenades() ?? [];
   grenades.update(dt, thrown, throwing, cars);
   drawTraces(dt, now);
-  updateHud(alive ? own : null, thrown);
+  const scoped = alive === true && !post && !(car && ride.seat === 0) && !commander.open && cam.scope > SCOPE_UP;
+  updateHud(alive ? own : null, thrown, scoped);
   updateMeter(dt, alive ? own : null, car ? { driving: ride.seat === 0, speed: carViews[ride.id]?.speed ?? 0 } : null);
   const onFoot = alive && usesCover();
   if (onFoot) {
@@ -922,10 +987,13 @@ function frame(now: number): void {
   signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states);
   hideFarAway();
   if (commander.open) cars.forEach((c, i) => carViews[i] && (carViews[i].group.visible &&= !spotter.misses(c, isFoe)));
+  if (!scoped || gear.open) scope.hide();
   if (gear.open) return gear.draw(renderer, dt);
   renderer.clippingPlanes = commander.cuts;
   renderer.render(scene, camera);
   renderer.clippingPlanes = [];
+  // It shows what the gun points at, so a hit throws the picture off instead of the crosshair.
+  if (scoped) scope.draw(renderer, scene, sightFrom(own), { yaw: controls.yaw + own.twist, pitch: controls.pitch + own.tilt, roll: camera.rotation.z }, gun!.aimFov);
 }
 
 /** Move the fog away by as much as the camera is further off than usual, or back with 0. */
@@ -1054,7 +1122,7 @@ function updateEngine(): void {
   sound.engine(best.volume, best.effort, best.kind, best.pan);
 }
 
-function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
+function updateHud(own: Body | null, thrown: GrenadeRow[], scoped: boolean): void {
   if (!net?.latest) return;
   const team = myTeam();
   const { s: rows, phase } = net.latest;
@@ -1065,7 +1133,7 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   const driving = ride?.seat === 0;
   const duty = ride && dutyOf(ride.kind, ride.seat);
   const armed = duty && !duty.turret && (driving || duty.shut) ? null : own;
-  hud.updateWeapon(own && mine !== null ? outfitOf(mine) : null, armed, cam.fov, armed ? reticleOffset(armed) : null, armed && mountedPanel(armed));
+  hud.updateWeapon(own && mine !== null ? outfitOf(mine) : null, armed, scoped ? gunIn(outfitOf(mine!), own!.slot).aimFov : cam.fov, armed && !scoped ? reticleOffset(armed) : null, armed && mountedPanel(armed));
   if (ride && !armed) hud.updateDriving(VEHICLES[ride.kind].name, carViews[ride.id]?.speed ?? 0, net.latest.v[ride.id][10], countFlats(net.latest.v[ride.id][13]));
   const foes = states.filter((s, i) => roster(i)?.team !== team && !s.hidden);
   const heard = own ? net.heard.map(([turn, d]) => heardSpot(own, turn, d)) : [];
@@ -1226,6 +1294,7 @@ function grabPrompt(own: Body, mine: number): string {
 
 function coverPrompt(own: Body): string {
   if (cover.run) return "Space to stop";
+  if (cam.scope > SCOPE_UP && !own.cover) return "";
   if (cover.vault) return "Space to vault";
   if (cover.offer) return own.cover ? "Space to move to that cover" : "Space to take cover";
   if (!own.cover) return "";
@@ -1547,6 +1616,9 @@ menu.querySelector<HTMLInputElement>(`[name="squads"][value="${linkedSquads}"]`)
 if (linkedSquads > 1) menu.querySelector<HTMLInputElement>('[name="place"][value="command"]')!.checked = true;
 const squadPicker = new SquadPicker(squadRoles(ALONE, query.get("roles")));
 
+viewField.checked = eyes.wanted;
+viewField.addEventListener("change", () => chooseView(viewField.checked));
+
 const goreField = document.querySelector<HTMLInputElement>("#gore")!;
 goreField.checked = goreIsOn();
 goreField.addEventListener("change", () => setGore(goreField.checked));
@@ -1695,6 +1767,7 @@ if (import.meta.env.DEV) {
       get gore() { return gore; },
       get holes() { return holes; },
       get effects() { return effects; },
+      get eyes() { return eyes; },
       onEvents, commander, spotter,
       controls, renderer, camera,
     },

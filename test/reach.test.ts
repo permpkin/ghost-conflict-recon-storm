@@ -27,7 +27,7 @@ function stretches(input: Partial<Input>) {
   const between = (a: BoneName, b: BoneName) => view.bone(a).distanceTo(view.bone(b));
   for (let i = 0; i < 180; i++) {
     if (i % 2 === 0) stepBody(map, body, STANDARD.assault, { seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, stance: Stance.Stand, ...input });
-    view.update(1 / 60, { ...body, life: Life.Active, hp: 1, hidden: false, reloading: false, grip: 0, injured: 0 });
+    view.update(1 / 60, { ...body, life: Life.Active, hp: 1, hidden: false, reloading: false, grip: 0, grenades: 0, injured: 0 });
     if (i < 90) continue;
     for (const k of ["R", "L"] as const) {
       arms.push(between(`arm${k}`, `hand${k}`) / (ARM.upper + ARM.lower));
@@ -64,7 +64,7 @@ it("a limp shows as a dip of the body in every other step", () => {
     const heights: number[] = [];
     for (let i = 0; i < 180; i++) {
       body.z -= 2 / 60;
-      view.update(1 / 60, { ...body, life: Life.Active, hp: 1, hidden: false, reloading: false, grip: 0, injured });
+      view.update(1 / 60, { ...body, life: Life.Active, hp: 1, hidden: false, reloading: false, grip: 0, grenades: 0, injured });
       if (i >= 60) heights.push(view.bone("hips").y);
     }
     view.dispose();

@@ -1,11 +1,37 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { stepGrenade, throwGrenade } from "../shared/grenade";
 import type { GameMap } from "../shared/map";
 import type { GrenadeRow } from "../shared/protocol";
-import type { Body } from "../shared/soldier";
+import { type Body, GRENADE_POCKETS } from "../shared/soldier";
 import type { CarState } from "./vehicle-view";
 
 const MAX_POINTS = 64;
+
+const carried = new Map<number, THREE.Mesh>();
+/** As many grenades as someone carries, around the first of `GRENADE_POCKETS`. Copy it, because everyone shares the one that is returned. */
+export function carriedGrenades(count: number): THREE.Mesh {
+  const known = carried.get(count);
+  if (known) return known;
+  const parts = GRENADE_POCKETS.slice(0, count).flatMap(([x, z]) => {
+    const at = [x, 0, z - GRENADE_POCKETS[0][1]] as const;
+    const part = (g: THREE.BufferGeometry, color: number, y: number, back = 0) => {
+      const c = new THREE.Color(color);
+      const { count: n } = g.attributes.position;
+      g.setAttribute("color", new THREE.Float32BufferAttribute(Array.from({ length: n }, () => c.toArray()).flat(), 3));
+      return g.translate(at[0], at[1] + y, at[2] + back).toNonIndexed();
+    };
+    return [
+      part(new THREE.SphereGeometry(0.045, 8, 6).scale(0.9, 1.2, 0.9), 0x5f6b38, 0),
+      part(new THREE.CylinderGeometry(0.016, 0.02, 0.03, 6), 0x2b2d2a, 0.06),
+      part(new THREE.BoxGeometry(0.014, 0.075, 0.008), 0xb3a878, 0.035, 0.042),
+    ];
+  });
+  const mesh = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  mesh.castShadow = true;
+  carried.set(count, mesh);
+  return mesh;
+}
 
 /** Grenades in flight, and the arc shown while winding up a throw. */
 export class GrenadeView {

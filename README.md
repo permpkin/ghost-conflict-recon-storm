@@ -358,6 +358,17 @@ draws it. Work in progress is kept in the browser until you save.
   Being healed to full health ends it. `client/dangle.ts` swings the limb from the body, and it drips blood meanwhile.
 - **Guns:** everyone carries a sidearm besides their main weapon. `gunIn()` gives the one in hand, and
   `Button.Sidearm` stays on while that is the sidearm. AI draws it when caught close up with an empty weapon.
+- **Fire modes:** H switches between automatic, bursts of three and single shots, on the guns that list `modes` in
+  `shared/loadout.ts`. The choice is kept per gun and sent as `Button.Burst` or `Button.Single`, and `pullTrigger()` in
+  `shared/soldier.ts` holds the rules. AI soldiers fire as before.
+- **Carried grenades** hang on the belt, one for each that is left (`GRENADE_POCKETS`). A bullet that hits one sets off a normal
+  blast and takes all that soldier's grenades with it. The body covers them from the front, and they can't be hit in
+  vehicles or on someone lying down. How many enemies carry follows the difficulty.
+- **Scopes:** aiming the sniper or marksman rifle (`scope` in `shared/loadout.ts`) shows a round, magnified picture, and
+  normal sight around it. `client/scope.ts` draws the world a second time for it, which costs frame rate only while aiming.
+- **First person:** Y or Settings, Game switches, and the browser remembers it. `client/first-person.ts` draws the gun and
+  arms. `Button.FirstPerson` tells the server, because bullets then follow the line from the eyes. Vehicles, mounted guns,
+  holds, the commander's view and being down stay in third person.
 - **Dives:** going down while sprinting starts a slide into prone or a roll into a crouch. `shared/dive.ts` gives
   the body's shape at each moment, which both the hit areas and the drawn soldier follow.
 - **Falling bodies:** anyone who is hit, blown up, run over, killed or drops more than about 2 m becomes

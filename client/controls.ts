@@ -1,3 +1,4 @@
+import type { FireMode } from "../shared/loadout";
 import { clamp } from "../shared/math";
 import { Button, Stance, type StanceId } from "../shared/soldier";
 
@@ -15,6 +16,10 @@ export interface Actions {
   openMap(): void;
   /** Command the squad from above. */
   takeCommand(): void;
+  /** Turn the selector of the gun in hand. */
+  nextFireMode(): void;
+  /** Change between looking over the shoulder and out of the eyes. */
+  switchView(): void;
   /** Leave to see the mission again, when that is on offer. */
   watchReplay(): void;
 }
@@ -30,9 +35,15 @@ export class Controls {
   /** Pistol in hand. */
   sidearm = false;
   zoom = 1;
+  /** What the selector of the gun in hand is on. */
+  mode: FireMode = "auto";
+  /** Looking out of the soldier's eyes. */
+  firstPerson = false;
   enabled = false;
   private readonly keys = new Set<string>();
   private firing = false;
+  /** A click since the last input, which may already be over. */
+  private clicked = false;
   private aiming = false;
   private left = false;
 
@@ -46,7 +57,7 @@ export class Controls {
         this.capture();
         return;
       }
-      if (e.button === 0) this.firing = true;
+      if (e.button === 0) this.firing = this.clicked = true;
       if (e.button === 2) this.aiming = true;
       if (e.button === 1) {
         e.preventDefault();
@@ -108,7 +119,7 @@ export class Controls {
   private release(): void {
     if (this.keys.has("KeyF")) this.actions.orderKey("cancel");
     this.keys.clear();
-    this.firing = this.aiming = false;
+    this.firing = this.clicked = this.aiming = false;
   }
 
   private press(e: KeyboardEvent): void {
@@ -138,6 +149,12 @@ export class Controls {
         break;
       case "KeyO":
         this.actions.takeCommand();
+        break;
+      case "KeyH":
+        this.actions.nextFireMode();
+        break;
+      case "KeyY":
+        this.actions.switchView();
         break;
       case "KeyP":
         this.actions.watchReplay();
@@ -173,6 +190,11 @@ export class Controls {
     return this.keys.has(this.left ? "KeyQ" : "KeyE") ? Button.Lean : 0;
   }
 
+  /** What was clicked has been acted on. */
+  spend(): void {
+    this.clicked = false;
+  }
+
   read() {
     const creep = this.keys.has("AltLeft");
     const pace = creep ? CREEP[this.stance] : 1;
@@ -184,7 +206,9 @@ export class Controls {
       pitch: this.pitch,
       stance: this.stance,
       buttons:
-        (this.firing ? Button.Fire : 0) |
+        (this.firing || this.clicked ? Button.Fire : 0) |
+        (this.mode === "burst" ? Button.Burst : this.mode === "semi" ? Button.Single : 0) |
+        (this.firstPerson ? Button.FirstPerson : 0) |
         (this.aiming ? Button.Aim : 0) |
         (this.left ? Button.LeftShoulder : 0) |
         (this.sidearm ? Button.Sidearm : 0) |

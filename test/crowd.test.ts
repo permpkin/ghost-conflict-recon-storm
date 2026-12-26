@@ -36,7 +36,7 @@ describe("updates by distance", () => {
     let sent = 0;
     for (let tick = 2; tick < 900; tick += 2) {
       const x = xAt(tick);
-      const row = [0, x, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0] as SoldierRow;
+      const row = [0, x, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0] as SoldierRow;
       const subject: Subject = { id: 0, team: 1, x, z: 0, text: JSON.stringify(row).slice(0, -1), urgent: "", blank: false };
       const s = JSON.parse(feed.due([subject], eyeAt(tick), tick)) as never[];
       sent += s.length;
