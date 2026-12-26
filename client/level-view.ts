@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { isMadeId, type Level } from "../shared/level";
+import { cover } from "./ground-weather";
 import { fetchLevel, loadLocalModel, MISSING } from "./local-files";
 import { joinModel, type OriginalTree } from "./originals";
 import type { Zones } from "./zones";
@@ -141,7 +142,6 @@ export function baked(from: THREE.MeshStandardMaterial, lit = litBy(from)): THRE
       #include <bsdfs>
       #include <lights_pars_begin>
       #include <shadowmap_pars_fragment>
-      #include <shadowmask_pars_fragment>
       #include <clipping_planes_pars_fragment>
       uniform sampler2D picture, over;
       uniform float opacity;
@@ -152,6 +152,8 @@ export function baked(from: THREE.MeshStandardMaterial, lit = litBy(from)): THRE
       #elif defined(LIT_CORNERS)
         varying vec3 glow;
       #endif
+      uniform vec3 painted;
+      uniform float lieSnow, lieWet, sunny;
       const float SHADE = 0.6, DIM = 0.35;
       void main() {
         #include <clipping_planes_fragment>
@@ -161,7 +163,16 @@ export function baked(from: THREE.MeshStandardMaterial, lit = litBy(from)): THRE
         #ifdef USE_ALPHATEST
           if (own.a < 0.4) discard;
         #endif
-        float open = getShadowMask();
+        // Only the sun's shadow. Each of the other lights below has its own.
+        float open = 1.0;
+        #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+          if (receiveShadow) {
+            DirectionalLightShadow s = directionalLightShadows[0];
+            open = mix(1.0, getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias, s.shadowRadius, vDirectionalShadowCoord[0]), sunny);
+          }
+        #endif
+        float upright = transformNormalByInverseViewMatrix(normalize(facing), viewMatrix).y;
+        own.rgb = mix(own.rgb * (1.0 - 0.3 * lieWet), vec3(0.6, 0.62, 0.66), smoothstep(0.35, 0.8, upright) * lieSnow * 0.9);
         vec3 color = own.rgb;
         #if defined(LIT_SELF)
           color *= mix(SHADE, 1.0, open);
@@ -179,9 +190,23 @@ export function baked(from: THREE.MeshStandardMaterial, lit = litBy(from)): THRE
           color *= mix(max(light * SHADE, min(light, vec3(DIM))), light, open) * 2.0;
         #endif
         vec4 result = sRGBTransferEOTF(vec4(min(color, 1.0), own.a * opacity));
-        #if NUM_POINT_LIGHTS > 0
+        result.rgb *= painted;
+        #if NUM_POINT_LIGHTS > 0 || NUM_SPOT_LIGHTS > 0
           IncidentLight flash;
           vec3 tone = sRGBTransferEOTF(own).rgb;
+        #endif
+        #if NUM_SPOT_LIGHTS > 0
+          #pragma unroll_loop_start
+          for (int i = 0; i < NUM_SPOT_LIGHTS; i++) {
+            getSpotLightInfo(spotLights[i], -seenFrom, flash);
+            #if defined(USE_SHADOWMAP) && (UNROLLED_LOOP_INDEX < NUM_SPOT_LIGHT_SHADOWS)
+              if (receiveShadow && flash.visible) flash.color *= getShadow(spotShadowMap[i], spotLightShadows[i].shadowMapSize, spotLightShadows[i].shadowIntensity, spotLightShadows[i].shadowBias, spotLightShadows[i].shadowRadius, vSpotLightCoord[i]);
+            #endif
+            result.rgb += tone * RECIPROCAL_PI * flash.color * max(0.0, dot(normalize(facing), flash.direction));
+          }
+          #pragma unroll_loop_end
+        #endif
+        #if NUM_POINT_LIGHTS > 0
           for (int i = 0; i < NUM_POINT_LIGHTS; i++) {
             getPointLightInfo(pointLights[i], -seenFrom, flash);
             result.rgb += tone * RECIPROCAL_PI * flash.color * max(0.0, dot(normalize(facing), flash.direction));
@@ -192,7 +217,7 @@ export function baked(from: THREE.MeshStandardMaterial, lit = litBy(from)): THRE
         #include <fog_fragment>
       }`,
   });
-  Object.assign(material.uniforms, { picture: { value: map }, over: { value: over } });
+  Object.assign(material.uniforms, { picture: { value: map }, over: { value: over }, painted: cover.painted, sunny: cover.sunny, lieSnow: cover.snow, lieWet: cover.wet });
   // The shadows look for holes here.
   Object.assign(material, { map });
   material.addEventListener("dispose", () => over?.dispose());

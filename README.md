@@ -336,6 +336,28 @@ draws it. Work in progress is kept in the browser until you save.
   "Wind" in the match setup can replace it. The server sends the result with the map, so everyone and every replay has the same.
 - **Water** slows soldiers and vehicles. Soldiers can't go deeper than 1.2 m.
 
+## Light and weather
+
+"Time of day" and "Weather" in the match setup replace what the map says. `shared/conditions.ts` has all choices, with what
+each does to sight, hearing, light, haze, ground and wind in `CLIMATES`. The server puts them on the map it sends, as `hour`
+and `weather`, so everyone and every replay has the same. Weather brings at least its own wind, unless "Wind" says otherwise.
+
+- **What enemies notice:** sight gets shorter at night and in fog, rain, snow and sand, and rain, wind and sand drown out
+  noise. Someone under a lamp, in the beam of a torch or holding one stands out in the dark. The meter goes by the same rules.
+- **Lamps:** "Street light" and "Floodlight" are objects in the map editor, and some stand on every built-in map. They are on
+  when it is dark (`isDark`), and go out when their glass is shot or their post falls (`shared/lamps.ts`).
+- **Torches:** L, also for headlights at the wheel. A third of the guards carry one in the dark, and all of them while
+  searching. Squad mates do as the player they follow.
+- **Drawing lights:** `client/lights.ts` has a fixed number of real lights, because adding one makes the graphics card build
+  every material again. The nearest torches, lamps and headlights get them, and the others only glow.
+- **Rain, snow and sand** (`client/weather-view.ts`) move on the graphics card in a block of air around the camera.
+  `client/shelter.ts` keeps a grid of the highest thing at each spot, so nothing falls under roofs. Snow and wet ground are
+  added to materials by `weathering`.
+- **Converted levels** have their light painted in. Another time or weather tints it, and draws our sky instead of theirs.
+- **Settings, Video:** shadows, number of lights, shadows of the nearest light and of muzzle flashes, focus blur while
+  aiming, distance blur and how thick the weather is (`client/graphics.ts`). Blur and the extra shadows start off.
+  Without blur, `client/blur.ts` draws straight to the screen.
+
 ## Characters
 
 - **Lean and cover:** `shared/soldier.ts` and `shared/cover.ts` move the real eye, muzzle and hitboxes,

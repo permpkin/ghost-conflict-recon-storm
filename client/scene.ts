@@ -7,7 +7,10 @@ import { ZONE } from "../shared/level";
 import type { Area } from "../shared/scenery";
 import { solidsAround } from "../shared/solids";
 import { splitMix, surfaceAt, type Surface, SURFACES } from "../shared/surface";
-import { type Atmosphere, atmosphere, levelAir } from "./atmosphere";
+import { climateOf } from "../shared/conditions";
+import { type Atmosphere, airOf, paintedLight } from "./atmosphere";
+import { graphics } from "./graphics";
+import { setGroundWeather, weathering } from "./ground-weather";
 import { type LevelFiles, showLevel } from "./level-view";
 import { originalCard, originalTrees } from "./originals";
 import { cardGeometry } from "./scenery-view";
@@ -23,21 +26,24 @@ export function buildScene(map: GameMap, files?: LevelFiles): {
   /** Redraw the ground in an area where its height changed. */
   reshape: (area: Area) => void;
 } {
-  const air = map.level ? levelAir(map.level.info) : atmosphere(map.biome, map.hour);
+  const air = airOf(map);
+  setGroundWeather(climateOf(map), paintedLight(map));
   const scene = new THREE.Scene();
   scene.background = air.haze;
   scene.fog = new THREE.Fog(air.haze, air.near, air.far);
   const zones = new Zones(scene, map.size, air.far, Boolean(files));
   const reshape = files ? () => {} : landscape(map, zones);
-  if (files) showLevel(files, scene, zones);
-  if (!files || files.sky.length === 0) scene.add(sky(air));
+  // The sky of a converted level is a picture of one hour in one weather.
+  const original = files !== undefined && files.sky.length > 0 && map.hour === files.level.info.hour && !map.weather;
+  if (files) showLevel(original ? files : { ...files, sky: [] }, scene, zones);
+  if (!original) scene.add(sky(air));
   scene.add(new THREE.HemisphereLight(air.sky, air.ground, air.fill));
   if (map.water !== null) scene.add(water(map, map.water, air));
 
   const sun = new THREE.DirectionalLight(air.sun, air.sunPower);
   sun.userData.offset = air.toSun;
-  sun.castShadow = true;
-  sun.shadow.mapSize.setScalar(1024);
+  sun.castShadow = graphics.shadows !== "off";
+  sun.shadow.mapSize.setScalar(graphics.shadows === "fine" ? 2048 : 1024);
   sun.shadow.bias = -0.0008;
   sun.shadow.normalBias = 0.04;
   const c = sun.shadow.camera;
@@ -90,12 +96,15 @@ function sky(air: Atmosphere): THREE.Mesh {
         zenith: { value: air.zenith },
         clouds: { value: air.cloud },
         stars: { value: air.stars },
+        overcast: { value: air.overcast },
+        toSun: { value: air.toSun.clone().normalize() },
+        sun: { value: air.sun },
       },
       vertexShader: `varying vec3 d; void main() {
         d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: `varying vec3 d;
-        uniform vec3 haze, zenith, clouds;
-        uniform float stars;
+        uniform vec3 haze, zenith, clouds, toSun, sun;
+        uniform float stars, overcast;
         float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
@@ -108,7 +117,10 @@ function sky(air: Atmosphere): THREE.Mesh {
           vec2 cell = v.xz / (up + 0.4) * 70.0;
           float star = step(0.985, h(floor(cell))) * smoothstep(0.35, 0.05, length(fract(cell) - 0.5));
           c += star * stars * 0.7 * smoothstep(0.12, 0.4, up) * (1.0 - smoothstep(0.4, 0.6, cloud));
-          c = mix(c, clouds, smoothstep(0.45, 0.8, cloud) * smoothstep(0.02, 0.2, up) * 0.6);
+          float near = max(dot(v, toSun), 0.0);
+          c += sun * (1.0 - overcast) * (pow(near, 24.0) * 0.16 + smoothstep(0.9993, 0.9997, near));
+          float cover = mix(smoothstep(0.45, 0.8, cloud) * 0.6, 0.72 + 0.28 * smoothstep(0.3, 0.7, cloud), overcast);
+          c = mix(c, clouds * mix(1.0, 0.72 + 0.5 * cloud, overcast), cover * smoothstep(0.02, 0.2, up));
           gl_FragColor = vec4(c, 1.0);
           #include <colorspace_fragment>
         }`,
@@ -218,6 +230,7 @@ function terrain(map: GameMap, zones: Zones): (area: Area) => void {
     coats.forEach((c, i) => (attributes[`coat${i}`] = new THREE.BufferAttribute(c, 4)));
     showCoats(material);
   }
+  weathering(material);
   const corner = new THREE.Vector3();
   for (const [zone, index] of indices) {
     const g = new THREE.BufferGeometry();
@@ -369,6 +382,7 @@ function roads(map: GameMap, zones: Zones): Covering[] {
   const material = new THREE.MeshLambertMaterial({
     map: roadTexture(), vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
+  weathering(material);
   return [...strips].map(([zone, list]) => {
     const mesh = new THREE.Mesh(mergeGeometries(list), material);
     zones.addMesh(zone, mesh);
@@ -411,6 +425,7 @@ function treeLine(map: GameMap, zones: Zones): void {
     cards.set(zone, [...(cards.get(zone) ?? []), card]);
   }
   const material = original?.material ?? new THREE.MeshLambertMaterial({ map: leafTexture(kind), alphaTest: 0.4 });
+  weathering(material as THREE.MeshLambertMaterial, 0.6);
   for (const [zone, list] of cards) zones.addMesh(zone, new THREE.Mesh(original ? mergeGeometries(list) : cardGeometry(list), material));
 }
 
@@ -456,6 +471,7 @@ function plants(map: GameMap, zones: Zones): Covering[] {
   }
   if (patches.size === 0) return [];
   const material = plantMaterial(originalCard("tuft"), () => grassTexture(map.biome), GRASS[map.biome][0]);
+  weathering(material, 0.6);
   return [...patches].map(([zone, patch]) => growIn(zones, zone, patch, material, map));
 }
 
@@ -496,6 +512,7 @@ function foliage(map: GameMap, zones: Zones): Covering[] {
     grass: seeThrough(plantMaterial(originalCard("tallGrass"), () => tallGrassTexture(map.biome), GRASS[map.biome][0])),
     bush: seeThrough(plantMaterial(originalCard("bush"), () => leafTexture("oak"), LEAF[map.biome], BUSH[map.biome])),
   };
+  for (const m of Object.values(material)) weathering(m, 0.55);
   return [...plots.values()].filter((p) => p.cards.length > 0).map((p) => growIn(zones, p.zone, p, material[p.kind], map));
 }
 

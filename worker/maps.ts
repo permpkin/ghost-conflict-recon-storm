@@ -1,3 +1,4 @@
+import { type Conditions, under, windIn } from "../shared/conditions";
 import { isLevelId, levelMap } from "../shared/level";
 import { levelProblems } from "../shared/level-edit";
 import type { GameMap } from "../shared/map";
@@ -37,17 +38,21 @@ export interface OpenedMap {
   sent: MapFile | LevelRef;
 }
 
-/** Any map that can be played, or null when there is none by that id. */
-export async function openMap(env: Env, id: string): Promise<OpenedMap | null> {
-  if (isLevelId(id)) return openLevel(env, id);
+/** Any map that can be played, at the time and in the weather asked for, or null when there is none by that id. */
+export async function openMap(env: Env, id: string, conditions: Conditions): Promise<OpenedMap | null> {
+  if (isLevelId(id)) return openLevel(env, id, conditions);
   const file = await loadMap(env, id);
-  if (file && isLevelEdit(file)) return openLevel(env, file.level, file);
-  return file && { map: buildMap(file), sent: file };
+  if (file && isLevelEdit(file)) return openLevel(env, file.level, conditions, file);
+  if (!file) return null;
+  const sent = under(file, conditions);
+  return { map: windIn(buildMap(sent)), sent };
 }
 
-async function openLevel(env: Env, id: string, edit?: LevelEdit): Promise<OpenedMap | null> {
+async function openLevel(env: Env, id: string, conditions: Conditions, edit?: LevelEdit): Promise<OpenedMap | null> {
   const level = await loadLevel(env, id);
-  return level && { map: levelMap(level, edit), sent: { name: edit?.name ?? level.info.name, level: id, edit, ...(level.stamp > 0 && { stamp: level.stamp }) } };
+  if (!level) return null;
+  const sent = under<LevelRef>({ name: edit?.name ?? level.info.name, level: id, edit, ...(level.stamp > 0 && { stamp: level.stamp }) }, conditions);
+  return { map: windIn(levelMap(level, edit, sent)), sent };
 }
 
 /**

@@ -1,7 +1,8 @@
 import * as THREE from "three";
+import { type Climate, climateOf } from "../shared/conditions";
 import type { LevelInfo } from "../shared/level";
-import type { Biome } from "../shared/map";
-import { daylight, sunDirection, sunHeight } from "../shared/map-build";
+import type { Biome, GameMap } from "../shared/map";
+import { daylight, sunDirection, sunHeight } from "../shared/sun";
 import { clamp, lerp } from "../shared/math";
 
 interface Palette {
@@ -57,6 +58,8 @@ export interface Atmosphere {
   toSun: THREE.Vector3;
   /** 0 to 1. */
   stars: number;
+  /** How much of the sky is clouded over, 0 to 1. */
+  overcast: number;
 }
 
 /** Light, sky and fog for one landscape at one time of day. */
@@ -85,12 +88,59 @@ export function atmosphere(biome: Biome, hour: number): Atmosphere {
     far,
     toSun: new THREE.Vector3(x, y, z).multiplyScalar(64),
     stars: clamp(1 - light * 2.5, 0, 1) * (biome === "city" || biome === "swamp" ? 0.4 : 1),
+    overcast: 0,
   };
 }
 
+/** The air of a map in the weather of the match. */
+export function airOf(map: GameMap): Atmosphere {
+  return weathered(map.level ? levelAir(map.level.info, map.hour) : atmosphere(map.biome, map.hour), climateOf(map), map.hour);
+}
+
+/** How much colour is left of a haze by night. */
+const NIGHT_HAZE = new THREE.Color(0x26323f);
+/** Nobody could play in thicker air than this. In metres. */
+const THICKEST = 32;
+
+function weathered(air: Atmosphere, climate: Climate, hour: number): Atmosphere {
+  const light = daylight(hour);
+  const veil = new THREE.Color(climate.haze).lerp(NIGHT_HAZE, (1 - light) * 0.93);
+  // What is left of a low sun.
+  if (climate.hazy > 0) veil.lerp(air.haze, 0.25 * light);
+  const [haze, zenith, cloud] = [air.haze, air.zenith, air.cloud].map((c, i) => c.clone().lerp(veil, i === 0 ? climate.hazy : climate.cloud * 0.8 * climate.hazy));
+  const far = climate.far < 1 ? Math.max(Math.min(THICKEST, air.far), air.far * climate.far) : air.far * climate.far;
+  return {
+    ...air, haze, zenith, cloud,
+    sunPower: air.sunPower * climate.sun,
+    // Clouds spread the light they hold back.
+    fill: air.fill * lerp(1.3, 1, climate.sun),
+    sky: air.sky.clone().lerp(veil, climate.hazy * 0.4),
+    near: climate.far < 1 ? far * Math.max(0.03, 0.13 * climate.far) : air.near,
+    far,
+    stars: air.stars * (1 - climate.cloud),
+    overcast: climate.cloud,
+  };
+}
+
+/** How the light painted into a converted level changes for the time and weather of the match. */
+export function paintedLight(map: GameMap): THREE.Color {
+  const made = map.level?.info.hour ?? map.hour;
+  if (made === map.hour && !map.weather) return new THREE.Color(1, 1, 1);
+  const tone = (hour: number) => {
+    const light = daylight(hour);
+    const low = light * (1 - THREE.MathUtils.smoothstep(Math.abs(sunHeight(hour)), 0.05, 0.45));
+    return new THREE.Color(0.13, 0.18, 0.3).lerp(new THREE.Color(1, 1, 1), light).lerp(new THREE.Color(1, 0.68, 0.45), low * 0.6);
+  };
+  const [from, to] = [tone(made), tone(map.hour)];
+  const dim = lerp(0.72, 1, climateOf(map).sun);
+  const change = (a: number, b: number) => Math.min(3, b / a) * dim;
+  return new THREE.Color(change(from.r, to.r), change(from.g, to.g), change(from.b, to.b));
+}
+
 /** The air of a converted level, which has its own fog. The light in it was painted for a sun high in the sky. */
-export function levelAir({ hour, fog }: LevelInfo): Atmosphere {
+export function levelAir({ hour: made, fog }: LevelInfo, hour = made): Atmosphere {
   const air = atmosphere("forest", hour);
   const toSun = air.toSun.clone().setY(0).normalize().multiplyScalar(0.45).setY(0.9).setLength(air.toSun.length());
-  return { ...air, haze: new THREE.Color(fog.color), near: fog.near, far: fog.far, toSun };
+  const haze = hour === made ? new THREE.Color(fog.color) : air.haze;
+  return { ...air, haze, near: fog.near, far: fog.far, toSun };
 }

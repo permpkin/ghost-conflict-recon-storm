@@ -1,5 +1,7 @@
+import { climateOf } from "./conditions";
+import { inTorchlight, lampLight } from "./lamps";
 import { type Foliage, type GameMap, hasLineOfSight, terrainHeight, waterDepth } from "./map";
-import { daylight, sunDirection } from "./map-build";
+import { daylight, isDark, sunDirection } from "./sun";
 import { clamp, lerp, type Vec3 } from "./math";
 import { FOOTFALL, surfaceAt } from "./surface";
 import { type Body, Stance, type StanceId } from "./soldier";
@@ -14,6 +16,8 @@ export const STEALTH = {
   flash: 1.5,
   /** Share of normal sight range left in total darkness. */
   dark: 0.3,
+  /** How much the middle of a lamp's beam brightens someone. */
+  lamp: 0.75,
   stance: [1, 0.75, 0.45],
   still: 0.55,
   creeping: 0.65,
@@ -45,7 +49,7 @@ const CROWNS = {
   palm: { up: 1, wide: 0.4 },
 } as const;
 
-/** How well lit a place is, from 0 to 1: sun or moon, shadows of solids and trees, and roofs overhead. */
+/** How well lit a place is, from 0 to 1: sun or moon behind clouds, shadows of solids and trees, roofs overhead, and lamps. */
 export function lightAt(map: GameMap, at: Vec3): number {
   const day = daylight(map.hour);
   const dir = sunDirection(map.hour);
@@ -54,7 +58,7 @@ export function lightAt(map: GameMap, at: Vec3): number {
   const shaded = underCrown(map, at, dir) || !hasLineOfSight(map, at, toward(dir, reach));
   const roofed = !hasLineOfSight(map, at, toward({ x: 0, y: 1, z: 0 }, 12));
   const open = lerp(0.12, 0.5, day) * (roofed ? 0.55 : 1);
-  return clamp(open + (shaded ? 0 : lerp(0.2, 0.5, day)), 0, 1);
+  return clamp(open + (shaded ? 0 : lerp(0.2, 0.5, day) * climateOf(map).sun) + lampLight(map, at) * STEALTH.lamp, 0, 1);
 }
 
 function underCrown(map: GameMap, at: Vec3, dir: Vec3): boolean {
@@ -114,6 +118,18 @@ export function visibility(light: number, stance: StanceId, speed: number, flash
     speed < 0.25 ? STEALTH.still : speed <= STEALTH.creep ? STEALTH.creeping : speed < 2.7 ? STEALTH.crouchWalk : speed < 4.8 ? 1 : STEALTH.sprint;
   return lerp(STEALTH.dark, 1, light) * STEALTH.stance[stance] * motion;
 }
+
+/**
+ * The same for someone in a place on the map. A torch gives its holder away in the dark, however low they are.
+ */
+export function standsOut(map: GameMap, at: Vec3, s: { stance: StanceId; speed: number; flashed: boolean; torch: boolean }): number {
+  const seen = visibility(lightAt(map, at), s.stance, s.speed, s.flashed);
+  return s.torch && isDark(map) ? Math.max(1, seen) : seen;
+}
+
+/** The least that someone in the beam of the viewer's torch stands out. */
+export const underTorch = (map: GameMap, viewer: Vec3 & { yaw: number; torch: boolean }, o: Vec3 & { stance: StanceId; speed: number }): number =>
+  viewer.torch && isDark(map) && inTorchlight(viewer, o) ? visibility(0.9, o.stance, o.speed, false) : 0;
 
 /** How far someone's movement can be heard. */
 export function footNoise(map: GameMap, { x, y, z, vx, vz, stance }: Spot & Pick<Body, "vx" | "vz" | "stance">): number {

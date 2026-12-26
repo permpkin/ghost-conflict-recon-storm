@@ -12,6 +12,7 @@ import type { Cover } from "./model-list";
 import { originalCover, type OriginalTree, originalTrees } from "./originals";
 import { Physics } from "./physics";
 import { glassMaterial } from "./glass";
+import { weathering } from "./ground-weather";
 import type { SoldierState } from "./soldier-view";
 import type { CarState } from "./vehicle-view";
 import { TreeSway } from "./sway";
@@ -130,6 +131,7 @@ export class SceneryView {
       slab: sized("slab", "roof", concreteTexture("slab")),
       glass: glassMaterial(),
     };
+    for (const m of Object.values(this.materials)) if (m instanceof THREE.MeshLambertMaterial && m !== this.materials.glass) weathering(m);
     const { brick, fence, metal, sandbag, barrel, trunk, rock } = this.materials;
     this.physics = new Physics(scenery.map);
     this.debris = new Debris(scene, this.physics, { brick, fence, metal, sandbag, barrel, trunk, rock, flesh: new THREE.MeshLambertMaterial({ color: FLESH }) });
@@ -291,6 +293,7 @@ export class SceneryView {
     let material = this.leaves.get(kind);
     if (!material) {
       material = new THREE.MeshLambertMaterial({ map: leafTexture(kind), alphaTest: 0.4 });
+      weathering(material, 0.55);
       this.leaves.set(kind, material);
     }
     const mesh = new THREE.Mesh(cardGeometry(crownCards(kind, b.hy * 2, b.x)), material);

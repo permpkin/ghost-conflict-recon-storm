@@ -1,5 +1,6 @@
 import { AI_INTERVAL, AiDirector } from "../shared/ai";
 import { type Outfits, packOutfits, type Role, SQUAD_ROLES } from "../shared/loadout";
+import type { Conditions } from "../shared/conditions";
 import type { MapFile } from "../shared/map-file";
 import type { Vec3 } from "../shared/math";
 import { keepsWheel } from "../shared/orders";
@@ -44,6 +45,7 @@ export interface JoinOptions {
   difficulty: Difficulty;
   name: string;
   map: string;
+  conditions: Conditions;
   /** Null leaves it to the map. */
   wind: { speed: number | null; toward: number | null };
   visit: Visit;
@@ -104,6 +106,7 @@ export class Connection extends MatchFeed {
     url.searchParams.set("difficulty", options.difficulty);
     url.searchParams.set("name", options.name);
     url.searchParams.set("map", options.map);
+    for (const [key, chosen] of Object.entries(options.conditions)) if (chosen) url.searchParams.set(key, chosen);
     if (options.wind.speed !== null) url.searchParams.set("wind", String(options.wind.speed));
     if (options.wind.toward !== null) url.searchParams.set("windway", String(options.wind.toward));
     url.searchParams.set("visit", options.visit);

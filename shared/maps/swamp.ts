@@ -110,5 +110,6 @@ export function swamp(): MapFile {
   const shallow = (x: number, z: number) => offPath(x, z) && raised(x, z) > water - 0.7;
   scatter(file, { seed: 46, count: 100, kinds: ["grass"], gap: 8, keepOut: inside, allowed: shallow });
   scatter(file, { seed: 47, count: 55, kinds: ["bush"], gap: 8, keepOut: inside, allowed: shallow });
+  file.items.push(item("lamp", -2, -14.5), item("lamp", -52, 5), item("lamp", 48.5, -6), item("floodlight", 1, 1), item("floodlight", 42.5, -4.5, { turn: 3 }));
   return file;
 }

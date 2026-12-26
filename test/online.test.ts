@@ -355,6 +355,15 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     expect(odd.difficulty).toBe("normal");
   });
 
+  it("plays at the time and in the weather its first player chose", async () => {
+    const room = newRoom();
+    const first = connect(room, "coop", false, "desert", { time: "midnight", weather: "sandstorm", windway: "90" });
+    await wait(700);
+    const second = connect(room, "coop", false, "desert", { time: "midday", weather: "lava" });
+    await wait(500);
+    for (const c of [first, second]) expect(c.scenery.map).toMatchObject({ hour: 0, weather: "sandstorm", wind: { speed: 13, toward: 90 } });
+  });
+
   it("lets players command a squad from above, unless whoever opened the match turned that off", async () => {
     const above = connect(newRoom(), "coop", false, "desert", { squad: "own", command: "1" });
     const room = newRoom();

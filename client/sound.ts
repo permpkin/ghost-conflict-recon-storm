@@ -61,6 +61,9 @@ const BURST = 0.15;
 /** Average loudness of engines and of the surroundings, from 0 to 1. */
 const ENGINE_POWER = 0.11;
 const BED_POWER = 0.012;
+/** Rain and wind at their strongest. Steps and shots stay easy to hear. */
+const RAIN_LOUD = 0.05;
+const WIND_LOUD = 0.16;
 /** Seconds between birds and the like. */
 const CALLS = [7, 22] as const;
 
@@ -92,6 +95,7 @@ export class Sound {
   private engines: { kind: VehicleKind; idle: Loop; drive: Loop; panner: StereoPannerNode } | null = null;
   private place: { key: string; beds: Loop[]; calls: SoundName; nextCall: number } | null = null;
   private noise: AudioBuffer | null = null;
+  private weathering: { rain: GainNode; wind: GainNode; sources: AudioBufferSourceNode[] } | null = null;
   private motor: { tone: OscillatorNode; throb: OscillatorNode; gain: GainNode; panner: StereoPannerNode } | null = null;
 
   /** Must run from a click or key press, or the browser keeps audio muted. */
@@ -122,6 +126,7 @@ export class Sound {
     this.bursts.clear();
     this.speech.clear();
     this.surround(null, false);
+    this.weather(0, 0);
   }
 
   private find(name: SoundName, part?: number): Recording | undefined {
@@ -243,6 +248,35 @@ export class Sound {
     if (c.currentTime < this.place.nextCall) return;
     this.place.nextCall = wait();
     this.play(this.place.calls, "impact", 15 + Math.random() * 25, Math.random() * 2 - 1);
+  }
+
+  /** Falling rain and strong wind, each from 0 to 1. Call this every frame. */
+  weather(rain: number, wind: number): void {
+    const c = this.context;
+    if (!c) return;
+    if (!this.weathering) {
+      if (rain === 0 && wind === 0) return;
+      // Long enough that nobody hears it start over.
+      const hiss = c.createBuffer(1, c.sampleRate * 7, c.sampleRate);
+      const data = hiss.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      const sources: AudioBufferSourceNode[] = [];
+      const bed = (type: BiquadFilterType, frequency: number, rate: number) => {
+        const source = new AudioBufferSourceNode(c, { buffer: hiss, loop: true, playbackRate: rate });
+        const gain = new GainNode(c, { gain: 0 });
+        source.connect(new BiquadFilterNode(c, { type, frequency, Q: 0.4 })).connect(gain).connect(this.out!);
+        source.start(0, Math.random() * 7);
+        sources.push(source);
+        return gain;
+      };
+      this.weathering = { rain: bed("bandpass", 3200, 1), wind: bed("lowpass", 260, 0.7), sources };
+    }
+    const gusts = 0.75 + 0.25 * Math.sin(c.currentTime * 0.7) * Math.sin(c.currentTime * 0.31 + 1);
+    this.weathering.rain.gain.setTargetAtTime(rain * RAIN_LOUD, c.currentTime, 0.4);
+    this.weathering.wind.gain.setTargetAtTime(wind * gusts * WIND_LOUD, c.currentTime, 0.4);
+    if (rain > 0 || wind > 0) return;
+    for (const s of this.weathering.sources) s.stop(c.currentTime + 2);
+    this.weathering = null;
   }
 
   /** Engine of the loudest vehicle nearby. `effort` runs from 0 (idle) to 1 (flat out). Null when there is none. */

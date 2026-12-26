@@ -129,5 +129,9 @@ export function city(): MapFile {
   // Weeds and hedges between the ruins. Last, so everything above stays where it was.
   scatter(file, { seed: 48, count: 45, kinds: ["grass"], gap: 8, keepOut: [] });
   scatter(file, { seed: 49, count: 40, kinds: ["bush"], gap: 8, keepOut: [] });
+  for (const [x, z] of [[-29.2, 44], [-18.8, 4], [-29.2, -20], [-18.8, -58], [18.8, 44], [29.2, -4], [18.8, -42], [29.2, 58], [-60, 35.2], [58, -28.8], [0, 35.2], [2, -39.2]]) {
+    file.items.push(item("lamp", x, z));
+  }
+  file.items.push(item("floodlight", 18.4, -13, { turn: 3 }), item("floodlight", -18.4, 8, { turn: 1 }));
   return file;
 }

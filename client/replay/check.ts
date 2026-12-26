@@ -1,4 +1,5 @@
 import { parseOutfit } from "../../shared/loadout";
+import { WEATHERS } from "../../shared/conditions";
 import { isWind, parseSaved } from "../../shared/map-file";
 import { isLevelId } from "../../shared/level";
 import { KIT_KINDS } from "../../shared/kits";
@@ -120,6 +121,8 @@ const levelRef: Check = (v) =>
       return "file" in checked && "level" in checked.file;
     }),
     stamp: maybe(num(0, 1e15)),
+    hour: maybe(num(0, 24)),
+    weather: maybe(one(...WEATHERS)),
     wind: maybe(isWind),
   })(v);
 const map: Check = (v) => typeof v === "object" && v !== null && ("level" in v ? levelRef(v) : "file" in parseSaved(v));

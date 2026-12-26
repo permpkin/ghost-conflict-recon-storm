@@ -20,6 +20,7 @@ import {
 } from "../shared/protocol";
 import { TICK_RATE } from "../shared/soldier";
 import { windChoice, windOf } from "../shared/wind";
+import { conditionsIn } from "../shared/conditions";
 import { World } from "../shared/world";
 import { newKey } from "./http";
 import type { Env } from "./index";
@@ -98,7 +99,7 @@ export class Match extends DurableObject<Env> {
       if (visit === "listed") return refuse(4005, "That match has ended");
       if (visit === "public" && !account) return refuse(4003, "Sign in to open a public match");
       if (visit === "public" && params.has("banned")) return refuse(4003, "This account can't join public matches");
-      const opened = await openMap(this.env, params.get("map") ?? "");
+      const opened = await openMap(this.env, params.get("map") ?? "", conditionsIn(params));
       // Someone else may have opened the match during the wait. Then theirs counts.
       if (!this.world && !opened) return refuse(4004, "That map no longer exists");
       if (!this.world && opened) this.begin(opened, params);

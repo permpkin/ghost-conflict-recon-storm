@@ -176,5 +176,9 @@ export function desert(): MapFile {
   const keepOut = pads.slice(0, 3).map((p) => ({ ...p, r: p.r * 0.8 }));
   scatter(file, { seed: 42, count: 55, kinds: ["grass"], gap: 9, keepOut });
   scatter(file, { seed: 43, count: 60, kinds: ["bush"], gap: 7, keepOut });
+  add(
+    item("lamp", -6.5, -17), item("lamp", 14, -21.5), item("lamp", -44.5, 3.5),
+    item("floodlight", -5.2, -3.2), item("floodlight", 5.2, -34.8, { turn: 2 }), item("floodlight", 41.5, -31, { turn: 3 }),
+  );
   return file;
 }

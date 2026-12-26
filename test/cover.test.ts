@@ -266,10 +266,11 @@ describe("finding a place in cover", () => {
   it("agrees with where a soldier comes to rest, on every built-in map", () => {
     for (const build of Object.values(BUILT_IN)) {
       const map = buildMap(build());
+      const solids = map.boxes.filter((b) => !map.lamps.some((l) => l.x === b.x && l.z === b.z));
       const random = seededRandom(5);
       let found = 0;
       for (let i = 0; i < 400 && found < 60; i++) {
-        const box = map.boxes[Math.floor(random() * map.boxes.length)];
+        const box = solids[Math.floor(random() * solids.length)];
         const from = { x: box.x + (random() - 0.5) * 20, z: box.z + (random() - 0.5) * 20 };
         const spot = coverSpot(map, box, from, 3);
         if (!spot) continue;

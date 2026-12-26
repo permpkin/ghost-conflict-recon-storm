@@ -1,5 +1,6 @@
 import { isBuilding, ITEM_KINDS, ITEMS, type ItemKind, type MapItem, type Turn } from "./items";
 import { KIT_KINDS } from "./kits";
+import { type Weather, WEATHERS } from "./conditions";
 import { type Biome, BIOMES, type EnemyZone, type Guard, type Route, type Spawn, type VehicleSpawn, type WaveEntry } from "./map";
 import { isLevelId } from "./level";
 import { clamp } from "./math";
@@ -29,6 +30,8 @@ export interface MapFile extends Contents {
   biome: Biome;
   /** Time of day, 0 to 24. */
   hour: number;
+  /** The weather of one match. Missing for a map that is just as it was made. */
+  weather?: Weather;
   size: MapSize;
   /** Height of a white pixel in metres. Black is 0. */
   relief: number;
@@ -226,6 +229,7 @@ export const parseMapFile = (value: unknown): { file: MapFile } | { error: strin
       name,
       biome: choice(m.biome, BIOMES, "Bad landscape"),
       hour: number(m.hour, 0, 24, "Bad time of day"),
+      ...(m.weather === undefined ? {} : { weather: choice(m.weather, WEATHERS, "Bad weather") }),
       size,
       relief,
       heights: m.heights,

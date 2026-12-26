@@ -114,6 +114,10 @@ export function forest(): MapFile {
   const inside = [camp, hill, cabins].map((c) => ({ ...c, r: c.r * 0.6 }));
   scatter(file, { seed: 44, count: 105, kinds: ["grass"], gap: 9, keepOut: inside, allowed: offTrack });
   scatter(file, { seed: 45, count: 95, kinds: ["bush"], gap: 7, keepOut: inside, allowed: offTrack });
+  file.items.push(
+    item("lamp", 7.5, -23), item("lamp", 45.2, 19),
+    item("floodlight", -1, -9.5), item("floodlight", -1.5, -34.5, { turn: 2 }), item("floodlight", -48.5, -9.5, { turn: 1 }),
+  );
   return file;
 }
 

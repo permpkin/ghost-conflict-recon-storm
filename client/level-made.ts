@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { parseLevel } from "../shared/level";
 import { type Face, normalOf, parseMade, triangulate } from "../shared/level-source";
-import { daylight } from "../shared/map-build";
+import { daylight } from "../shared/sun";
 import { baked, type LevelFiles, type LevelModel, type Lit, litBy, loadLevelModel } from "./level-view";
 import { fetchMade } from "./made-levels";
 import { brickTexture, concreteTexture, groundTexture, metalTexture, plankTexture, rippleTexture, rockTexture, timberTexture, wallTexture } from "./textures";

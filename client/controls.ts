@@ -34,6 +34,8 @@ export class Controls {
   stance: StanceId = Stance.Stand;
   /** Pistol in hand. */
   sidearm = false;
+  /** Torch on the gun, or headlights at the wheel. */
+  torch = false;
   zoom = 1;
   /** What the selector of the gun in hand is on. */
   mode: FireMode = "auto";
@@ -165,6 +167,9 @@ export class Controls {
       case "KeyX":
         this.sidearm = !this.sidearm;
         break;
+      case "KeyL":
+        this.torch = !this.torch;
+        break;
       case "Space":
         this.actions.coverKey();
         break;
@@ -212,6 +217,7 @@ export class Controls {
         (this.aiming ? Button.Aim : 0) |
         (this.left ? Button.LeftShoulder : 0) |
         (this.sidearm ? Button.Sidearm : 0) |
+        (this.torch ? Button.Torch : 0) |
         (creep ? 0 : held("ShiftLeft", Button.Sprint)) |
         held("KeyR", Button.Reload) |
         held("KeyT", Button.Throw) |

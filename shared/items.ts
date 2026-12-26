@@ -8,6 +8,7 @@ export const ITEM_KINDS = [
   "house", "hut", "cabin", "block",
   "wall", "brickwall", "fence", "sandbags",
   "crate", "barrel", "supply", "rock", "road",
+  "lamp", "floodlight",
 ] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
@@ -29,6 +30,9 @@ export interface MapItem {
   /** What a supply crate holds. Nothing else has this. */
   kit?: KitKind;
 }
+
+/** Size of the glass on top of a lamp's post. */
+export const LANTERN = { across: 0.36, high: 0.3 } as const;
 
 type Span = readonly [min: number, usual: number, max: number];
 
@@ -74,6 +78,8 @@ export const ITEMS: Record<ItemKind, ItemSpec> = {
   barrel: { label: "Fuel drum", group: "Props", w: fixed(0.62), d: fixed(0.62), h: fixed(1.05) },
   supply: { label: "Supply crate", group: "Props", w: fixed(1.5), d: fixed(0.8), h: fixed(0.95) },
   road: { label: "Road", group: "Props", w: [2, 7, 12], d: [2, 40, 240], h: fixed(0) },
+  lamp: { label: "Street light", group: "Props", w: fixed(LANTERN.across), d: fixed(LANTERN.across), h: [2.6, 4.2, 6] },
+  floodlight: { label: "Floodlight", group: "Props", w: fixed(LANTERN.across), d: fixed(LANTERN.across), h: [2.6, 5.5, 8] },
 };
 
 export const isBuilding = (kind: ItemKind) => ITEMS[kind].group === "Buildings";
@@ -102,7 +108,9 @@ type Ground = (x: number, z: number) => number;
 
 /** Rocks go this far into the ground, so slopes never expose their undersides. */
 const SUNK = 0.8;
-const BURIED = 0.15;
+export const BURIED = 0.15;
+/** How thick the posts of lamps are. */
+const POST = 0.14;
 
 /** The solids an item is made of. Roads and foliage have none. */
 export function itemBoxes(item: MapItem, ground: Ground): Box[] {
@@ -141,6 +149,11 @@ export function itemBoxes(item: MapItem, ground: Ground): Box[] {
     case "barrel":
     case "supply":
       return [box(kind, ground(x, z) - BURIED, h)];
+    case "lamp":
+    case "floodlight": {
+      const base = ground(x, z) - BURIED;
+      return [{ ...box("metal", base, h), hx: POST / 2, hz: POST / 2 }, box("glass", base + h, LANTERN.high)];
+    }
     default:
       return [box("trunk", ground(x, z) - BURIED, h, kind)];
   }

@@ -20,7 +20,7 @@ const WAVE = "#d58cf0";
 const FILL: Partial<Record<MapItem["kind"], string>> = {
   pine: "#3f7a45", oak: "#5d8f3c", palm: "#8f9a45", cypress: "#5f7d57", dead: "#8a7763",
   bush: "rgb(74 122 52 / 0.7)", grass: "rgb(150 156 72 / 0.55)",
-  rock: "#9b8a74", road: "rgb(38 40 44 / 0.8)", crate: "#c69a52", supply: "#e8c530", barrel: "#c23f2a",
+  rock: "#9b8a74", road: "rgb(38 40 44 / 0.8)", crate: "#c69a52", supply: "#e8c530", barrel: "#c23f2a", lamp: "#ffe9a8", floodlight: "#ffe9a8",
   house: "#c9a36b", hut: "#8b9aa3", cabin: "#a0754a", block: "#a9a9a4",
   wall: "#e0c48f", brickwall: "#c27a55", fence: "#b58d5c", sandbags: "#d9bd7f",
 };

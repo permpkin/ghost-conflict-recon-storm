@@ -1,3 +1,4 @@
+import { climateOf } from "./conditions";
 import { Grip } from "./hold";
 import { type GameMap, hasLineOfSight } from "./map";
 import { clamp, distance2d, type Vec3 } from "./math";
@@ -92,10 +93,11 @@ export class Awareness {
   }
 
   /**
-   * A noise tells everyone within `reach` roughly where it came from, and they go and check. With `impact`, it was
+   * A noise that carries `loud` metres on a calm day tells everyone in earshot roughly where it came from, and they go and check. With `impact`, it was
    * a shot: whoever it lands near is under attack, so they hunt the shooter and may radio it in.
    */
-  heard(team: Team, from: Vec3, reach: number, impact?: Place): void {
+  heard(team: Team, from: Vec3, loud: number, impact?: Place): void {
+    const reach = loud * climateOf(this.map).hearing;
     for (const s of this.soldiers) {
       if (!canKnow(s) || s.team === team) continue;
       const range = distance2d(s.body, from);

@@ -1,30 +1,18 @@
-import { cratesOf, footprint, isBuilding, itemBoxes, type MapItem, plantsOf } from "./items";
+import { climateOf, nightSight } from "./conditions";
+import { BURIED, cratesOf, footprint, isBuilding, itemBoxes, type MapItem, plantsOf } from "./items";
+import { lampsOf } from "./lamps";
 import { type Box, type GameMap, MAX_WADE, terrainHeight, waterDepth } from "./map";
 import { countEnemies, LIMITS, type MapFile, MAX_ENEMIES, MAX_ITEMS, samplesFor, unpackSamples, WHITE } from "./map-file";
-import { clamp, lerp, type Vec3 } from "./math";
+import { clamp, lerp } from "./math";
 import { NavGrid } from "./nav";
 import { sceneryCost } from "./scenery";
 import { SQUAD_SPACING } from "./soldier";
+import { daylight } from "./sun";
 import { roomFor, VEHICLES } from "./vehicle";
 import { waveStart, WAVES } from "./waves";
 import { USUAL_WIND } from "./wind";
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
-const smoothstep = (lo: number, hi: number, v: number) => smooth(clamp((v - lo) / (hi - lo), 0, 1));
-
-/** Height of the sun, from -1 at midnight to 1 at noon. */
-export const sunHeight = (hour: number) => Math.sin(((hour - 6) / 12) * Math.PI);
-/** 0 at night, 1 in full daylight. */
-export const daylight = (hour: number) => smoothstep(-0.2, 0.25, sunHeight(hour));
-
-/** Unit vector toward the sun, or the moon at night. */
-export function sunDirection(hour: number): Vec3 {
-  const turn = ((hour - 6) / 12) * Math.PI;
-  const [x, y, z] = daylight(hour) > 0.02 ? [Math.cos(turn), Math.max(0.22, sunHeight(hour) * 1.1), -0.6] : [0.55, 0.85, -0.45];
-  const len = Math.hypot(x, y, z);
-  return { x: x / len, y: y / len, z: z / len };
-}
-
 const CLEAR = { desert: 1, forest: 0.8, swamp: 0.68, city: 0.85 } as const;
 
 /** Turn a parsed map file into the world that the game plays in. */
@@ -39,7 +27,8 @@ export function buildMap(file: MapFile): GameMap {
     biome: file.biome,
     hour: file.hour,
     water: file.water,
-    sight: CLEAR[file.biome] * lerp(0.55, 1, daylight(file.hour)),
+    weather: file.weather,
+    sight: CLEAR[file.biome] * nightSight(daylight(file.hour)) * climateOf(file).sight,
     wind: file.wind ?? USUAL_WIND,
     size: file.size,
     samples,
@@ -56,9 +45,11 @@ export function buildMap(file: MapFile): GameMap {
     stands: file.stands,
     entries: file.entries,
     crates: cratesOf(file.items),
+    lamps: [],
   };
   levelBuildings(map, file.items.filter((i) => isBuilding(i.kind)));
   map.boxes = file.items.flatMap((item) => itemBoxes(item, (x, z) => terrainHeight(map, x, z)));
+  map.lamps = lampsOf(file.items, ({ x, z }) => terrainHeight(map, x, z) - BURIED);
   return map;
 }
 

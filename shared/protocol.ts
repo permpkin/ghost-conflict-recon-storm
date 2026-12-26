@@ -1,3 +1,4 @@
+import type { Weather } from "./conditions";
 import type { Difficulty } from "./difficulty";
 import type { DiveKind } from "./dive";
 import { type Outfit, type Outfits, parseOutfits, type Role, SQUAD_ROLES } from "./loadout";
@@ -353,6 +354,9 @@ export interface LevelRef {
   edit?: LevelEdit;
   /** Which version of a level from the 3D editor. */
   stamp?: number;
+  /** Time and weather of this match, when they aren't the level's own. */
+  hour?: number;
+  weather?: Weather;
   /** Missing from older replays. */
   wind?: Wind;
 }

@@ -1,6 +1,7 @@
 import type { Surface } from "../shared/surface";
 import * as THREE from "three";
 import type { Puff } from "../shared/smoke";
+import { graphics } from "./graphics";
 import { SmokeView } from "./smoke-view";
 
 interface Spark {
@@ -38,6 +39,9 @@ export class Effects {
   shake = 0;
 
   readonly smoking: SmokeView;
+  /** One light for all guns. The nearest to the camera has it. */
+  private readonly muzzle: THREE.PointLight | null = null;
+  private readonly eye = new THREE.Vector3();
 
   /** `wind` is in metres per second. */
   constructor(
@@ -46,6 +50,20 @@ export class Effects {
   ) {
     this.smoking = new SmokeView(scene, wind);
     scene.add(this.flash);
+    if (graphics.flash !== "off") {
+      this.muzzle = new THREE.PointLight(0xffb866, 0, 15, 1.4);
+      if (graphics.flash === "shadows") {
+        const { shadow } = this.muzzle;
+        this.muzzle.castShadow = true;
+        shadow.mapSize.setScalar(256);
+        shadow.bias = -0.01;
+        shadow.camera.near = 0.1;
+        // Only drawn again for a shot, because it draws everything around six times.
+        shadow.autoUpdate = false;
+        shadow.needsUpdate = true;
+      }
+      scene.add(this.muzzle);
+    }
     const c = document.createElement("canvas");
     c.width = c.height = 32;
     const g = c.getContext("2d")!;
@@ -64,6 +82,7 @@ export class Effects {
     this.scene.add(mesh);
     this.tracers.push({ mesh, from: from.clone(), to: to.clone(), at: 0 });
     this.puff(from, 0xffd27a, 0.34, 0.05, 0, true);
+    this.lightUp(from, to);
     if (hit === "none") return;
     const color = hit === "flesh" ? 0x7c1f16 : hit === "metal" || hit === "roof" ? 0xffd9a0 : surface ? DUST[surface] : 0xb99a70;
     const count = hit === "flesh" ? 3 : 4;
@@ -82,6 +101,15 @@ export class Effects {
 
   fire(at: THREE.Vector3): void {
     for (let i = 0; i < 2; i++) this.puff(at, i ? 0xff7a1e : 0xffc04a, 0.5 + Math.random() * 0.5, 0.35, 1.4, true, 0, 1.6);
+  }
+
+  private lightUp(from: THREE.Vector3, to: THREE.Vector3): void {
+    const { muzzle, eye } = this;
+    if (!muzzle || (muzzle.intensity > 3 && muzzle.position.distanceTo(eye) < from.distanceTo(eye) - 0.5)) return;
+    // A little ahead of the gun, or it would stand in its own light.
+    muzzle.position.copy(to).sub(from).setLength(0.35).add(from);
+    muzzle.intensity = 14;
+    muzzle.shadow.needsUpdate = true;
   }
 
   /** Fireball, thrown earth and flash. The smoke is in `MatchFeed.puffs`. `distance` is how far away the camera is. */
@@ -142,6 +170,8 @@ export class Effects {
   update(dt: number, puffs: readonly Puff[], eye: THREE.Vector3): void {
     this.smoking.update(dt, puffs, eye);
     this.flash.intensity *= Math.exp(-14 * dt);
+    if (this.muzzle) this.muzzle.intensity *= Math.exp(-26 * dt);
+    this.eye.copy(eye);
     this.shake *= Math.exp(-4.5 * dt);
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const t = this.tracers[i];

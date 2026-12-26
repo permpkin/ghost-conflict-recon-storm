@@ -93,6 +93,7 @@ import {
   ZONE_DAMAGE,
 } from "./soldier";
 import { solidsAround } from "./solids";
+import { isDark } from "./sun";
 import { dutyOf, type Pose, seatPoint, toWorld, type VehicleState } from "./vehicle";
 import { type Entries, findEntries, mostAlive, WAVE_VEHICLES, WaveDirector, waveStart } from "./waves";
 
@@ -1402,7 +1403,7 @@ export class World {
 
   private isHiding(s: Soldier): boolean {
     const { body } = s;
-    const flashed = this.tick - s.firedAt < STEALTH.flash * TICK_RATE;
+    const flashed = this.tick - s.firedAt < STEALTH.flash * TICK_RATE || (has(body.buttons, Button.Torch) && isDark(this.map));
     return !this.fleet.rideOf(s.id) && isHidden(this.map, body, body.stance, Math.hypot(body.vx, body.vz), flashed);
   }
 
@@ -1844,7 +1845,7 @@ export class World {
     this.holds.drop(s.id);
     this.fleet.eject(s);
     this.awareness.drop(s.id);
-    Object.assign(s.body, { vx: 0, vz: 0, buttons: s.body.buttons & Button.Sidearm, lean: 0, twist: 0, tilt: 0, stagger: 0, badArm: 0, badLeg: 0, knock: 0, dive: 0, diveTime: 0, windup: 0, cover: 0, peek: 0, rise: 0, coverX: 0, coverZ: 0 });
+    Object.assign(s.body, { vx: 0, vz: 0, buttons: s.body.buttons & (Button.Sidearm | Button.Torch), lean: 0, twist: 0, tilt: 0, stagger: 0, badArm: 0, badLeg: 0, knock: 0, dive: 0, diveTime: 0, windup: 0, cover: 0, peek: 0, rise: 0, coverX: 0, coverZ: 0 });
     this.events.push({ k: "down", id: s.id, by: by.id, dead, zone });
     this.count(s, "downs");
     if (by.team !== s.team) this.count(by, "kills");
@@ -2138,7 +2139,7 @@ const idleInput = (b: Body): Input => ({
   mz: 0,
   yaw: b.yaw,
   pitch: b.pitch,
-  buttons: b.buttons & (Button.LeftShoulder | Button.Sidearm | Button.Cover),
+  buttons: b.buttons & (Button.LeftShoulder | Button.Sidearm | Button.Cover | Button.Torch),
   stance: b.stance,
 });
 

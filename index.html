@@ -150,6 +150,8 @@
             <label class="pick multi"><input type="radio" name="mode" value="versus" /><span>Versus<small>First to 3 rounds</small></span></label>
           </fieldset>
           <label>Difficulty of enemies <select id="difficulty"></select></label>
+          <label>Time of day <select id="time"></select></label>
+          <label>Weather <select id="weather"></select></label>
           <label>Wind <select id="wind"></select></label>
           <label>Wind direction <select id="windway"></select></label>
           <fieldset id="sides" class="multi" hidden>
@@ -246,6 +248,10 @@
           <fieldset id="resolutions" aria-label="Render resolution"></fieldset>
           <p class="hint">How finely the 3D picture is drawn before it is stretched over the screen. Text and markers stay sharp.</p>
         </div>
+        <div class="box wide">
+          <h3>Light and shade</h3>
+          <div id="graphics"></div>
+        </div>
       </section>
       <section class="screen boxes" id="screen-game" data-from="settings" data-title="Game" hidden>
         <div class="box wide">
@@ -280,6 +286,7 @@
             <dt>G</dt><dd>revive, heal (medic), get in or out of a vehicle, open a supply crate, set up or man a gun. Behind an enemy who hasn't noticed, grab them. Then hold to choke them</dd>
             <dt>X</dt><dd>swap between main weapon and pistol, or let a prisoner go</dd>
             <dt>R</dt><dd>reload, or hold to pack up a gun</dd>
+            <dt>L</dt><dd>torch on or off, or headlights at the wheel. In the dark it also shows enemies where you are</dd>
             <dt>Hold V</dt><dd>scoreboard</dd>
             <dt>P</dt><dd>after dying or losing, leave and watch the replay</dd>
             <dt>Esc</dt><dd>choose your squad, invite link, change side, leave</dd>

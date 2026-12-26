@@ -1,7 +1,11 @@
 import type { Box, BoxKind, Foliage, GameMap, Guard, Route, Spawn, WaveEntry } from "./map";
-import { cratesOf, itemBoxes, plantsOf } from "./items";
+import { climateOf, nightSight } from "./conditions";
+import { BURIED, cratesOf, itemBoxes, plantsOf } from "./items";
+import { lampsOf } from "./lamps";
+import { daylight } from "./sun";
 import type { LevelEdit } from "./map-file";
 import type { Vec3 } from "./math";
+import type { LevelRef } from "./protocol";
 import { type Surface, SURFACES } from "./surface";
 import { LevelNav } from "./level-nav";
 import { cut, type Mesh, Triangles } from "./triangles";
@@ -325,15 +329,17 @@ export function parseLevel(id: string, bytes: ArrayBuffer): Level {
 }
 
 /** The world that the game plays a level in, with its own contents or those of an edited version. */
-export function levelMap(level: Level, edit?: LevelEdit): GameMap {
+export function levelMap(level: Level, edit?: LevelEdit, { hour = level.info.hour, weather }: Partial<Pick<LevelRef, "hour" | "weather">> = {}): GameMap {
   const { info } = level;
   const { items, guards, spawns, vehicles, routes, stands, entries } = edit ? settled(level, edit) : { ...info, items: [], vehicles: [], stands: [] };
   return {
     name: edit?.name ?? info.name,
     biome: "forest",
-    hour: info.hour,
+    hour,
+    weather,
     water: null,
-    sight: info.sight,
+    // Already as dark as the level was made.
+    sight: (info.sight * nightSight(daylight(hour)) * climateOf({ weather }).sight) / nightSight(daylight(info.hour)),
     wind: edit?.wind ?? USUAL_WIND,
     size: info.size,
     // The ground is in the level. This one is never seen or stood on.
@@ -351,6 +357,7 @@ export function levelMap(level: Level, edit?: LevelEdit): GameMap {
     stands,
     entries,
     crates: cratesOf(items),
+    lamps: lampsOf(items, ({ x, y, z }) => sameFloor(level, x, z, y!) - BURIED),
     level,
   };
 }

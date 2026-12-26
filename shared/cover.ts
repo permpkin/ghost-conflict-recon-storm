@@ -20,6 +20,8 @@ const REACH = 0.75;
 const PULL_SPEED = 2.2;
 /** Locked to cover, a soldier takes up less room, so they really do sit against it. */
 const TUCKED_RADIUS = 0.24;
+/** Half the width of posts, which hide nobody. */
+const TOO_THIN = 0.1;
 /** Half the thickness of the walls of a level, which are only surfaces. */
 const THIN = 0.04;
 /** Top of the head when crouched, plus a little to spare. */
@@ -90,7 +92,7 @@ export function solidsNear(map: GameMap, at: Spot, reach: number, vehicles: read
     Math.abs(s.x - at.x) < hx + reach && Math.abs(s.z - at.z) < hz + reach;
   const out: CoverSolid[] = [];
   for (const b of solidsAround(map, at.x, at.z, reach)) {
-    if (b.kind === "glass" || !near(b, b.hx, b.hz) || b.y + b.hy < at.y + MIN_TOP || b.y - b.hy > at.y + 2.2) continue;
+    if (b.kind === "glass" || Math.max(b.hx, b.hz) < TOO_THIN || !near(b, b.hx, b.hz) || b.y + b.hy < at.y + MIN_TOP || b.y - b.hy > at.y + 2.2) continue;
     out.push({
       x: b.x, z: b.z, sin: 0, cos: 1, hx: b.hx, hz: b.hz, low: b.y - b.hy, high: b.y + b.hy,
       room: TUCKED_RADIUS, ray: (o, d, max) => rayBox(o, d, b, max),

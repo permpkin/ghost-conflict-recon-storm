@@ -45,8 +45,10 @@ export const Button = {
   Single: 16384,
   /** On while the player looks out of the soldier's eyes, which is then where they aim from. */
   FirstPerson: 32768,
+  /** On for as long as their torch is, or the lights of the vehicle they drive. */
+  Torch: 65536,
 } as const;
-export const ALL_BUTTONS = 65535;
+export const ALL_BUTTONS = 131071;
 export const GRENADES = 3;
 
 export const Stance = { Stand: 0, Crouch: 1, Prone: 2 } as const;

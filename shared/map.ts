@@ -1,4 +1,6 @@
+import type { Weather } from "./conditions";
 import type { Crate } from "./kits";
+import type { Lamp } from "./lamps";
 import type { Level } from "./level";
 import { clamp, type Vec3 } from "./math";
 import { solidsAlong, solidsAround } from "./solids";
@@ -103,6 +105,8 @@ export interface GameMap {
   biome: Biome;
   /** Time of day, 0 to 24. */
   hour: number;
+  /** Missing on maps that are just as they were made. */
+  weather?: Weather;
   /** Height of the water surface, or null for a dry map. */
   water: number | null;
   /** How far AI sees here compared with a clear day, from fog and darkness. */
@@ -128,6 +132,7 @@ export interface GameMap {
   stands: Spawn[];
   entries: WaveEntry[];
   crates: Crate[];
+  lamps: Lamp[];
   /** The ground and buildings of a converted level, which take the place of the terrain. */
   level?: Level;
 }

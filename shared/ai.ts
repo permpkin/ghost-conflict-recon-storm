@@ -8,6 +8,7 @@ import { HOLD, isBehind } from "./hold";
 import { type Emplacement, KIT_KINDS, KITS, lobAim, REACH } from "./kits";
 import { PRIMARIES } from "./loadout";
 import { type GameMap, hasLineOfSight, type Route, standingHeight } from "./map";
+import { isDark } from "./sun";
 import { aimAngles, angleDelta, clamp, distance2d, headingTo, lerp, type Vec3 } from "./math";
 import { dropPassed, type Nav, navFor, type Point, type Waypoint } from "./nav";
 import { type Command, followOrder } from "./orders";
@@ -30,7 +31,7 @@ import { headingOf } from "./quat";
 import { joinRoute, type Leg, nextLeg } from "./route";
 import type { Area } from "./scenery";
 import { type Puff, SMOKE, smokeBetween } from "./smoke";
-import { foliageBetween, isHidden, lightAt, STEALTH, visibility } from "./stealth";
+import { foliageBetween, isHidden, standsOut, STEALTH, underTorch } from "./stealth";
 import { bodyPoints, Button, eyePosition, type Input, Life, moveDirection, rayCapsule, slotOf, Stance, type StanceId } from "./soldier";
 import { dutyOf, isOverturned, outline, type Pose, rayVehicle, roomFor, toWorld, type Turret, VEHICLE_KINDS, vehicleCover, type VehicleKind, VEHICLES } from "./vehicle";
 
@@ -55,6 +56,8 @@ interface Unit extends RosterEntry {
   carried: number;
   /** Holding the pistol. */
   sidearm: boolean;
+  /** Their torch is on, or the lights of what they drive. */
+  torch: boolean;
   lean: number;
   rise: number;
   /** Locked to cover. */
@@ -284,6 +287,7 @@ export class AiDirector {
   private plansLeft = 0;
   private commanders: readonly Pick<PlayerInfo, "team" | "leads">[] = [];
   private carCovers: CoverSolid[] | null = null;
+  private readonly dark: boolean;
   private smoke: readonly Puff[] = [];
 
   constructor(
@@ -292,6 +296,7 @@ export class AiDirector {
     private readonly difficulty: Difficulty = "normal",
   ) {
     this.nav = navFor(map, undefined, undefined, true);
+    this.dark = isDark(map);
   }
 
   reset(): void {
@@ -387,6 +392,7 @@ export class AiDirector {
       reloading: r[11] === 1,
       carried: r[27],
       sidearm: slotOf(r[8]) === 1,
+      torch: (r[8] & Button.Torch) !== 0,
       lean: r[13],
       rise: r[24],
       covered: (r[8] & Button.Cover) !== 0,
@@ -427,10 +433,18 @@ export class AiDirector {
       this.pickGun(u, b);
       // Putting it away would let the prisoner go.
       if (b.sidearm || u.holding) input.buttons |= Button.Sidearm;
+      if (this.wantsTorch(u, b)) input.buttons |= Button.Torch;
       b.ranSince = input.buttons & Button.Sprint ? (b.ranSince ?? this.now) : null;
       out.push({ id: u.id, input, sees: b.seenAt === this.now ? b.target : null });
     }
     return out;
+  }
+
+  /** Some guards patrol the dark with a torch, and all of them search with one. Squad mates do as their leader does. */
+  private wantsTorch(u: Unit, b: Brain): boolean {
+    if (!this.dark) return false;
+    if (u.squad !== undefined) return this.leaderOf(u, 0)?.torch ?? false;
+    return u.id % 3 === 0 || (b.lead !== null && b.chase) || this.cars.some((c) => c.seats[0] === u.id);
   }
 
   private trackCars(rows: readonly VehicleRow[]): void {
@@ -1028,7 +1042,7 @@ export class AiDirector {
       const close = d <= STEALTH.reveal;
       if (look.hidden && !close) continue;
       const wary = known || b.lead !== null;
-      let range = Math.max(skill.sight * this.map.sight * look.range * (known ? 1.25 : wary ? 1.15 : 1), STEALTH.reveal + 0.5);
+      let range = Math.max(skill.sight * this.map.sight * Math.max(look.range, underTorch(this.map, u, o)) * (known ? 1.25 : wary ? 1.15 : 1), STEALTH.reveal + 0.5);
       if (d > range || d > bestD) continue;
       const off = Math.abs(angleDelta(watch ?? u.yaw, headingTo(u, o)));
       if (off > ((wary || close) && watch === null ? 1.9 : FIELD_OF_VIEW)) continue;
@@ -1084,8 +1098,8 @@ export class AiDirector {
     const flashed = this.now - (this.firedAt.get(o.id) ?? -Infinity) < STEALTH.flash;
     const seated = this.cars.some((c) => c.seats.includes(o.id));
     let look: Look = {
-      range: visibility(lightAt(this.map, chestOf(o)), o.stance, o.speed, flashed),
-      hidden: !seated && isHidden(this.map, o, o.stance, o.speed, flashed),
+      range: standsOut(this.map, chestOf(o), { ...o, flashed }),
+      hidden: !seated && isHidden(this.map, o, o.stance, o.speed, flashed || (o.torch && this.dark)),
     };
     // AI squad mates never give away the player they are sneaking with.
     const leader = viewer.zone && !o.human && this.isQuiet(o, NO_ORDER) ? this.leaderOf(o, 0) : undefined;
