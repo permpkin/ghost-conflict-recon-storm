@@ -683,11 +683,14 @@ export function createArms(kit: Kit): Rig {
 // -- Weapons ------------------------------------------------------------------
 
 const steel = new THREE.MeshLambertMaterial({ color: 0x25272a });
+const blackened = new THREE.MeshLambertMaterial({ color: 0x17181a });
 const furniture = new THREE.MeshLambertMaterial({ color: 0x4d4634 });
 const wood = new THREE.MeshLambertMaterial({ color: 0x6b3d1e });
 
 export interface GunModel {
   model: THREE.Group;
+  /** Screwed to the end of the barrel, and hidden while there is none. */
+  silencer: THREE.Mesh;
   /** Distances along the barrel from the grip: its end, the support hand and the magazine. */
   muzzle: number;
   fore: number;
@@ -730,8 +733,32 @@ const SIDEARMS: Record<SecondaryId, { slide: number; magazine: number }> = {
   machinepistol: { slide: 0.24, magazine: 0.12 },
 };
 
+/** Length and thickness, by whether it is for a sidearm. */
+const SILENCER_SIZE = { short: [0.14, 0.017], long: [0.19, 0.021] } as const;
+
+/** Screw a silencer on or off, which moves the end of the barrel. */
+export function fitSilencer(gun: GunModel, on: boolean): void {
+  if (gun.silencer.visible === on) return;
+  gun.silencer.visible = on;
+  gun.muzzle += (gun.silencer.geometry as THREE.CylinderGeometry).parameters.height * (on ? -1 : 1);
+}
+
 /** Weapon model with its origin at the trigger grip and barrel along -Z. */
-export function createWeapon(gun: GunId, hostile: boolean): GunModel {
+export function createWeapon(gun: GunId, hostile: boolean, silenced: boolean): GunModel {
+  const bare = createGun(gun, hostile);
+  const [length, radius] = SILENCER_SIZE[isSidearm(gun) ? "short" : "long"];
+  const silencer = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 10), blackened);
+  silencer.rotation.x = Math.PI / 2;
+  silencer.position.set(0, bare.rise, bare.muzzle - length / 2);
+  silencer.castShadow = true;
+  silencer.visible = false;
+  bare.model.add(silencer);
+  const made = { ...bare, silencer };
+  fitSilencer(made, silenced);
+  return made;
+}
+
+function createGun(gun: GunId, hostile: boolean): Omit<GunModel, "silencer"> {
   const sidearm = isSidearm(gun);
   const original = originalWeapon((hostile && ENEMY_GUN_MODELS[gun]) || GUN_MODELS[gun]);
   if (original) {

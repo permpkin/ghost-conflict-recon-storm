@@ -1,5 +1,6 @@
 import type { Order, PlayerInfo, RosterEntry, SoldierRow } from "../shared/protocol";
-import { FIRE_MODES, gunIn, type Guns, type Role } from "../shared/loadout";
+import { FIRE_MODES, gunIn, type Outfit, type Role } from "../shared/loadout";
+import { isSilenced } from "../shared/silencer";
 import { type Body, fireMode, Life, type LifeId, MAX_HP } from "../shared/soldier";
 import { find, make } from "./dom";
 import { bySquad } from "./squads";
@@ -126,7 +127,7 @@ export class Hud {
   }
 
   updateWeapon(
-    guns: Guns | null,
+    guns: Outfit | null,
     body: Body | null,
     fov: number,
     aim: { x: number; y: number } | null,
@@ -155,7 +156,7 @@ export class Hud {
     }
     const gun = gunIn(guns, body.slot);
     const mode = fireMode(gun, body.buttons);
-    setText(this.weaponName, gun.name);
+    setText(this.weaponName, isSilenced(guns) ? `${gun.name}, silenced` : gun.name);
     setText(this.mode, mode ? `H: ${FIRE_MODES[mode]}` : "");
     setText(this.stowed, `X: ${gunIn(guns, body.slot === 0 ? 1 : 0).name}`);
     setText(this.ammo, body.reloading > 0 ? "Reloading" : `${body.ammo} / ${body.reserve}`);

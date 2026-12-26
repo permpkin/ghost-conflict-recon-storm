@@ -4,6 +4,7 @@ import { gunIn, type Slot } from "../shared/loadout";
 import { type GameMap, raycastWorld } from "../shared/map";
 import { aimDirection, clamp, damp } from "../shared/math";
 import type { RosterEntry } from "../shared/protocol";
+import { isSilenced } from "../shared/silencer";
 import { type Body, Button, GRENADE_POCKETS, has, isSprinting, sideOf } from "../shared/soldier";
 import { carriedGrenades } from "./grenades";
 import { ARM, createArms, createPose, createWeapon, type GunModel, kitOf, type Rig } from "./rig";
@@ -91,7 +92,7 @@ export class FirstPerson {
     this.dispose();
     const { primary, secondary } = info.outfit;
     const rig = createArms(kitOf(info, this.map.biome, versus));
-    const guns = [createWeapon(primary, false), createWeapon(secondary, false)] as const;
+    const guns = [createWeapon(primary, false, isSilenced(info.outfit)), createWeapon(secondary, false, isSilenced(info.outfit))] as const;
     for (const { model } of guns) model.traverse((o) => (o.castShadow = false));
     this.group.add(rig.mesh, ...guns.map((g) => g.model));
     this.worn = { info, rig, guns };

@@ -42,6 +42,10 @@ interface Links {
   /** The server gets to know what we look at. */
   look(at: { x: number; z: number }): void;
   openMap(): void;
+  /** Mark the enemy under the pointer: a short press steps through, a long one has them killed on command. */
+  markKey(state: "down" | "up" | "cancel"): void;
+  goCode(): void;
+  silencers(): void;
   /** Go back to the ground, as this soldier if there is one. */
   leave(as: number | null): void;
   /** Something else has the keyboard. */
@@ -102,6 +106,10 @@ export class Commander {
     { key: "Space", shown: "Space", label: "Look at those picked", run: () => this.centre() },
     { key: "KeyH", shown: "H", label: "Stop and hold", run: () => this.hold() },
     { key: "KeyB", shown: "B", label: "Watch toward the pointer", run: () => this.watch() },
+    { key: "KeyN", shown: "N", label: "Mark: spotted, watch, off", run: () => this.links.markKey("down") },
+    { key: "", shown: "Hold N", label: "Kill on command", run: () => this.say("Point at an enemy and hold N") },
+    { key: "KeyJ", shown: "J", label: "Go code: kill them now", run: () => this.links.goCode() },
+    { key: "KeyK", shown: "K", label: "Silencers on or off", run: () => this.links.silencers() },
     { key: "BracketLeft", shown: "[", label: "Cut roofs away", run: () => this.cutBy(-1) },
     { key: "BracketRight", shown: "]", label: "Bring roofs back", run: () => this.cutBy(1) },
     { key: "KeyM", shown: "M", label: "Planning map", run: () => this.links.openMap() },
@@ -138,7 +146,10 @@ export class Commander {
       if (card) this.pick([Number(card.dataset.id)], e.shiftKey);
       else if (column) this.pick(underKey(this.links.squad(), Number(column.dataset.squad) + 1), e.shiftKey);
     });
-    addEventListener("keyup", (e) => this.keys.delete(e.code));
+    addEventListener("keyup", (e) => {
+      this.keys.delete(e.code);
+      if (this.open && e.code === "KeyN") this.links.markKey("up");
+    });
     addEventListener("blur", () => this.letGo());
   }
 
@@ -182,6 +193,7 @@ export class Commander {
 
   /** Release everything held, because something else takes the mouse and keyboard. */
   letGo(): void {
+    this.links.markKey("cancel");
     this.keys.clear();
     this.drop();
   }
@@ -244,6 +256,11 @@ export class Commander {
   }
 
   // -- Pointing --------------------------------------------------------------------
+
+  /** Where the pointer points, or null when it isn't over the ground. */
+  get pointing(): Sight | null {
+    return this.pointer && !this.paused ? this.sight(this.pointer) : null;
+  }
 
   /** The line from the camera through the pointer, starting below whatever is cut away. */
   private sight(e: { clientX: number; clientY: number }): Sight {
@@ -416,7 +433,7 @@ export class Commander {
     }
   }
 
-  private say(message: string): void {
+  say(message: string): void {
     this.notice = { text: message, until: performance.now() + NOTICE_MS };
   }
 

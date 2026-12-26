@@ -241,6 +241,23 @@ export type AlertRow = [number, number, number, number, 0 | 1 | 2, number | null
 /** Checking out a noise, looking for a player they lost or were told about, or looking right at one. */
 export const MOODS = ["curious", "hunting", "watching"] as const;
 
+/**
+ * `spotted` is only for a while. `monitor` keeps an eye on them, and teammates leave them alone. `kill` has teammates aim at
+ * them and wait for the go code.
+ */
+export const TARGET_KINDS = ["spotted", "monitor", "kill"] as const;
+export type TargetKind = (typeof TARGET_KINDS)[number];
+/**
+ * An enemy a squad has marked: [enemy, index into TARGET_KINDS, side that marked them, its squad or -1 for all of them,
+ * player who did or 0, soldier who did or null, x, y, z where last seen, seconds since then, 1 after the go code,
+ * AI soldiers who are to kill them].
+ */
+export type TargetRow = [number, number, Team, number, number, number | null, number, number, number, number, 0 | 1, number[]];
+
+/** Whether a mark is for the people of this squad. */
+export const isTargetOf = ([, , team, squad]: TargetRow, of: { team: Team; squad?: number }): boolean =>
+  team === of.team && of.squad !== undefined && (squad < 0 || squad === of.squad);
+
 /** What an enemy is busy with: [soldier, index into JOBS, stage, x, z, y on levels or null, what or who it is about or null]. */
 export type JobRow = [number, number, 0 | 1, number, number, number | null, number | null];
 /** A box enemies carry about: [id, x, y, z, soldier carrying it or null] */
@@ -278,8 +295,11 @@ export interface Mark {
 }
 
 export type GameEvent =
-  /** `mounted` marks a shot from a gun somebody set up, not from their own weapon. */
-  | { k: "shot"; id: number; from: [number, number, number]; to: [number, number, number]; hit: string; mounted?: true }
+  /**
+   * `mounted` marks a shot from a gun somebody set up, not from their own weapon. `quiet` is how far a silenced one can be heard,
+   * in metres.
+   */
+  | { k: "shot"; id: number; from: [number, number, number]; to: [number, number, number]; hit: string; mounted?: true; quiet?: number }
   /** A mortar shell left the barrel. Clients fly it themselves. */
   | { k: "launch"; id: number; from: Vec3; v: Vec3 }
   /** `kit` is an index into KIT_KINDS. */
@@ -350,6 +370,8 @@ export interface Snapshot {
   orders: OrderRow[];
   heard: HeardRow[];
   marks: Mark[];
+  /** Enemies marked by our own squad, and by any side whose AI we run. */
+  targets: TargetRow[];
 }
 
 /** Rows that are due for this player, and other fields only when they changed. `Timeline` puts them back together. */
@@ -401,7 +423,11 @@ export type OrderMessage =
   /** Send one AI teammate from place to place. */
   | { t: "path"; to: number; stops: Vec3[] }
   /** Which way soldiers sent somewhere should watch from there: toward this point. */
-  | { t: "face"; x: number; z: number; to: number | null };
+  | { t: "face"; x: number; z: number; to: number | null }
+  /** Mark an enemy, or unmark them with null. Of the teammates in `among`, or of all with null, one is told to kill them. */
+  | { t: "target"; on: number; as: TargetKind | null; among: number[] | null }
+  /** The go code, for everyone this player gave a target. */
+  | { t: "go" };
 
 /** Orders sent at once: somewhere to go and which way to face, for everyone a commander can have. */
 export const MAX_ORDERS = MOST_COMMANDED * SQUAD_SIZE * 2;
@@ -528,6 +554,15 @@ function parseOrder(m: unknown): OrderMessage | null {
     }
     case "face":
       return isPosition(m.x) && isPosition(m.z) && isRecipient(m.to) ? { t: "face", x: m.x, z: m.z, to: m.to } : null;
+    case "target": {
+      const kind = TARGET_KINDS.find((k) => k === m.as) ?? null;
+      if (!isId(m.on) || (m.as !== null && kind === null)) return null;
+      const { among } = m;
+      if (among !== null && !(Array.isArray(among) && among.length <= MOST_COMMANDED * SQUAD_SIZE && among.every(isId))) return null;
+      return { t: "target", on: m.on, as: kind, among };
+    }
+    case "go":
+      return { t: "go" };
     default:
       return null;
   }
@@ -569,6 +604,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case "mark":
     case "path":
     case "face":
+    case "target":
+    case "go":
       return parseOrder(m);
     case "team":
       return m.team === 0 || m.team === 1 ? { t: "team", team: m.team } : null;

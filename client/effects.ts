@@ -76,17 +76,22 @@ export class Effects {
     this.soft = new THREE.CanvasTexture(c);
   }
 
-  shot(from: THREE.Vector3, to: THREE.Vector3, hit: string, surface: Surface | null = null): void {
+  /** A silenced shot shows neither a tracer nor a flash. */
+  shot(from: THREE.Vector3, to: THREE.Vector3, hit: string, surface: Surface | null = null, silenced = false): void {
+    if (!silenced) this.flare(from, to);
+    if (hit === "none") return;
+    const color = hit === "flesh" ? 0x7c1f16 : hit === "metal" || hit === "roof" ? 0xffd9a0 : surface ? DUST[surface] : 0xb99a70;
+    const count = hit === "flesh" ? 3 : 4;
+    for (let i = 0; i < count; i++) this.puff(to, color, 0.12 + Math.random() * 0.14, 0.4 + Math.random() * 0.3, 1.5);
+  }
+
+  private flare(from: THREE.Vector3, to: THREE.Vector3): void {
     const mesh = new THREE.Mesh(this.beam, this.tracerMaterial);
     mesh.lookAt(from.clone().sub(to).add(mesh.position));
     this.scene.add(mesh);
     this.tracers.push({ mesh, from: from.clone(), to: to.clone(), at: 0 });
     this.puff(from, 0xffd27a, 0.34, 0.05, 0, true);
     this.lightUp(from, to);
-    if (hit === "none") return;
-    const color = hit === "flesh" ? 0x7c1f16 : hit === "metal" || hit === "roof" ? 0xffd9a0 : surface ? DUST[surface] : 0xb99a70;
-    const count = hit === "flesh" ? 3 : 4;
-    for (let i = 0; i < count; i++) this.puff(to, color, 0.12 + Math.random() * 0.14, 0.4 + Math.random() * 0.3, 1.5);
   }
 
   /** Dust thrown up by a wheel. */

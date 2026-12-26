@@ -53,6 +53,8 @@ import {
   ROUND_SECONDS,
   ROUNDS_TO_WIN,
   type Tally,
+  type TargetKind,
+  type TargetRow,
   mostSquads,
   SQUAD_SIZE,
   type Phase,
@@ -67,6 +69,7 @@ import {
 } from "./protocol";
 import { type Break, Scenery } from "./scenery";
 import { Sightings } from "./sight";
+import { isSilenced, SILENCER, silencedReach } from "./silencer";
 import { footNoise, isHidden, STEALTH } from "./stealth";
 import {
   applyKick,
@@ -100,6 +103,7 @@ import {
 } from "./soldier";
 import { solidsAround } from "./solids";
 import { isDark } from "./sun";
+import { type Party, TARGET, Targets } from "./targets";
 import { type Temper, temperOf } from "./temper";
 import { dutyOf, type Pose, seatPoint, toWorld, type VehicleState } from "./vehicle";
 import { type Entries, findEntries, mostAlive, WAVE_VEHICLES, WaveDirector, waveStart } from "./waves";
@@ -204,8 +208,9 @@ export interface Soldier {
   held: { x: number; z: number; tick: number };
   aiInput: Input | null;
   aiInputTick: number;
-  /** Tick of the last shot, which gives a hiding soldier away. */
+  /** Tick of the last shot, and of the last one with a flash, which gives a hiding soldier away. */
   firedAt: number;
+  flashedAt: number;
   /** Where they were when last listened for. Someone whose connection stalls stands still but keeps their velocity. */
   trod: { x: number; z: number };
 }
@@ -273,6 +278,7 @@ export class World {
   private chores: Chores | null = null;
   private vigil: Vigil | null = null;
   holds!: Holds<Soldier>;
+  private targets!: Targets;
   private waves: WaveDirector | null = null;
   /** Worked out once, because the ways in don't depend on the round. */
   private readonly entries: Entries | null;
@@ -464,7 +470,14 @@ export class World {
       const outfit = p.outfits[s.role];
       if (sameOutfit(s.outfit, outfit)) continue;
       if (!resting && (s.life !== Life.Active || s.hp < MAX_HP || s.firedAt > -Infinity)) {
-        done = false;
+        // Silencers go on and off at any time, which takes a moment.
+        const { silencer } = outfit;
+        if (s.outfit.silencer !== silencer) {
+          s.outfit = { ...s.outfit, silencer };
+          s.body.swap = Math.max(s.body.swap, SILENCER.fit);
+          this.recruits.add(s.id);
+        }
+        if (!sameOutfit(s.outfit, outfit)) done = false;
         continue;
       }
       s.outfit = outfit;
@@ -694,6 +707,7 @@ export class World {
       if (sees === null) continue;
       if (unsure) this.awareness.glimpsed(s, this.soldiers[sees]);
       else this.awareness.saw(s, this.soldiers[sees]);
+      if (s.squad !== undefined && this.isKnown(s.team, sees)) this.targets.called(s, this.partyOf(s.team, s.squad), this.soldiers[sees]);
     }
   }
 
@@ -928,6 +942,38 @@ export class World {
     }
   }
 
+  /** Marks are for one squad, or in single player for all of them. */
+  private partyOf(team: Team, squad: number): Party {
+    return { team, squad: this.size === ALONE ? -1 : squad };
+  }
+
+  /** Whether a side may know where this enemy is. Only versus keeps that from anyone. */
+  private isKnown(team: Team, id: number): boolean {
+    return this.mode !== "versus" || this.sightings.sees(team, id, this.tick);
+  }
+
+  /**
+   * Mark an enemy for the squad, or unmark them with null. To have them killed, whoever has the fewest targets so far gets
+   * them, and of those the nearest. With everyone busy that means one after another. Without anyone they are the player's own.
+   */
+  markTarget(playerId: number, on: number, kind: TargetKind | null, among: readonly number[] | null = null): void {
+    const p = this.players.get(playerId);
+    const enemy = this.soldiers[on];
+    if (!p || !enemy || this.phase !== "playing") return;
+    const party = this.partyOf(p.team, p.squad);
+    if (kind === null) return this.targets.clear(party, on);
+    if (enemy.team === p.team || enemy.life !== Life.Active || !this.isKnown(p.team, on)) return;
+    const { targets } = this;
+    const crew = kind !== "kill" ? [] : this.crewFor(p, null, enemy.body)
+      .filter((s) => (among === null || among.includes(s.id)) && this.isWithinReach(s))
+      .sort((a, b) => targets.load(a.id) - targets.load(b.id));
+    targets.mark(party, enemy, kind, p.id, p.soldier, crew.slice(0, 1).map((s) => s.id));
+  }
+
+  giveGoCode(playerId: number): void {
+    this.targets.go(playerId);
+  }
+
   /** One soldier sneaks up on an enemy. Said again once they have them, it means kill them. */
   private sendToGrab(p: Player, to: number | null, id: number): void {
     const prey = this.soldiers[id];
@@ -1111,7 +1157,7 @@ export class World {
       shoot: (s, view, gun, muzzle) => this.shoot(s, view, { gun, muzzle }),
       explode: (at, by, blast) => this.explode(at, by, blast),
       launched: (s, from) => {
-        s.firedAt = this.tick;
+        s.firedAt = s.flashedAt = this.tick;
         this.awareness.heard(s.team, from, ALERT.hearing);
       },
       random: this.random,
@@ -1120,6 +1166,13 @@ export class World {
     this.holds = new Holds(this.map, {
       killed: (prisoner, by) => this.fall(prisoner, by, "body"),
       freed: (prisoner, from) => this.awareness.saw(prisoner, from),
+    });
+    this.targets = new Targets(this.soldiers, {
+      sees: ({ team, squad }, enemy) => {
+        const near = this.soldiers.filter((s) => s.team === team && s.squad !== undefined && (squad < 0 || s.squad === squad) && distance2d(s.body, enemy.body) < TARGET.range * this.map.sight);
+        return this.sightings.inView(near, enemy);
+      },
+      isHeld: (id) => this.holds.byPrisoner(id) !== undefined,
     });
     this.marks = [];
     this.waves = null;
@@ -1190,6 +1243,7 @@ export class World {
       aiInput: null,
       aiInputTick: 0,
       firedAt: -Infinity,
+      flashedAt: -Infinity,
       trod: { x: 0, z: 0 },
     };
   }
@@ -1440,6 +1494,7 @@ export class World {
     this.burnFuses();
     this.dropDeadOrders();
     this.dropFinishedMarks();
+    this.targets.step(this.tick);
     if (this.phase === "playing") {
       this.stepNoise();
       this.awareness.step(this.tick);
@@ -1456,7 +1511,7 @@ export class World {
 
   private isHiding(s: Soldier): boolean {
     const { body } = s;
-    const flashed = this.tick - s.firedAt < STEALTH.flash * TICK_RATE || (has(body.buttons, Button.Torch) && isDark(this.map));
+    const flashed = this.tick - s.flashedAt < STEALTH.flash * TICK_RATE || (has(body.buttons, Button.Torch) && isDark(this.map));
     return !this.fleet.rideOf(s.id) && isHidden(this.map, body, body.stance, Math.hypot(body.vx, body.vz), flashed);
   }
 
@@ -1593,13 +1648,20 @@ export class World {
     const from = muzzlePosition(s.body);
     const { head } = bodyPoints(prisoner.body);
     const dir = normalize({ x: head.x - from.x, y: head.y - from.y, z: head.z - from.z });
-    this.events.push({ k: "shot", id: s.id, from: tuple(from), to: tuple(head), hit: "flesh" });
     const gun = gunIn(s.outfit, s.body.slot);
+    const quiet = this.quietReach(s);
+    this.events.push({ k: "shot", id: s.id, from: tuple(from), to: tuple(head), hit: "flesh", ...(quiet !== null && { quiet }) });
     applyKick(s.body, s.outfit);
     s.firedAt = this.tick;
-    this.awareness.heard(s.team, from, ALERT.hearing);
+    if (quiet === null) s.flashedAt = this.tick;
+    this.awareness.heard(s.team, from, quiet ?? ALERT.hearing);
     const push = { at: head, dir, force: forceAt(gun.calibre, 0) };
     this.damage(prisoner, Math.max(prisoner.hp, gun.damage * ZONE_DAMAGE.head), "head", s, push, { part: "head", joules: energyAt(gun.calibre, 0) });
+  }
+
+  /** How far shots from the gun in this soldier's hands can be heard, or null without a silencer. */
+  private quietReach({ outfit, body }: Soldier): number | null {
+    return isSilenced(outfit) ? silencedReach(gunIn(outfit, body.slot).calibre) : null;
   }
 
   /** AI with orders for one gun or vehicle uses that and nothing else, however close other things are. */
@@ -1679,6 +1741,7 @@ export class World {
     const hit = this.trace(muzzle, dir, s, targets, vehicles);
     const end = pointAlong(muzzle, dir, hit.t);
     const from = turret ? pointAlong(muzzle, dir, Math.min(turret.reach, hit.t)) : muzzle;
+    const quiet = mounted ? null : this.quietReach(s);
     this.events.push({
       k: "shot",
       id: s.id,
@@ -1686,9 +1749,13 @@ export class World {
       to: [round(end.x, 2), round(end.y, 2), round(end.z, 2)],
       hit: hit.grenade ? "metal" : hit.soldier ? "flesh" : hit.gun ? "metal" : hit.vehicle ? (hit.vehicle.wheel === null ? "metal" : "tyre") : (hit.world?.kind ?? "none"),
       ...(mounted && { mounted: true as const }),
+      ...(quiet !== null && { quiet }),
     });
     s.firedAt = this.tick;
-    this.awareness.heard(s.team, muzzle, ALERT.hearing, end);
+    if (quiet === null) {
+      s.flashedAt = this.tick;
+      this.awareness.heard(s.team, muzzle, ALERT.hearing, end);
+    } else this.awareness.heardSilenced(s.team, muzzle, quiet, end, hit.soldier?.id ?? null);
     this.fleet.pierce(muzzle, dir, hit.t, vehicles);
     const weapon = mounted?.gun ?? gunIn(s.outfit, b.slot);
     // Standing at a window, the muzzle already pokes through it.
@@ -1700,7 +1767,7 @@ export class World {
       this.explode(hit.grenade, s, GRENADE_BLAST);
     } else if (hit.soldier) {
       const { calibre } = weapon;
-      const amount = weapon.damage * damageLeft(calibre, hit.t) * ZONE_DAMAGE[hit.zone];
+      const amount = weapon.damage * (quiet === null ? 1 : SILENCER.damage) * damageLeft(calibre, hit.t) * ZONE_DAMAGE[hit.zone];
       const push = { at: end, dir, force: forceAt(calibre, hit.t) };
       this.damage(hit.soldier, amount, hit.zone, s, push, { part: partHit(hit.zone, hit.aside), joules: energyAt(calibre, hit.t) });
     } else if (hit.gun) {
@@ -2144,6 +2211,13 @@ export class World {
       .map(({ id, by, to, person, x, y, z, yaw, station, order }) => ({
         id, by, to: person === null ? to.filter(waiting) : [person], x, y, z, via: viaOf(order), yaw, station,
       }));
+  }
+
+  /** Marked enemies a player should know about: their squad's, and those of any side whose AI they run. */
+  targetRows(playerId: number): TargetRow[] {
+    const p = this.players.get(playerId);
+    const own = p && this.partyOf(p.team, p.squad);
+    return this.targets.rows(({ team, squad }) => (own?.team === team && own.squad === squad) || this.hosts[team] === playerId);
   }
 
   ownState(playerId: number): OwnState | null {

@@ -15,6 +15,8 @@ const ALARM_TIME = 1.4;
 const CALM_TIME = 2.5;
 /** Losing sight of a player for less than this isn't a new alarm. */
 const ALARM_PAUSE = 3;
+/** Room for the mark of an enemy the squad has marked, in pixels. */
+const ABOVE_MARK = 40;
 
 type Show = "alarm" | "hunting" | "curious" | "calm" | "none";
 const TEXT: Record<Show, [mark: string, label: string]> = {
@@ -57,7 +59,7 @@ export class EnemySigns {
   }
 
   /** `alerts` is null while no round is running. */
-  update(dt: number, camera: THREE.PerspectiveCamera, alerts: readonly AlertRow[] | null, states: readonly SoldierState[], jobs: readonly JobRow[] = []): void {
+  update(dt: number, camera: THREE.PerspectiveCamera, alerts: readonly AlertRow[] | null, states: readonly SoldierState[], jobs: readonly JobRow[] = [], marked: ReadonlySet<number> = new Set()): void {
     if (!alerts) {
       if (this.signs.size > 0) this.reset();
       return;
@@ -77,11 +79,11 @@ export class EnemySigns {
         this.signs.delete(id);
         continue;
       }
-      this.step(dt, camera, sign, row, s.hidden, new THREE.Vector3(s.x, s.y + eyeHeight(s.stance), s.z));
+      this.step(dt, camera, sign, row, s.hidden, new THREE.Vector3(s.x, s.y + eyeHeight(s.stance), s.z), marked.has(id) ? ABOVE_MARK : 0);
     }
   }
 
-  private step(dt: number, camera: THREE.PerspectiveCamera, sign: Sign, row: AlertRow | undefined, hidden: boolean, head: THREE.Vector3): void {
+  private step(dt: number, camera: THREE.PerspectiveCamera, sign: Sign, row: AlertRow | undefined, hidden: boolean, head: THREE.Vector3, raise: number): void {
     const inRange = camera.position.distanceTo(head) < NOTICE_RANGE * this.map.sight;
     sign.seenFor = hidden ? 0 : inRange && hasLineOfSight(this.map, camera.position, head) ? LINGER : sign.seenFor - dt;
     const mood = row && MOODS[row[4]];
@@ -111,7 +113,7 @@ export class EnemySigns {
     sign.root.hidden = sign.seenFor <= 0 || p.z > 1 || Math.abs(p.x) > 1 || Math.abs(p.y) > 1;
     if (sign.root.hidden) return;
     const x = ((p.x + 1) / 2) * innerWidth;
-    const y = Math.max(96, ((1 - p.y) / 2) * innerHeight);
+    const y = Math.max(96, ((1 - p.y) / 2) * innerHeight - raise);
     sign.root.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
     if (left === null) return;
     sign.call.style.setProperty("--done", `${((1 - left / ALERT.callTime) * 100).toFixed(1)}%`);

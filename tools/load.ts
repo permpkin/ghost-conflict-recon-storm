@@ -107,7 +107,7 @@ function think(): void {
     return (own ?? r).with(10, 0) as SoldierRow;
   });
   const { v, g, k } = latest;
-  orders = new Map(brain.ai.think(AI_INTERVAL, first.roster, rows, [], v, g, [0, 1], latest.a, k.guns, [], [], latest.j, latest.w).map(({ id, input }) => [id, input]));
+  orders = new Map(brain.ai.think(AI_INTERVAL, first.roster, rows, [], v, g, [0, 1], latest.a, k.guns, [], [], latest.j, latest.w, latest.targets).map(({ id, input }) => [id, input]));
 }
 
 /** Processor seconds used so far by the local server's runtime, or null when it runs elsewhere. */

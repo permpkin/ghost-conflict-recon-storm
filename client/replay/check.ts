@@ -69,7 +69,7 @@ const ground = list(tuple(int(0, 1e6), num(0, 1000)), 100_000);
 const zone = one("head", "body", "legs");
 
 const EVENTS: Record<string, Check> = {
-  shot: object({ id: soldier, from: triple, to: triple, hit: text(20), mounted: yes }),
+  shot: object({ id: soldier, from: triple, to: triple, hit: text(20), mounted: yes, quiet: maybe(num(0, 1000)) }),
   launch: object({ id: soldier, from: point, v: point }),
   gun: object({ did: one("placed", "wrecked"), kit, at: point }),
   hit: object({ id: soldier, by: soldier, zone, dmg: any, at: triple, dir: triple, force: num(0, 1000) }),
@@ -78,6 +78,7 @@ const EVENTS: Record<string, Check> = {
   throw: object({ id: soldier }),
   shout: object({ id: soldier }),
   radio: object({ id: soldier, sent: one(true, false) }),
+  clear: object({ id: soldier }),
   break: object({ piece: count, cells, fell: cells, push: point, origin: maybe(point) }),
   blast: object({ at: point, radius: num(0, 50), by: soldier }),
   dig: object({ rows: ground }),
@@ -89,9 +90,10 @@ const tagged = (key: string, kinds: Record<string, Check>): Check => (v) => {
 };
 
 const outfit: Check = (v) => {
-  if (!object({ primary: text(40), secondary: text(40), model: text(40), camo: text(40), tone: text(40) })(v)) return false;
-  const { primary, secondary, model, camo, tone } = v as Record<string, string>;
-  return parseOutfit([primary, secondary, model, camo, tone].join()) !== null;
+  if (!object({ primary: text(40), secondary: text(40), model: text(40), camo: text(40), tone: text(40), silencer: maybe(text(40)) })(v)) return false;
+  // Older recordings say nothing about silencers.
+  const { primary, secondary, model, camo, tone, silencer = "off" } = v as Record<string, string>;
+  return parseOutfit([primary, secondary, model, camo, tone, silencer].join()) !== null;
 };
 const recruit = object({
   id: soldier, team, role: one(...SQUAD_ROLES), outfit, name: text(64), squad: maybe(int(0, MOST_SOLDIERS / SQUAD_SIZE)), radio: yes,

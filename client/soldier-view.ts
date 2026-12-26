@@ -7,7 +7,8 @@ import { RISE_TIME } from "../shared/impact";
 import { aimDirection, angleDelta, damp } from "../shared/math";
 import type { KitKind } from "../shared/kits";
 import type { RosterEntry } from "../shared/protocol";
-import { gunIn, type ModelId, type Slot } from "../shared/loadout";
+import { gunIn, type ModelId, type Outfit, type Slot } from "../shared/loadout";
+import { isSilenced } from "../shared/silencer";
 import { Button, has, Life, type LifeId, sideOf, slotOf, Stance, type StanceId } from "../shared/soldier";
 import { Dangle } from "./dangle";
 import type { Gesture } from "./errands";
@@ -18,7 +19,7 @@ import type { PartName } from "./skeleton";
 import { type Mood, Ragdoll, type Wound } from "./ragdoll";
 import { Frame, motions } from "./motion";
 import type { GaitName } from "./motion-list";
-import { ARM, type Back, boneOffset, type BoneName, createPose, createRig, createWeapon, type GunModel, HAND_IN_HAND, HAND_ON_GUN, type Joint, kitOf, LEG, parentBone, type Pose, type Rig, type Skin } from "./rig";
+import { ARM, type Back, boneOffset, type BoneName, createPose, createRig, createWeapon, fitSilencer, type GunModel, HAND_IN_HAND, HAND_ON_GUN, type Joint, kitOf, LEG, parentBone, type Pose, type Rig, type Skin } from "./rig";
 import { StepEase } from "./step-ease";
 import type { Tear, Toll } from "./wounds";
 import { STEERING_WHEEL } from "./vehicle-models";
@@ -196,6 +197,7 @@ export class SoldierView {
   private low = 0;
   private sunk = 0;
   private reloadedFor = 0;
+  private fitted: Outfit["silencer"];
 
   constructor(
     readonly info: RosterEntry,
@@ -204,9 +206,11 @@ export class SoldierView {
     versus: boolean,
   ) {
     const { primary, secondary, model } = info.outfit;
+    this.fitted = info.outfit.silencer;
     const hostile = (this.hostile = info.team === 1 && !versus);
     this.rig = createRig(kitOf(info, map.biome, versus));
-    this.guns = [createWeapon(primary, hostile), createWeapon(secondary, hostile)];
+    const silenced = isSilenced(info.outfit);
+    this.guns = [createWeapon(primary, hostile, silenced), createWeapon(secondary, hostile, silenced)];
     this.back = this.rig.back ?? { z: hostile ? (info.radio ? 0.36 : 0.19) : PACK[model], tilt: 0 };
     this.ragdoll = new Ragdoll(map, physics, hostile ? (info.radio ?? false) : PACK[model] > 0.25);
     this.group.add(this.rig.mesh, ...this.guns.map((g) => g.model));
@@ -217,6 +221,15 @@ export class SoldierView {
       now: new THREE.Vector3(),
     });
     this.feet = { R: foot(), L: foot() };
+  }
+
+  /** Screw silencers on or off, if that is all that changed. Returns whether it was. */
+  refit(next: RosterEntry): boolean {
+    const same = (Object.keys(next.outfit) as (keyof Outfit)[]).every((k) => k === "silencer" || next.outfit[k] === this.info.outfit[k]);
+    if (!same || next.outfit.silencer === this.fitted) return false;
+    this.fitted = next.outfit.silencer;
+    for (const gun of this.guns) fitSilencer(gun, isSilenced(next.outfit));
+    return true;
   }
 
   private get gun(): GunModel {

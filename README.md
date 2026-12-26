@@ -164,6 +164,7 @@ Mission whether the match has commanders (on unless switched off). It works in c
 - **Picking:** click, drag a box, or 1 to 4. Shift adds and Tab picks everyone.
 - **Orders:** right-click sends those picked, or has them man a gun, get in a vehicle or grab someone. Drag with the right
   button to set which way they face. Shift adds a waypoint. H holds, B watches toward the pointer, and M is the planning map.
+  N, J and K mark enemies, give the go code and fit silencers (see "Marking enemies").
 - **View:** WASD or the arrows move, Q and E turn, the wheel zooms, Space goes to those picked. [ and ] take roofs off and
   put them back. Only enemies that somebody on the squad has in view are drawn (`client/spotter.ts`). In versus the server
   also leaves out what the side can't see, and holds the commander's viewpoint within `COMMAND_REACH` of the squad.
@@ -176,7 +177,7 @@ Mission whether the match has commanders (on unless switched off). It works in c
 
 ## Squad gear
 
-"Squad gear" in the menu, and under Esc during a match, sets a main weapon, sidearm, model, camouflage and skin tone for each
+"Squad gear" in the menu, and under Esc during a match, sets a main weapon, sidearm, silencers, model, camouflage and skin tone for each
 of the four soldiers. The browser remembers them.
 
 - **To add a gun, model or camouflage**, add it to its list in `shared/loadout.ts`. The compiler then asks for the rest: a
@@ -505,6 +506,22 @@ server and the player's light and noise meter all use it.
 - **Squad mates** keep low and hold fire while the player they follow is crouched or lying, until shooting starts. They
   also leave the first shot of a round to the player unless an enemy comes within 25 m. While quiet, they never give a
   hiding player away.
+
+- **Silencers:** K, or "Silencers" in Squad gear, fits them to every gun a soldier carries, for you and the AI you lead,
+  also in the middle of a match. `shared/silencer.ts` has the numbers. Enemies hear a silenced shot within 10 m for a pistol, 14 m
+  for a rifle and 31 m for a .50 cal, or where it lands. It shows no flash or tracer and does 10% less damage. Mounted guns
+  can't have one.
+
+### Marking enemies
+
+- **Called out:** AI teammates call "enemy spotted" for whoever they see, which marks that enemy for the squad for 6 seconds.
+- **N** marks the enemy you point at as spotted for 12 seconds, again to watch them, and again to clear the mark. Teammates
+  leave someone you watch alone until a fight starts, and the mark stays where they were last seen.
+- **Holding N** has a teammate kill them on command: the picked one, or whoever is free. They aim
+  and wait. The mark says who has them and whether they have a shot. Without anyone free the target is yours.
+- **J** is the go code: everyone with a target shoots, and those without a clear shot move up for one. Commanders have the same keys, under the pointer.
+- Marks also show on the planning map. `shared/targets.ts` keeps them on the server, `carryOut()` in `shared/ai.ts` is what
+  teammates do with them, and `client/target-marks.ts` has the keys and draws them.
 
 ## Holds and human shields
 

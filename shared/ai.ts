@@ -26,6 +26,9 @@ import {
   type PlayerInfo,
   ORDERS,
   type RosterEntry,
+  isTargetOf,
+  TARGET_KINDS,
+  type TargetRow,
   type SoldierRow,
   type Team,
   type VehicleRow,
@@ -35,7 +38,7 @@ import { joinRoute, type Leg, nextLeg } from "./route";
 import type { Area } from "./scenery";
 import { type Puff, SMOKE, smokeBetween } from "./smoke";
 import { foliageBetween, isHidden, standsOut, STEALTH, underTorch } from "./stealth";
-import { bodyPoints, Button, eyePosition, type Input, Life, moveDirection, rayCapsule, slotOf, Stance, type StanceId } from "./soldier";
+import { bodyPoints, Button, eyeHeight, eyePosition, type Input, Life, moveDirection, rayCapsule, slotOf, Stance, type StanceId } from "./soldier";
 import { dutyOf, isOverturned, outline, type Pose, rayVehicle, roomFor, toWorld, type Turret, VEHICLE_KINDS, vehicleCover, type VehicleKind, VEHICLES } from "./vehicle";
 
 /** The AI thinks ten times a second. The server repeats the last input in between. */
@@ -137,6 +140,9 @@ interface Brain {
   glimpse: number | null;
   /** When the target was last in view. */
   seenAt: number;
+  /** Whom they last had in their sights on command, and when. */
+  contractOn: number | null;
+  laidAt: number;
   spottedAt: number;
   /** Last known enemy position, and when it was known. Placed enemies get theirs from the server. */
   lead: Point | null;
@@ -274,6 +280,16 @@ const CURIOUS = { go: 2, together: 25 };
 const BACKWARD = { every: 23, onEdge: 9, lasts: 1.4 };
 /** They fire at where a shooter they can't see must be for this long. */
 const SUPPRESS = 4;
+/** A shot counts as felt, rather than heard, this close to where it lands. */
+const STRUCK = 1;
+/** Told to kill someone, they aim at the head of a target this close who stands still, and at the chest otherwise. */
+const HEADSHOT_RANGE = 28;
+/** Share of the usual wobble that is left when they have had time to aim. */
+const STEADY = 0.2;
+/** Seconds they keep aiming on command after losing their shot. */
+const PATIENCE = 1.5;
+/** How far a teammate with a target lets the leader walk ahead before catching up. */
+const TETHER = 14;
 const FORMATION: readonly Point[] = [
   { x: -2.6, z: 2.4 },
   { x: 2.6, z: 2.8 },
@@ -314,6 +330,10 @@ export class AiDirector {
   private now = 0;
   /** Enemies a teammate is creeping up on, whom nobody should shoot. */
   private prey = new Set<number>();
+  /** Marked enemies nobody should shoot before the go code, or for as long as they are only watched. */
+  private spared = new Map<number, TargetRow[]>();
+  /** Who each soldier is to kill, and whether the go code was given. */
+  private contracts = new Map<number, { on: number; go: boolean }>();
   private plansLeft = 0;
   private commanders: readonly Pick<PlayerInfo, "team" | "leads">[] = [];
   private carCovers: CoverSolid[] | null = null;
@@ -365,12 +385,18 @@ export class AiDirector {
       const impact = e.k === "shot" ? { x: e.to[0], z: e.to[2] } : from;
       const shooter = this.units[e.id];
       const team = shooter?.team;
-      this.firedAt.set(e.id, this.now);
-      if (shooter?.human) this.foughtAt[shooter.team] = this.now;
-      const near = this.units.some((u) => u.team !== team && (distance2d(u, from) < HEARING || distance2d(u, impact) < 7));
+      // A silenced shot has no flash, is only heard close by, and doesn't start a fight unless it is noticed.
+      const quiet = e.k === "shot" ? e.quiet : undefined;
+      const hearing = quiet ?? HEARING;
+      const beside = quiet === undefined ? 7 : STRUCK;
+      if (quiet === undefined) {
+        this.firedAt.set(e.id, this.now);
+        if (shooter?.human) this.foughtAt[shooter.team] = this.now;
+      }
+      const near = this.units.some((u) => u.team !== team && (distance2d(u, from) < hearing || distance2d(u, impact) < beside));
       if (shooter && near) this.foughtAt[shooter.team === 0 ? 1 : 0] = this.now;
       const shotAt = this.units.filter(
-        (u) => u.team !== team && ((distance2d(u, from) < NEARBY && passes(from, impact, u) < NEAR_MISS) || (isPlaced(u) && distance2d(u, impact) <= ALERT.nearMiss)),
+        (u) => u.team !== team && ((distance2d(u, from) < Math.min(NEARBY, hearing) && passes(from, impact, u) < NEAR_MISS) || (isPlaced(u) && distance2d(u, impact) <= (quiet === undefined ? ALERT.nearMiss : STRUCK))),
       );
       for (const u of shotAt) {
         const brain = this.brains.get(u.id);
@@ -380,7 +406,7 @@ export class AiDirector {
         const brain = this.brains.get(u.id);
         if (!brain || u.zone || u.team === team) continue;
         const range = distance2d(u, from);
-        if (range > HEARING && distance2d(u, impact) > 7) continue;
+        if (range > hearing && distance2d(u, impact) > beside) continue;
         const blur = range * 0.15;
         this.setLead(brain, {
           x: from.x + (this.random() - 0.5) * blur,
@@ -405,8 +431,10 @@ export class AiDirector {
     smoke: readonly Puff[] = [],
     jobs: readonly JobRow[] = [],
     edgy: readonly number[] = [],
+    targets: readonly TargetRow[] = [],
   ): AiInput[] {
     this.edgy = new Set(edgy);
+    this.takeTargets(targets);
     this.smoke = smoke;
     this.jobs = new Map(jobs.map(([id, kind, stage, x, z, y, other]) => [id, { kind: JOBS[kind], stage, x, y: y ?? undefined, z, other }]));
     this.commanders = players;
@@ -489,6 +517,29 @@ export class AiDirector {
     return null;
   }
 
+  private takeTargets(rows: readonly TargetRow[]): void {
+    this.spared = new Map();
+    this.contracts = new Map();
+    for (const row of rows) {
+      const [on, kind, , , , , , , , , go, to] = row;
+      if (TARGET_KINDS[kind] === "spotted") continue;
+      if (!go) this.spared.set(on, [...(this.spared.get(on) ?? []), row]);
+      if (TARGET_KINDS[kind] !== "kill") continue;
+      // One after another, but those with the go code first.
+      for (const id of to) if (!this.contracts.has(id) || (go && !this.contracts.get(id)!.go)) this.contracts.set(id, { on, go: go === 1 });
+    }
+  }
+
+  /** Whether a side is in the middle of a fight. */
+  private isFighting(team: Team): boolean {
+    return this.now - this.foughtAt[team] < CALM_DOWN;
+  }
+
+  /** Whether this soldier's squad has marked an enemy whom they are to leave alone for now. A fight ends that. */
+  private spares(u: Unit, o: Unit): boolean {
+    return this.spared.size > 0 && !this.isFighting(u.team) && (this.spared.get(o.id)?.some((row) => isTargetOf(row, u)) ?? false);
+  }
+
   /** Some guards patrol the dark with a torch, and all of them search with one. Squad mates do as their leader does. */
   private wantsTorch(u: Unit, b: Brain): boolean {
     if (!this.dark) return false;
@@ -528,6 +579,8 @@ export class AiDirector {
         suspect: null,
         glimpse: null,
         seenAt: -Infinity,
+        contractOn: null,
+        laidAt: 0,
         spottedAt: 0,
         lead: null,
         leadAt: -Infinity,
@@ -634,6 +687,9 @@ export class AiDirector {
       b.throwing = null;
       return input(STILL, yaw, pitch, Stance.Stand, 0);
     }
+    const contract = this.contracts.get(u.id);
+    const act = contract && this.carryOut(u, b, contract, skill, order);
+    if (act) return act;
     const prey = order.kind === "grab" ? this.units[order.on!] : undefined;
     if (prey?.seen && prey.life === Life.Active) return this.stalk(u, b, prey);
     const lift = order.kind === "ride" ? this.cars.find((c) => c.id === order.on && c.usable) : order.kind === "follow" ? this.findLift(u) : null;
@@ -719,6 +775,66 @@ export class AiDirector {
       return input(rolling ? { mx: 0, mz: 1 } : STILL, headingTo(u, cover), 0, Stance.Crouch, 0);
     }
     return this.advance(u, b, cover, { sprint: true });
+  }
+
+  // -- Marked targets ----------------------------------------------------------
+
+  /**
+   * Aim at the enemy this soldier is to kill, and shoot once the go code came. Until then they keep to their orders when those
+   * take them elsewhere, or when nothing can be hit from here. After it they go and find a clear shot. Null leaves them to it.
+   */
+  private carryOut(u: Unit, b: Brain, { on, go }: { on: number; go: boolean }, skill: Skill, order: Command): Input | null {
+    const enemy = this.units[on];
+    if (!enemy?.seen || enemy.life !== Life.Active || enemy.held) return null;
+    const fighting = this.isFighting(u.team);
+    if (!go && (fighting || this.isWantedElsewhere(u, b, order))) return null;
+    const shot = this.clearShot(u, enemy, skill);
+    if (!shot) {
+      // Someone who walks behind a bush comes out again, so don't lower the gun at once.
+      if (b.contractOn === on && this.now - b.laidAt < PATIENCE) {
+        const { yaw, pitch } = aimAngles({ x: u.x, y: u.y + eyeHeight(u.stance) - 0.12, z: u.z }, chestOf(enemy));
+        return input(STILL, yaw, pitch, u.stance, Button.Aim);
+      }
+      if (!go || fighting) return null;
+      this.dropCover(b);
+      return this.advance(u, b, enemy, { stance: this.isQuiet(u, order) ? Stance.Crouch : Stance.Stand });
+    }
+    this.dropCover(b);
+    b.path = [];
+    b.goal = null;
+    if (b.target !== on) b.spottedAt = this.now;
+    b.target = b.lastTarget = b.contractOn = on;
+    b.seenAt = b.laidAt = this.now;
+    this.setLead(b, { x: enemy.x, z: enemy.z });
+    const aim = aimAngles(shot.from, shot.at);
+    const wobble = skill.error * STEADY;
+    const yaw = aim.yaw + Math.sin(this.now * 2.3 + b.wobble) * wobble;
+    const pitch = aim.pitch + Math.sin(this.now * 3.1 + b.wobble * 2) * wobble;
+    this.pace(u, b, distance2d(u, enemy));
+    const laid = Math.abs(angleDelta(u.yaw, yaw)) < 0.02 && Math.abs(u.pitch - pitch) < 0.02 && u.stance === shot.stance;
+    const fire = go && laid && !u.reloading && this.now < b.burstUntil;
+    return input(STILL, yaw, pitch, shot.stance, Button.Aim | (fire ? Button.Fire : 0));
+  }
+
+  /** On the way somewhere, or falling behind. */
+  private isWantedElsewhere(u: Unit, b: Brain, order: Command): boolean {
+    if (order.kind === "go") return order.later.length > 0 || distance2d(u, this.stationOf(u, b, order)) > 2;
+    if (order.kind !== "follow") return order.kind !== "hold";
+    const leader = this.leaderOf(u, order.by);
+    return leader !== undefined && distance2d(u, leader) > TETHER;
+  }
+
+  /** How to stand, and where to aim, to hit an enemy from right here. */
+  private clearShot(u: Unit, enemy: Unit, skill: Skill): { stance: StanceId; from: Vec3; at: Vec3 } | null {
+    if (distance2d(u, enemy) > skill.sight * this.map.sight * 1.4) return null;
+    const still = enemy.speed < 0.3 && distance2d(u, enemy) < HEADSHOT_RANGE;
+    for (const stance of new Set([u.stance, Stance.Crouch, Stance.Stand])) {
+      const from = { x: u.x, y: u.y + eyeHeight(stance) - 0.12, z: u.z };
+      for (const at of still ? [headOf(enemy), chestOf(enemy)] : [chestOf(enemy)]) {
+        if (this.sees(u, enemy, from, at) && smokeBetween(this.smoke, from, at) < SMOKE.opaque && !this.wouldHitHeld(u, from, enemy)) return { stance, from, at };
+      }
+    }
+    return null;
   }
 
   // -- Holds -----------------------------------------------------------------
@@ -1009,7 +1125,7 @@ export class AiDirector {
       );
     let best: Unit | null = null;
     for (const o of this.units) {
-      if (o.team === u.team || o.life !== Life.Active || !o.seen || o.held || this.prey.has(o.id)) continue;
+      if (o.team === u.team || o.life !== Life.Active || !o.seen || o.held || this.prey.has(o.id) || this.spares(u, o)) continue;
       if (best && distance2d(p, best) <= distance2d(p, o)) continue;
       if (this.covers(p, o, u.team) && inView(o)) best = o;
     }
@@ -1096,6 +1212,7 @@ export class AiDirector {
     const heed = ((doing && NOTICE[doing]) ?? 1) * (this.edgy.has(u.id) ? ON_EDGE : 1);
     for (const o of this.units) {
       if (o.team === u.team || o.life !== Life.Active || !o.seen || o.held || this.prey.has(o.id)) continue;
+      if (this.spares(u, o)) continue;
       const d = distance2d(u, o);
       const known = b.target === o.id || (b.lastTarget === o.id && this.now - b.seenAt < RECOGNISE);
       // Only squads can hide. Placed enemies have no reason to.
@@ -1174,7 +1291,7 @@ export class AiDirector {
 
   /** Whether this squad member should keep low and hold fire: their leader is crouched or lying, and nobody is shooting. */
   private isQuiet(u: Unit, order: Command): boolean {
-    if (u.zone || this.now - this.foughtAt[u.team] < CALM_DOWN) return false;
+    if (u.zone || this.isFighting(u.team)) return false;
     const leader = this.leaderOf(u, order.by);
     return leader?.life === Life.Active && leader.stance !== Stance.Stand && !this.cars.some((c) => c.seats.includes(leader.id));
   }

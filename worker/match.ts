@@ -225,6 +225,8 @@ export class Match extends DurableObject<Env> {
       case "mark":
       case "path":
       case "face":
+      case "target":
+      case "go":
         obey(this.world, c.id, m);
         break;
       case "team":
@@ -425,6 +427,7 @@ export class Match extends DurableObject<Env> {
         car: world.carState(c.id),
         orders: world.orderRows(c.id),
         marks: world.marksFor(c.id),
+        targets: world.targetRows(c.id),
         heard: world.heardBy(c.id),
       });
       for (const [key, value] of [...shared, ["k", arms.get(view)!] as const, ...personal]) {
@@ -485,6 +488,10 @@ function obey(world: World, by: number, m: OrderMessage): void {
       return world.setPath(by, m.to, m.stops);
     case "face":
       return world.setFacing(by, m, m.to);
+    case "target":
+      return world.markTarget(by, m.on, m.as, m.among);
+    case "go":
+      return world.giveGoCode(by);
   }
 }
 

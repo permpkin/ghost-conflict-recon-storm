@@ -260,6 +260,10 @@ export type CamoId = keyof typeof CAMOS;
 export const TONES = { light: "Light", tan: "Tan", brown: "Brown", dark: "Dark" } as const;
 export type ToneId = keyof typeof TONES;
 
+/** On both guns. */
+export const SILENCERS = { off: "None", on: "Fitted" } as const;
+export type SilencerId = keyof typeof SILENCERS;
+
 export interface Guns {
   primary: PrimaryId;
   secondary: SecondaryId;
@@ -269,6 +273,7 @@ export interface Outfit extends Guns {
   model: ModelId;
   camo: CamoId;
   tone: ToneId;
+  silencer: SilencerId;
 }
 
 /** One for each role. */
@@ -276,10 +281,10 @@ export type Outfits = Record<Role, Outfit>;
 
 /** What everyone carries and wears until a player picks something else, enemies included. */
 export const STANDARD: Outfits = {
-  assault: { primary: "rifle", secondary: "pistol", model: "rifleman", camo: "auto", tone: "tan" },
-  gunner: { primary: "machinegun", secondary: "pistol", model: "support", camo: "auto", tone: "tan" },
-  sniper: { primary: "sniper", secondary: "pistol", model: "scout", camo: "auto", tone: "tan" },
-  medic: { primary: "carbine", secondary: "pistol", model: "medic", camo: "auto", tone: "tan" },
+  assault: { primary: "rifle", secondary: "pistol", model: "rifleman", camo: "auto", tone: "tan", silencer: "off" },
+  gunner: { primary: "machinegun", secondary: "pistol", model: "support", camo: "auto", tone: "tan", silencer: "off" },
+  sniper: { primary: "sniper", secondary: "pistol", model: "scout", camo: "auto", tone: "tan", silencer: "off" },
+  medic: { primary: "carbine", secondary: "pistol", model: "medic", camo: "auto", tone: "tan", silencer: "off" },
 };
 
 /** 0 is the main weapon, 1 the sidearm. */
@@ -297,11 +302,11 @@ export function fullLoad(guns: Guns, slot: Slot) {
 /** Longest text worth reading. */
 const MOST_TEXT = 400;
 
-/** Four soldiers in the order of `SQUAD_ROLES`, such as "rifle,pistol,rifleman,auto,tan;…". */
+/** Four soldiers in the order of `SQUAD_ROLES`, such as "rifle,pistol,rifleman,auto,tan,off;…". */
 export const packOutfits = (outfits: Outfits): string =>
   SQUAD_ROLES.map((role) => {
-    const { primary, secondary, model, camo, tone } = outfits[role];
-    return [primary, secondary, model, camo, tone].join();
+    const { primary, secondary, model, camo, tone, silencer } = outfits[role];
+    return [primary, secondary, model, camo, tone, silencer].join();
   }).join(";");
 
 /** Returns null unless every part is one that exists. */
@@ -312,10 +317,11 @@ export function parseOutfits(text: unknown): Outfits | null {
   return Object.fromEntries(SQUAD_ROLES.map((role, i) => [role, soldiers[i]])) as Outfits;
 }
 
+/** What was saved before there were silencers has none. */
 export function parseOutfit(text: string): Outfit | null {
-  const [primary, secondary, model, camo, tone, ...rest] = text.split(",");
-  const known = isIn(PRIMARIES, primary) && isIn(SECONDARIES, secondary) && isIn(MODELS, model) && isIn(CAMOS, camo) && isIn(TONES, tone);
-  return known && rest.length === 0 ? { primary, secondary, model, camo, tone } : null;
+  const [primary, secondary, model, camo, tone, silencer = "off", ...rest] = text.split(",");
+  const known = isIn(PRIMARIES, primary) && isIn(SECONDARIES, secondary) && isIn(MODELS, model) && isIn(CAMOS, camo) && isIn(TONES, tone) && isIn(SILENCERS, silencer);
+  return known && rest.length === 0 ? { primary, secondary, model, camo, tone, silencer } : null;
 }
 
 const isIn = <T extends object>(list: T, key: string | undefined): key is keyof T & string => key !== undefined && Object.hasOwn(list, key);

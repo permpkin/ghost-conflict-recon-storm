@@ -1,6 +1,6 @@
 import type { WebGLRenderer } from "three";
 import { CALIBRES } from "../shared/ballistics";
-import { CAMOS, MODELS, type Outfit, type Outfits, packOutfits, parseOutfits, PRIMARIES, type Role, SECONDARIES, SQUAD_ROLES, STANDARD, TONES, type Weapon } from "../shared/loadout";
+import { CAMOS, MODELS, type Outfit, type Outfits, packOutfits, parseOutfits, PRIMARIES, type Role, SECONDARIES, SILENCERS, type SilencerId, SQUAD_ROLES, STANDARD, TONES, type Weapon } from "../shared/loadout";
 import type { Biome } from "../shared/map";
 import type { Team } from "../shared/protocol";
 import { find, make, makeButton } from "./dom";
@@ -25,6 +25,7 @@ const nameOf = (v: string | Weapon) => (typeof v === "string" ? v : v.name);
 const FIELDS: { field: Field; title: string; options: Record<string, string | Weapon> }[] = [
   { field: "primary", title: "Main weapon", options: PRIMARIES },
   { field: "secondary", title: "Sidearm", options: SECONDARIES },
+  { field: "silencer", title: "Silencers", options: SILENCERS },
   { field: "model", title: "Model", options: MODELS },
   { field: "camo", title: "Camouflage", options: CAMOS },
   { field: "tone", title: "Skin tone", options: TONES },
@@ -99,6 +100,11 @@ export class Gear {
     this.lineup?.dispose();
     this.lineup = null;
     this.links.closed(this.outfits, packOutfits(this.outfits) !== this.before);
+  }
+
+  /** Put silencers on everyone's guns, or take them off. */
+  silence(silencer: SilencerId): void {
+    this.keep(Object.fromEntries(SQUAD_ROLES.map((r) => [r, { ...this.outfits[r], silencer }])) as Outfits);
   }
 
   draw(renderer: WebGLRenderer, dt: number): void {

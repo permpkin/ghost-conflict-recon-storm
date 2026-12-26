@@ -16,9 +16,11 @@ import { MapWindow } from "./map-window";
 import { hasArrived, pathKey, type Plan, type SquadOrders } from "./orders";
 import type { SoldierState } from "./soldier-view";
 import { bySquad, underKey } from "./squads";
+import type { MarkedEnemy } from "./target-marks";
 import type { CarState } from "./vehicle-view";
 
 const ENEMY = "#e2543a";
+const WATCHED = "#e8c530";
 const YOU = "#e8c530";
 const BLOCKED = "#ff5a42";
 const FILL: Partial<Record<BoxKind, string>> = {
@@ -82,6 +84,7 @@ export class Planner {
   private notice = { text: "", until: 0 };
   private states: readonly SoldierState[] = [];
   private spotted: readonly number[] = [];
+  private marked: readonly MarkedEnemy[] = [];
   private listed = "";
   private readonly root = find("plan");
   private readonly canvas = find<HTMLCanvasElement>("plan-map");
@@ -365,7 +368,8 @@ export class Planner {
   // -- Drawing -------------------------------------------------------------------
 
   /** `spotted` are the enemies that somebody on the squad has in view. Vehicles that nobody sees are left out of `cars`. */
-  update(states: readonly SoldierState[], cars: readonly (CarState | undefined)[], spotted: readonly number[]): void {
+  update(states: readonly SoldierState[], cars: readonly (CarState | undefined)[], spotted: readonly number[], marked: readonly MarkedEnemy[]): void {
+    this.marked = marked;
     this.states = states;
     this.spotted = spotted;
     if (!this.open) return;
@@ -459,6 +463,15 @@ export class Planner {
     const run = own === null || !states[own] ? undefined : this.links.paths().wayOf("me")?.points;
     if (run && run.length > 1) this.line([states[own!], ...run.slice(1)], YOU, 1.5);
 
+    for (const { at, kind } of this.marked) {
+      g.globalAlpha = 1;
+      g.beginPath();
+      for (const [x, z] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) g.lineTo(at.x + x * 10 * px, at.z + z * 10 * px);
+      g.closePath();
+      g.strokeStyle = kind === "monitor" ? WATCHED : ENEMY;
+      g.lineWidth = (kind === "kill" ? 2.5 : 1.25) * px;
+      g.stroke();
+    }
     for (const id of this.spotted) {
       const s = states[id];
       if (!s) continue;

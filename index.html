@@ -35,6 +35,8 @@
       <button type="button" id="replay-offer" hidden><kbd>P</kbd> Leave and watch the replay</button>
       <div id="tags"></div>
       <div id="signs"></div>
+      <div id="targets"></div>
+      <div id="go-code" role="status"></div>
       <div id="orders"></div>
       <div id="squad"></div>
       <canvas id="threat" width="132" height="132"></canvas>
@@ -279,6 +281,10 @@
             <dt>F</dt><dd>send teammates where you point: to a spot, onto a mounted gun, into a vehicle or up behind an enemy to grab them. Again on a teammate's prisoner to have them killed. A teammate at the wheel drives there</dd>
             <dt>Hold F</dt><dd>squad follow / hold</dd>
             <dt>B, wheel click</dt><dd>after sending them, watch where you point, or take the next seat (for one chosen teammate)</dd>
+            <dt>N</dt><dd>mark the enemy you point at for your squad: spotted for a moment, again to keep watching them, again to clear. Teammates leave those you watch alone until a fight starts</dd>
+            <dt>Hold N</dt><dd>kill on command: a teammate takes aim at them and waits. Do it for several enemies to have them all shot at once</dd>
+            <dt>J</dt><dd>go code: everyone with a target shoots</dd>
+            <dt>K</dt><dd>silencers on or off, for you and the AI you lead. Shots are heard only close by and show no flash, but do a little less damage</dd>
             <dt>M</dt><dd>planning map: send teammates along several waypoints, and change or remove them</dd>
             <dt>O</dt><dd>command your squad from above, or go back to fighting: as the soldier you picked, if it is one</dd>
             <dt>Wheel</dt><dd>choose who gets orders</dd>

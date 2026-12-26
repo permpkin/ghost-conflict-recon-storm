@@ -48,17 +48,17 @@ export class Sightings {
       // Spread the work over ticks.
       if ((tick + s.id) % CHECK_TICKS !== 0 || s.life !== Life.Active) continue;
       const team: Team = s.team === 0 ? 1 : 0;
-      const targets = targetPoints(s.body);
-      const hidden = this.hidden(s.id);
-      const seen = soldiers.some(
-        (w) =>
-          w.team === team &&
-          w.life !== Life.Dead &&
-          (!hidden || distance2d(w.body, s.body) <= STEALTH.reveal) &&
-          this.watches(w, targets),
-      );
-      if (seen) this.lastSeen[team].set(s.id, tick);
+      if (this.inView(soldiers.filter((w) => w.team === team), s)) this.lastSeen[team].set(s.id, tick);
     }
+  }
+
+  /** Whether any of these soldiers could have this enemy on screen right now. */
+  inView(watchers: readonly Watcher[], s: Watcher): boolean {
+    const targets = targetPoints(s.body);
+    const hidden = this.hidden(s.id);
+    return watchers.some(
+      (w) => w.life !== Life.Dead && (!hidden || distance2d(w.body, s.body) <= STEALTH.reveal) && this.watches(w, targets),
+    );
   }
 
   private watches(w: Watcher, targets: Vec3[]): boolean {

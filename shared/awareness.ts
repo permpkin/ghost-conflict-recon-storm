@@ -3,6 +3,7 @@ import { Grip } from "./hold";
 import { type GameMap, hasLineOfSight } from "./map";
 import { clamp, distance2d, type Vec3 } from "./math";
 import { type AlertRow, type GameEvent, type RosterEntry, round, type Team } from "./protocol";
+import { SILENCER } from "./silencer";
 import { type Body, eyePosition, Life, type LifeId, TICK_RATE } from "./soldier";
 
 /** Everything that decides how hard enemies are to shake off. Distances in metres, times in seconds. */
@@ -120,6 +121,24 @@ export class Awareness {
       if (!impact && range > reach * MUFFLED && !hasLineOfSight(this.map, { ...from, y: from.y + 1 }, eyePosition(s.body))) continue;
       this.learn(s, this.guess(from, (range * ALERT.hearingError) / 2), this.tick, attacked);
       if (attacked) this.startCall(s);
+    }
+  }
+
+  /**
+   * A silenced shot. Few hear where it came from. Whoever is close to where it lands goes to look there, and only the one it
+   * hit, if they live, hunts the shooter.
+   */
+  heardSilenced(team: Team, from: Vec3, reach: number, impact: Place, struck: number | null): void {
+    this.heard(team, from, reach);
+    for (const s of this.soldiers) {
+      if (!canKnow(s) || s.team === team) continue;
+      if (s.id === struck) {
+        this.learn(s, this.guess(from, (distance2d(s.body, from) * SILENCER.error) / 2), this.tick, true);
+        this.startCall(s);
+      } else if (distance2d(s.body, impact) <= SILENCER.thud) {
+        const known = this.alerts.get(s.id);
+        if (!known || this.tick - known.at >= REHEAR_TICKS) this.learn(s, this.guess(impact, 0.5), this.tick, false);
+      }
     }
   }
 

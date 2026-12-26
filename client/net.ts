@@ -25,6 +25,7 @@ import {
   round,
   type ServerMessage,
   type Station,
+  type TargetKind,
   type Team,
   type Visit,
 } from "../shared/protocol";
@@ -241,8 +242,8 @@ export class Connection extends MatchFeed {
     if (!this.ai || !this.latest || this.hosting.length === 0 || this.phase !== "playing") return;
     // A hidden tab's timers slow down. Going quiet lets the server hand the AI to someone else.
     if (document.hidden && this.players.length > 1) return;
-    const { s, orders, v, g, a, j, k, w } = this.latest;
-    const inputs = this.ai.think(AI_INTERVAL, this.roster, s, orders, v, g, this.hosting, a, k.guns, this.players, this.smoke.puffs(this.scenery!.map, this.latest.tick / TICK_RATE), j, w);
+    const { s, orders, v, g, a, j, k, w, targets } = this.latest;
+    const inputs = this.ai.think(AI_INTERVAL, this.roster, s, orders, v, g, this.hosting, a, k.guns, this.players, this.smoke.puffs(this.scenery!.map, this.latest.tick / TICK_RATE), j, w, targets);
     this.send({ t: "ai", i: inputs.map(packAi) });
   }
 
@@ -281,6 +282,15 @@ export class Connection extends MatchFeed {
 
   placeMark(at: { x: number; y: number; z: number }, to: number | null, yaw: number | null, station: Station | null): void {
     this.order({ t: "mark", x: round(at.x, 2), y: round(at.y, 2), z: round(at.z, 2), to, yaw: yaw && round(yaw, 2), station });
+  }
+
+  /** Mark an enemy, or unmark them with null. Teammates in `among`, or anyone with null, can be told to kill them. */
+  markTarget(on: number, as: TargetKind | null, among: number[] | null): void {
+    this.order({ t: "target", on, as, among });
+  }
+
+  giveGoCode(): void {
+    this.order({ t: "go" });
   }
 
   chooseTeam(team: Team): void {

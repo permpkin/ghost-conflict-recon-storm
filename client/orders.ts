@@ -109,6 +109,12 @@ export class SquadOrders {
     return this.links.squad().filter((id) => id !== mine && s[id] && s[id][7] !== Life.Dead);
   }
 
+  /** Those who get the next order, or null for the whole squad. */
+  get audience(): number[] | null {
+    if (this.selection) return [...this.selection];
+    return this.pick === null ? null : [this.pick];
+  }
+
   isPicked(id: number): boolean {
     if (this.selection) return this.selection.has(id);
     return id !== this.links.mine() && (this.pick === null || this.pick === id);

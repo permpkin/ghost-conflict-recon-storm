@@ -97,7 +97,7 @@ class TestClient {
     const mine = s.me?.id;
     // Let the AI steer this client's own soldier too, so the test plays a real fight.
     const rows = s.s.map((r) => (this.fights && r[0] === mine ? (r.with(10, 0) as SoldierRow) : r));
-    const inputs = this.ai.think(0.1, this.roster, rows, s.orders, s.v, s.g, ([0, 1] as const).filter((t) => s.hosts[t] === this.you && !(t === 0 && this.passive)), s.a, s.k.guns, [], [], s.j, s.w);
+    const inputs = this.ai.think(0.1, this.roster, rows, s.orders, s.v, s.g, ([0, 1] as const).filter((t) => s.hosts[t] === this.you && !(t === 0 && this.passive)), s.a, s.k.guns, [], [], s.j, s.w, s.targets);
     const own = inputs.find((i) => i.id === mine);
     if (own) this.own = own.input;
     this.socket.send(
@@ -190,12 +190,12 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
 
   it("shows everyone the guns and looks each player picked, and ignores made-up ones", async () => {
     const room = newRoom();
-    const mine = Array(4).fill("smg,heavypistol,recon,snow,dark").join(";");
+    const mine = Array(4).fill("smg,heavypistol,recon,snow,dark,on").join(";");
     const a = connect(room, "coop", false, "desert", { outfits: mine });
     await wait(500);
     const b = connect(room, "coop", false, "desert", { outfits: mine.replaceAll("smg", "railgun") });
     await wait(700);
-    const outfit = { primary: "smg", secondary: "heavypistol", model: "recon", camo: "snow", tone: "dark" };
+    const outfit = { primary: "smg", secondary: "heavypistol", model: "recon", camo: "snow", tone: "dark", silencer: "on" };
     const theirs = b.latest!.me!.id;
     for (const c of [a, b]) {
       expect(c.roster.filter((r) => r.team === 0 && r.id !== theirs).map((r) => r.outfit)).toEqual(Array(3).fill(outfit));

@@ -347,6 +347,13 @@ export class Sound {
     else this.play(`shot:${make}`, "shot", distance, pan);
   }
 
+  /** A silenced shot: a dull thump and the action working. `reach` is how far enemies hear it, and nobody hears much past that. */
+  silenced(reach: number, distance: number, pan: number): void {
+    if (distance > reach * 2) return;
+    this.burst({ tone: 620, length: 0.09, gain: 0.1 + reach / 200 }, distance, pan);
+    this.burst({ tone: 4200, length: 0.025, gain: 0.07 }, distance, pan);
+  }
+
   reload(gun: GunId, hostile: boolean, distance: number, pan: number): void {
     makesOf(gun, hostile).some((m) => m in WEAPONS && this.playSmall(`reload:${m as WeaponModel}`, "handling", distance, pan));
   }

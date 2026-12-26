@@ -49,6 +49,7 @@ import {
   Stance,
 } from "../shared/soldier";
 import { headingOf } from "../shared/quat";
+import { isSilenced, silencedReach } from "../shared/silencer";
 import { countFlats, COVER_SPEED, dutyOf, isOverturned, seatPoint, vehicleCover, type VehicleKind, VEHICLE_KINDS, VEHICLES } from "../shared/vehicle";
 import { cellBox, Scenery } from "../shared/scenery";
 import { ArsenalView, gunOfRow } from "./arsenal-view";
@@ -101,6 +102,7 @@ import { NOT_IN_SCOPE, Scope } from "./scope";
 import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
 import { Spotter } from "./spotter";
+import { TargetMarks } from "./target-marks";
 import { SquadPicker } from "./squad-picker";
 import { StepEase } from "./step-ease";
 import { Sound } from "./sound";
@@ -197,6 +199,9 @@ const controls = new Controls(canvas, {
   orderKey: (state) => orders.key(state),
   refineOrder: () => orders.refine(),
   scroll: (direction) => orders.scroll(direction),
+  markKey: (state) => targets.key(state),
+  goCode: () => targets.go(),
+  silencers: switchSilencers,
   coverKey() {
     if (usesCover()) cover.press({ seq, ...controls.read() });
   },
@@ -213,6 +218,18 @@ const controls = new Controls(canvas, {
   },
   switchView: () => chooseView(!eyes.wanted),
 });
+
+/** Silencers on or off for our own guns, and for AI teammates if we lead them. */
+function switchSilencers(): void {
+  if (!net?.latest) return;
+  const one = predictor.soldier ?? mySquad()[0]?.id;
+  if (one === undefined) return;
+  const silencer = isSilenced(outfitOf(one)) ? "off" : "on";
+  gear.silence(silencer);
+  net.chooseOutfits(gear.outfits);
+  hud.addFeed(silencer === "on" ? "Silencers fitted" : "Silencers removed");
+  sound.click();
+}
 
 /** What the player last set each kind of gun to. */
 const selectors = new Map<GunId, FireMode>();
@@ -262,6 +279,9 @@ const commander = new Commander(camera, {
   isAi: (id) => net?.latest?.s[id]?.[10] === 0,
   look: (at) => net?.lookAt(at),
   openMap,
+  markKey: (state) => targets.key(state),
+  goCode: () => targets.go(),
+  silencers: switchSilencers,
   leave: (as) => (as === null ? net?.command(false) : net?.switchTo(as)),
   busy: () => planner.open || gear.open,
 });
@@ -318,6 +338,7 @@ interface Stage {
   cover: CoverMove;
   orders: SquadOrders;
   signs: EnemySigns;
+  targets: TargetMarks;
   eyes: FirstPerson;
 }
 
@@ -394,6 +415,23 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
       paths,
     }),
     signs: new EnemySigns(map),
+    targets: new TargetMarks(map, {
+      net: () => net,
+      team: myTeam,
+      squad: () => squad,
+      sight: () => (commander.open ? commander.pointing : predictor.body && !isDown() ? sightLine(predictor.body) : null),
+      audience: () => orders.audience,
+      isFoe: (id) => isFoe(id) && !isUnseen(id),
+      name: (id) => label(id),
+      color: colorOf,
+      mine: () => predictor.soldier,
+      tell: (text) => hud.addFeed(text),
+      click: () => sound.click(),
+      ordered: (ids) => {
+        const [one] = ids;
+        if (one !== undefined) foley.radio(one, "order", performance.now() / 1000);
+      },
+    }),
     eyes: new FirstPerson(scene, map),
   };
 }
@@ -402,7 +440,7 @@ const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const linkedConditions = conditionsIn(query);
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, cargo, arsenal, predictor, driver, paths, cover, orders, signs, eyes } = openStage(
+let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, cargo, arsenal, predictor, driver, paths, cover, orders, signs, targets, eyes } = openStage(
   windIn(buildMap(under(BUILT_IN[firstMap](), linkedConditions))),
 );
 
@@ -428,11 +466,12 @@ function changeMap(next: GameMap, files?: LevelFiles): void {
   orders.reset();
   paths.dispose();
   signs.reset();
+  targets.reset();
   sceneryView.physics.dispose();
   weather.dispose();
   disposeScene(scene);
   eyes.dispose();
-  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, cargo, arsenal, predictor, driver, paths, cover, orders, signs, eyes } = openStage(next, files));
+  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, cargo, arsenal, predictor, driver, paths, cover, orders, signs, targets, eyes } = openStage(next, files));
   planner.opened(map);
   commander.opened(map, scene);
   vantage = findVantage(map);
@@ -486,11 +525,13 @@ function onRoster(soldiers: RosterEntry[]): void {
   spotter.reset();
   predictor.reconcile(null);
   orders.reset();
+  targets.reset();
 }
 
 function onRecruits(soldiers: RosterEntry[]): void {
   for (const r of soldiers) {
     const old = views[r.id];
+    if (old?.refit(r)) continue;
     if (old) scene.remove(old.group);
     old?.dispose();
     views[r.id] = new SoldierView(r, map, sceneryView.physics, shown()?.mode === "versus");
@@ -548,7 +589,7 @@ function onEvents(events: GameEvent[]): void {
           view?.fired();
           playShot(e.id, from, e.mounted);
         }
-        effects.shot(from, to, e.hit, e.hit === "ground" ? surfaceAt(map, to.x, to.z, to.y) : null);
+        effects.shot(from, to, e.hit, e.hit === "ground" ? surfaceAt(map, to.x, to.z, to.y) : null, e.quiet !== undefined);
         foley.bullet(from, to, e.hit, mine ? null : camera.position);
         leaves.shot(from, to, camera.position, roster(e.id)?.team !== myTeam());
         for (const v of carViews) v?.passed(from, to);
@@ -675,6 +716,7 @@ function heldBy(id: number): GunId {
 function playShot(id: number, at: THREE.Vector3, mounted = false): void {
   const { distance, pan } = heardAt(at);
   const turret = currentTurret(id);
+  if (!turret && !mounted && isSilenced(outfitOf(id))) return sound.silenced(silencedReach(gunOf(id).calibre), distance, pan);
   const gun = turret ? (turret.blast ? "cannon" : "autocannon") : mounted ? (currentPost(id)?.gun.kind ?? "turret") : heldBy(id);
   sound.shot(gun, id, isHostile(id), distance, pan);
 }
@@ -1004,8 +1046,9 @@ function frame(now: number): void {
   if (own && mine !== null && cover.run) paths.draw("me", own, [cover.run.spot], { color: cover.run.cover ? COVER_COLOR : mateColor(mine), route: cover.run.path });
   paths.end();
   if (commander.open) commander.mark(spotter.spotted);
-  if (planner.open) planner.update(states, cars.map((c) => (spotter.misses(c, isFoe) ? undefined : c)), spotter.spotted);
-  signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states, net?.latest?.j ?? []);
+  if (planner.open) planner.update(states, cars.map((c) => (spotter.misses(c, isFoe) ? undefined : c)), spotter.spotted, targets.list);
+  targets.update(camera, states);
+  signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states, net?.latest?.j ?? [], new Set(targets.list.map((t) => t.id)));
   hideFarAway();
   if (commander.open) cars.forEach((c, i) => carViews[i] && (carViews[i].group.visible &&= !spotter.misses(c, isFoe)));
   if (!scoped || gear.open) scope.hide();
@@ -1214,11 +1257,13 @@ function updateMeter(dt: number, own: Body | null, ride: { driving: boolean; spe
   meter.next = 0.1;
   if (!own) return hud.updateMeter(null);
   const speed = Math.hypot(own.vx, own.vz);
-  const flashed = meter.sinceShot < STEALTH.flash;
+  // Silencers hide the flash, except on guns that aren't our own.
+  const silenced = isSilenced(outfitOf(predictor.soldier!)) && !predictor.post && !predictor.ride?.duty.turret;
+  const flashed = !silenced && meter.sinceShot < STEALTH.flash;
   const torch = controls.torch;
   const dark = isDark(map);
   const engine = ride?.driving ? STEALTH.engine + Math.abs(ride.speed) * STEALTH.engineSpeed : 0;
-  const reach = meter.sinceShot < 0.4 ? ALERT.hearing : ride ? engine : footNoise(map, own);
+  const reach = meter.sinceShot < 0.4 ? (silenced ? silencedReach(gunIn(outfitOf(predictor.soldier!), own.slot).calibre) : ALERT.hearing) : ride ? engine : footNoise(map, own);
   // Falls off slowly enough to read.
   meter.noise = Math.max((reach / ALERT.hearing) * climateOf(map).hearing, meter.noise - 0.08);
   hud.updateMeter({

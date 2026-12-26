@@ -27,7 +27,7 @@ const SLACK = 0.02;
 const GRAB_ORDER_RANGE = 80;
 
 /** How far a sight line passes from a point, or Infinity when it is behind or past `reach`. */
-function missBy(from: Vec3, dir: Vec3, reach: number, p: Vec3): number {
+export function missBy(from: Vec3, dir: Vec3, reach: number, p: Vec3): number {
   const t = (p.x - from.x) * dir.x + (p.y - from.y) * dir.y + (p.z - from.z) * dir.z;
   if (t < 1 || t > reach) return Infinity;
   return Math.hypot(from.x + dir.x * t - p.x, from.y + dir.y * t - p.y, from.z + dir.z * t - p.z) - t * SLACK;

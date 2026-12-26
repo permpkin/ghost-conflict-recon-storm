@@ -10,6 +10,12 @@ export interface Actions {
   /** Say more about the last order: which way to watch, or which seat. */
   refineOrder(): void;
   scroll(direction: 1 | -1): void;
+  /** The key to mark an enemy went down or up. */
+  markKey(state: "down" | "up" | "cancel"): void;
+  /** Those with a target shoot. */
+  goCode(): void;
+  /** Put silencers on or take them off. */
+  silencers(): void;
   /** Take cover, or leave it. */
   coverKey(): void;
   /** Bring up the planning map. */
@@ -82,6 +88,7 @@ export class Controls {
       // Letting go of Alt would otherwise open the browser's menu on Windows.
       if (this.enabled && e.code === "AltLeft") e.preventDefault();
       if (e.code === "KeyF" && this.keys.has("KeyF")) this.actions.orderKey("up");
+      if (e.code === "KeyN" && this.keys.has("KeyN")) this.actions.markKey("up");
       this.keys.delete(e.code);
     });
     canvas.addEventListener(
@@ -120,6 +127,7 @@ export class Controls {
 
   private release(): void {
     if (this.keys.has("KeyF")) this.actions.orderKey("cancel");
+    if (this.keys.has("KeyN")) this.actions.markKey("cancel");
     this.keys.clear();
     this.firing = this.clicked = this.aiming = false;
   }
@@ -145,6 +153,15 @@ export class Controls {
         break;
       case "KeyF":
         this.actions.orderKey("down");
+        break;
+      case "KeyN":
+        this.actions.markKey("down");
+        break;
+      case "KeyJ":
+        this.actions.goCode();
+        break;
+      case "KeyK":
+        this.actions.silencers();
         break;
       case "KeyM":
         this.actions.openMap();

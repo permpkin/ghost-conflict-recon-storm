@@ -68,6 +68,16 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 .tag.mark > * { display: block; }
 .tag.mark small { font-size: 11px; font-weight: 400; color: #dcebf2; }
 .tag.alert { color: var(--warn); }
+/* An enemy the squad has marked: a diamond over their head, and what goes on with it. */
+.target { position: absolute; left: 0; top: 0; display: grid; justify-items: center; gap: 5px; font-size: 13px; white-space: nowrap; color: #ff6a50; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
+.target span { display: grid; justify-items: center; line-height: 1.2; }
+.target b { font-weight: 500; }
+.target i { width: 9px; height: 9px; margin-bottom: 2px; border: 2px solid currentColor; transform: rotate(45deg); box-shadow: 0 0 2px #000; }
+.target.monitor { color: var(--warn); }
+.target.kill i { width: 13px; height: 13px; background: radial-gradient(circle, currentColor 30%, transparent 34%); }
+.target.go i { background: currentColor; }
+.target.lost { opacity: 0.65; }
+#go-code { position: absolute; top: 66%; width: 100%; text-align: center; font-size: 16px; color: #ff8a72; text-shadow: 0 1px 2px #000; }
 /* What an enemy is up to, with their radio call below it. */
 .sign { position: absolute; left: 0; top: 0; display: grid; justify-items: center; gap: 4px; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .mood { display: grid; justify-items: center; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
@@ -244,7 +254,7 @@ p.row { margin: 0; }
 #plan-side dt { color: var(--glow); }
 #plan-side dd { margin: 0; }
 #plan-close { position: sticky; bottom: -14px; margin-top: auto; }
-body:has(#plan:not([hidden])) :is(#orders, #weapon, #tags, #signs, #prompt, #banner, #reticle) { visibility: hidden; }
+body:has(#plan:not([hidden])) :is(#orders, #weapon, #tags, #signs, #targets, #go-code, #prompt, #banner, #reticle) { visibility: hidden; }
 
 /* Lies under the HUD, which lets clicks through except on the squad cards. */
 #command { position: fixed; inset: 0; cursor: crosshair; touch-action: none; user-select: none; }
