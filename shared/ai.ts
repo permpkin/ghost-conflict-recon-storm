@@ -279,7 +279,7 @@ export class AiDirector {
   /** Enemies a teammate is creeping up on, whom nobody should shoot. */
   private prey = new Set<number>();
   private plansLeft = 0;
-  private commanders: readonly Pick<PlayerInfo, "team" | "commands">[] = [];
+  private commanders: readonly Pick<PlayerInfo, "team" | "leads">[] = [];
   private carCovers: CoverSolid[] | null = null;
 
   constructor(
@@ -360,7 +360,7 @@ export class AiDirector {
     teams: readonly Team[] = [0, 1],
     alerts: readonly AlertRow[] = [],
     arms: readonly GunRow[] = [],
-    players: readonly Pick<PlayerInfo, "team" | "commands">[] = [],
+    players: readonly Pick<PlayerInfo, "team" | "leads">[] = [],
   ): AiInput[] {
     this.commanders = players;
     this.now += dt;
@@ -1275,7 +1275,7 @@ export class AiDirector {
 
   /** Whether somebody leads this soldier's squad from above, without being on the map. */
   private isCommanded(u: Unit): boolean {
-    return u.squad !== undefined && this.commanders.some((p) => p.team === u.team && p.commands === u.squad);
+    return u.squad !== undefined && this.commanders.some((p) => p.team === u.team && p.leads.includes(u.squad!));
   }
 
   /** The marker itself, or each soldier's own spot around one they share, so they don't stand on each other. */

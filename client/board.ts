@@ -157,8 +157,8 @@ export class Board {
     const led = [...new Set([...side.map((p) => p.squad), now])].sort((a, b) => a - b);
     const rows = led.map((squad) => {
       const people = side.filter((p) => p.squad === squad);
-      const ai = SQUAD_SIZE - people.filter((p) => p.commands === null).length;
-      const who = [...people.map((p) => (p.commands === null ? p.name : `${p.name} (commander)`)), ...(ai > 0 ? [`${ai} AI`] : [])].join(", ");
+      const ai = SQUAD_SIZE - people.filter((p) => !p.commands).length;
+      const who = [...people.map((p) => (!p.commands ? p.name : `${p.name} (commander)`)), ...(ai > 0 ? [`${ai} AI`] : [])].join(", ");
       const row = make("p", squad === me.squad ? "you" : "", make("span", "", make("strong", "", `Squad ${squad + 1}`), make("small", "", who)));
       if (squad !== me.squad && people.length < SQUAD_SIZE) row.append(makeButton(squad === now ? "Stay" : "Join", () => net.chooseSquad(squad)));
       return row;
@@ -191,6 +191,6 @@ export class Board {
 /** Squad of the soldier we have right now. */
 function squadNow(net: Connection): number | undefined {
   const mine = net.latest?.me?.id;
-  if (net.commanded !== null) return net.commanded;
+  if (net.commanded !== null) return net.commanded[0];
   return mine === undefined ? undefined : net.roster[mine]?.squad;
 }

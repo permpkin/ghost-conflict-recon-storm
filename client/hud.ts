@@ -1,8 +1,8 @@
 import type { Order, PlayerInfo, RosterEntry, SoldierRow } from "../shared/protocol";
 import { gunIn, type Guns, type Role } from "../shared/loadout";
 import { type Body, Life, type LifeId, MAX_HP } from "../shared/soldier";
-import { find } from "./dom";
-import { mateColor } from "./orders";
+import { find, make } from "./dom";
+import { bySquad } from "./squads";
 
 export const ROLE_TEXT: Record<Role, string> = { assault: "Assault", gunner: "Gunner", sniper: "Sniper", medic: "Medic" };
 export const ORDER_TEXT: Record<Order, string> = { follow: "Following", hold: "Holding", go: "To marker", man: "Gun crew", ride: "Vehicle crew", grab: "Sneaking up" };
@@ -56,21 +56,36 @@ export class Hud {
     this.offer.hidden = !offered;
   }
 
-  private buildSquad(squad: RosterEntry[]): void {
+  private buildSquad(squad: RosterEntry[], colorOf: (id: number) => string): void {
     this.cards.clear();
     this.squad.replaceChildren();
-    squad.forEach((r, i) => {
+    const groups = bySquad(squad);
+    const several = groups.length > 1;
+    this.squad.classList.toggle("several", several);
+    // One squad has its cards side by side. Several have a column each, under the number that picks them.
+    for (const { squad: number, members } of groups) {
+      const column = several ? make("div", "column", make("b", "", `${number + 1}  Squad ${number + 1}`)) : this.squad;
+      if (several) this.squad.append(column);
+      column.dataset.squad = String(number);
+      column.style.setProperty("--squad", colorOf(members[0].id));
+      this.buildCards(column, members, !several);
+    }
+  }
+
+  private buildCards(parent: HTMLElement, soldiers: RosterEntry[], numbered: boolean): void {
+    soldiers.forEach((r, i) => {
       const el = (cls: string, parent: HTMLElement) => {
         const d = document.createElement("div");
         d.className = cls;
         parent.append(d);
         return d;
       };
-      const root = el("card", this.squad);
+      const root = el("card", parent);
+      root.dataset.id = String(r.id);
       const who = el("who", root);
       const name = document.createElement("span");
       const key = document.createElement("span");
-      key.textContent = String(i + 1);
+      key.textContent = numbered ? String(i + 1) : "";
       who.append(name, key);
       const role = el("role", root);
       const order = el("order", root);
@@ -87,8 +102,9 @@ export class Hud {
     mine: number | null,
     picked: (id: number) => boolean,
     orderOf: (id: number) => Order,
+    colorOf: (id: number) => string,
   ): void {
-    if (squad.length !== this.cards.size || squad.some((r) => !this.cards.has(r.id))) this.buildSquad(squad);
+    if (squad.length !== this.cards.size || squad.some((r) => !this.cards.has(r.id))) this.buildSquad(squad, colorOf);
     for (const { id, name, role } of squad) {
       const card = this.cards.get(id)!;
       const row = rows[id];
@@ -99,7 +115,7 @@ export class Hud {
       setText(card.role, state);
       const order = human || life !== Life.Active ? null : orderOf(row[0]);
       setText(card.order, order ? ORDER_TEXT[order] : "");
-      card.order.style.color = order === "go" ? mateColor(row[0]) : "";
+      card.order.style.color = order === "go" ? colorOf(row[0]) : "";
       card.root.classList.toggle("picked", picked(row[0]));
       card.bar.style.width = `${(row[9] / MAX_HP) * 100}%`;
       card.root.classList.toggle("mine", row[0] === mine);

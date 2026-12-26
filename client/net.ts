@@ -4,6 +4,8 @@ import type { MapFile } from "../shared/map-file";
 import type { Vec3 } from "../shared/math";
 import { keepsWheel } from "../shared/orders";
 import {
+  MAX_ORDERS,
+  type OrderMessage,
   type AlertRow,
   type GameEvent,
   type HeardRow,
@@ -37,6 +39,8 @@ export interface JoinOptions {
   size: MatchSize | null;
   /** Who is in each squad, for whoever opens the match. */
   roles: readonly Role[];
+  /** Squads in single player, all of them ours. */
+  squads: number;
   difficulty: Difficulty;
   name: string;
   map: string;
@@ -78,6 +82,7 @@ export class Connection extends MatchFeed {
   readonly recorder: Recorder;
   private readonly socket: WebSocket;
   private unsent: Input[] = [];
+  private unsentOrders: OrderMessage[] = [];
   private lastButtons = 0;
   private clock: number | null = null;
   private ai: AiDirector | null = null;
@@ -101,6 +106,7 @@ export class Connection extends MatchFeed {
     url.searchParams.set("invite", options.invite);
     if (options.size !== null) url.searchParams.set("size", String(options.size));
     url.searchParams.set("roles", options.roles.join());
+    if (options.squads > 1) url.searchParams.set("squads", String(options.squads));
     url.searchParams.set("outfits", packOutfits(options.outfits));
     if (options.ownSquad) url.searchParams.set("squad", "own");
     if (!options.commanders) url.searchParams.set("commanders", "off");
@@ -121,9 +127,10 @@ export class Connection extends MatchFeed {
     return ([0, 1] as const).filter((team) => this.latest?.hosts[team] === this.you);
   }
 
-  /** The squad we command from above, or null while we fight ourselves. */
-  get commanded(): number | null {
-    return this.players.find((p) => p.id === this.you)?.commands ?? null;
+  /** The squads we command from above, or null while we fight ourselves. */
+  get commanded(): readonly number[] | null {
+    const me = this.players.find((p) => p.id === this.you);
+    return me?.commands ? me.leads : null;
   }
 
   get heard(): HeardRow[] {
@@ -253,20 +260,20 @@ export class Connection extends MatchFeed {
   }
 
   setOrder(order: "follow" | "hold", to: number | null): void {
-    this.send({ t: "order", order, to });
+    this.order({ t: "order", order, to });
   }
 
   setFacing(at: { x: number; z: number }, to: number | null): void {
-    this.send({ t: "face", x: round(at.x, 2), z: round(at.z, 2), to });
+    this.order({ t: "face", x: round(at.x, 2), z: round(at.z, 2), to });
   }
 
   /** Send an AI teammate from place to place. */
   setPath(to: number, stops: readonly Vec3[]): void {
-    this.send({ t: "path", to, stops: stops.map((p) => ({ x: round(p.x, 2), y: round(p.y, 2), z: round(p.z, 2) })) });
+    this.order({ t: "path", to, stops: stops.map((p) => ({ x: round(p.x, 2), y: round(p.y, 2), z: round(p.z, 2) })) });
   }
 
   placeMark(at: { x: number; y: number; z: number }, to: number | null, yaw: number | null, station: Station | null): void {
-    this.send({ t: "mark", x: round(at.x, 2), y: round(at.y, 2), z: round(at.z, 2), to, yaw: yaw && round(yaw, 2), station });
+    this.order({ t: "mark", x: round(at.x, 2), y: round(at.y, 2), z: round(at.z, 2), to, yaw: yaw && round(yaw, 2), station });
   }
 
   chooseTeam(team: Team): void {
@@ -304,7 +311,21 @@ export class Connection extends MatchFeed {
     this.socket.close(1000);
   }
 
+  /** Orders given at the same moment go together, because the server limits how many messages it takes. */
+  private order(m: OrderMessage): void {
+    if (this.unsentOrders.length === 0) queueMicrotask(() => this.sendOrders());
+    this.unsentOrders.push(m);
+  }
+
+  private sendOrders(): void {
+    const orders = this.unsentOrders;
+    this.unsentOrders = [];
+    for (let i = 0; i < orders.length; i += MAX_ORDERS) this.send({ t: "orders", list: orders.slice(i, i + MAX_ORDERS) });
+  }
+
   private send(m: object): void {
+    // Whatever comes after an order arrives after it.
+    if (this.unsentOrders.length > 0) this.sendOrders();
     if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(m));
   }
 }

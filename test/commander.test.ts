@@ -3,7 +3,7 @@ import { AiDirector } from "../shared/ai";
 import { buildMap } from "../shared/map-build";
 import { sketch } from "../shared/maps/sketch";
 import { angleDelta, distance2d, seededRandom } from "../shared/math";
-import { type Mode, NOBODY, ORDERS, parseClientMessage } from "../shared/protocol";
+import { MAX_MESSAGE_BYTES, MAX_ORDERS, type Mode, NOBODY, ORDERS, parseClientMessage } from "../shared/protocol";
 import { Life } from "../shared/soldier";
 import { World } from "../shared/world";
 
@@ -27,7 +27,12 @@ function setup(mode: Mode = "coop", commanders = true) {
   };
   return { w, run, squad: w.soldiers.filter((s) => s.team === 0) };
 }
-const commands = (w: World, id: number) => w.playerList().find((p) => p.id === id)!.commands;
+/** The squad someone commands, or null. */
+const commands = (w: World, id: number) => {
+  const { commands, leads } = w.playerList().find((p) => p.id === id)!;
+  expect(leads).toHaveLength(commands ? 1 : 0);
+  return leads[0] ?? null;
+};
 
 describe("commanding from above", () => {
   it("leaves all four soldiers to AI, who stay put until they are sent somewhere", () => {
@@ -124,6 +129,15 @@ describe("commanding from above", () => {
     const foes = w.rows(w.viewOf(1)).filter((r) => w.soldiers[r[0]].team === 1 && r[7] === Life.Active);
     for (const r of foes) if (r[21] === 0) expect([r[1], r[3]]).toEqual([0, 0]);
     expect(w.viewOf(1)).toBe(0);
+  });
+
+  it("takes many orders at once, and none if one of them is bad", () => {
+    const list = [{ t: "path", to: 1, stops: [{ x: 1, y: 2, z: 3 }] }, { t: "face", x: 1, z: 2, to: 1 }, { t: "order", order: "hold", to: 2 }];
+    const parse = (list: unknown) => parseClientMessage(JSON.stringify({ t: "orders", list }));
+    expect(parse(list)).toEqual({ t: "orders", list });
+    for (const bad of [[], {}, [...list, { t: "switch", id: 1 }], [{ t: "orders", list }], Array(MAX_ORDERS + 1).fill(list[1])]) expect(parse(bad)).toBeNull();
+    const stops = Array(12).fill({ x: -239.99, y: 100.01, z: -239.99 });
+    expect(JSON.stringify({ t: "orders", list: Array(MAX_ORDERS / 2).fill([{ t: "path", to: 115, stops }, list[1]]).flat() }).length).toBeLessThan(MAX_MESSAGE_BYTES);
   });
 
   it("checks what clients send", () => {

@@ -25,6 +25,7 @@ import {
   MOODS,
   type OwnState,
   type RosterEntry,
+  squadCount,
   squadRoles,
   type Team,
   TEAM_NAMES,
@@ -144,12 +145,17 @@ const outfitOf = (id: number): Outfit => roster(id)?.outfit ?? STANDARD.assault;
 const myTeam = (): Team => replay?.file.header.team ?? net?.players.find((p) => p.id === net?.you)?.team ?? 0;
 
 let squad = 0;
-/** Our squad: the soldiers we give orders to. It is that of the soldier we have, or last had. */
+/** The soldiers we give orders to: the squad of the soldier we have, or last had, or every squad we command. */
 function mySquad(): RosterEntry[] {
   const team = myTeam();
-  squad = net?.commanded ?? (predictor.soldier === null ? undefined : roster(predictor.soldier)?.squad) ?? squad;
-  return (net?.roster ?? []).filter((r) => r.team === team && r.squad === squad);
+  const above = net?.commanded;
+  squad = above?.[0] ?? (predictor.soldier === null ? undefined : roster(predictor.soldier)?.squad) ?? squad;
+  const ours = above ?? [squad];
+  return (net?.roster ?? []).filter((r) => r.team === team && r.squad !== undefined && ours.includes(r.squad));
 }
+
+/** Teammates have a color each, or one for their squad when we command several. */
+const colorOf = (id: number): string => mateColor((net?.commanded?.length ?? 0) > 1 ? (roster(id)?.squad ?? 0) : id);
 
 const controls = new Controls(canvas, {
   pickSoldier(slot) {
@@ -205,6 +211,7 @@ const commander = new Commander(camera, {
   paths: () => paths,
   squad: () => mySquad(),
   name: (id) => label(id),
+  color: colorOf,
   isAi: (id) => net?.latest?.s[id]?.[10] === 0,
   look: (at) => net?.lookAt(at),
   openMap,
@@ -232,6 +239,7 @@ const planner = new Planner({
   squad: () => mySquad(),
   mine: () => predictor.soldier,
   name: (id) => label(id),
+  color: colorOf,
   isAi: (id) => net?.latest?.s[id]?.[10] === 0,
   closed(resume) {
     if (resume) resumePlay();
@@ -317,6 +325,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
       team: () => myTeam(),
       squad: () => mySquad().map((r) => r.id),
       name: (id) => label(id),
+      color: colorOf,
       alert: () => sound.ping(),
       ordered: (ids) => ids.length > 0 && foley.radio(ids[Math.floor(Math.random() * ids.length)], "order", performance.now() / 1000),
       paths,
@@ -1032,7 +1041,7 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   const { s: rows, phase } = net.latest;
   const mine = predictor.soldier;
   const enemies = rows.filter((r) => roster(r[0])?.team !== team && r[7] === Life.Active).length;
-  hud.updateSquad(mySquad(), rows, net.players, mine, (id) => orders.isPicked(id), (id) => net?.orderOf(id) ?? "follow");
+  hud.updateSquad(mySquad(), rows, net.players, mine, (id) => orders.isPicked(id), (id) => net?.orderOf(id) ?? "follow", colorOf);
   const ride = own && currentRide(mine ?? undefined);
   const driving = ride?.seat === 0;
   const duty = ride && dutyOf(ride.kind, ride.seat);
@@ -1343,12 +1352,13 @@ function showMenu(message: string): void {
 }
 
 /** Address that brings a friend straight into this match, without an account. */
-function inviteLink(connection: Connection, map: string): string {
+function inviteLink(connection: Connection, map: string, squads: number): string {
   const query = new URLSearchParams({ mode: connection.mode, size: String(connection.size) });
   // In single player it only keeps the choices for when the page is loaded again.
   if (connection.size !== ALONE) query.set("room", connection.room);
   if (connection.mode !== "versus") query.set("difficulty", connection.difficulty);
   if (connection.roles.length < SQUAD_ROLES.length) query.set("roles", connection.roles.join());
+  if (squads > 1) query.set("squads", String(squads));
   if (!connection.commanders) query.set("commanders", "off");
   if (map) query.set("map", map);
   if (connection.open) query.set("invite", connection.invite);
@@ -1367,7 +1377,7 @@ function join(choice: Omit<JoinOptions, "name" | "team" | "invite" | "outfits"> 
     {
       welcome() {
         squad = 0;
-        shareLink = inviteLink(connection, choice.map);
+        shareLink = inviteLink(connection, choice.map, choice.squads);
         if (connection.size !== ALONE) roomField.value = connection.room;
         history.replaceState(null, "", shareLink);
       },
@@ -1463,7 +1473,7 @@ for (const id of ["open-gear", "board-gear"]) document.getElementById(id)!.addEv
 
 const menuPanel = new Menu({
   notice: (text) => (notice.textContent = text),
-  joinListed: ({ room, mode, difficulty }) => join({ room, mode, difficulty, size: null, roles: SQUAD_ROLES, map: "", visit: "listed", ownSquad: chosen().ownSquad, command: chosen().command, commanders: true }),
+  joinListed: ({ room, mode, difficulty }) => join({ room, mode, difficulty, size: null, roles: SQUAD_ROLES, squads: 1, map: "", visit: "listed", ownSquad: chosen().ownSquad, command: chosen().command, commanders: true }),
   openReplays: () => replayList.refresh(),
   openSetup() {
     const versus = menu.querySelector<HTMLInputElement>('[name="mode"][value="versus"]')!;
@@ -1480,12 +1490,15 @@ function chosen(): Omit<JoinOptions, "room" | "name" | "invite" | "outfits"> {
   const mode = MODES.find((m) => m === data.get("mode")) ?? "coop";
   const both = { mode, difficulty: difficultyOf(difficultyField.value), map: mapField.value };
   if (menuPanel.screen === "solo") {
-    return { ...both, size: ALONE, roles: squadPicker.roles, visit: "private", ownSquad: true, command: data.get("place") === "command", commanders: true, team: null };
+    const command = data.get("place") === "command";
+    const squads = command ? Number(data.get("squads")) : 1;
+    return { ...both, size: ALONE, roles: squadPicker.roles, squads, visit: "private", ownSquad: true, command, commanders: true, team: null };
   }
   return {
     ...both,
     size: matchSize(mode, sizeField.value),
     roles: SQUAD_ROLES,
+    squads: 1,
     visit: data.get("visit") === "public" ? "public" : "private",
     ownSquad: data.get("squad") !== "",
     command: data.get("squad") === "command",
@@ -1506,6 +1519,9 @@ if (linkedMode) menu.querySelector<HTMLInputElement>(`[name="mode"][value="${lin
 const commandersField = document.querySelector<HTMLInputElement>("#commanders")!;
 commandersField.checked = query.get("commanders") !== "off";
 
+const linkedSquads = squadCount(ALONE, query.get("squads"));
+menu.querySelector<HTMLInputElement>(`[name="squads"][value="${linkedSquads}"]`)!.checked = true;
+if (linkedSquads > 1) menu.querySelector<HTMLInputElement>('[name="place"][value="command"]')!.checked = true;
 const squadPicker = new SquadPicker(squadRoles(ALONE, query.get("roles")));
 
 const goreField = document.querySelector<HTMLInputElement>("#gore")!;

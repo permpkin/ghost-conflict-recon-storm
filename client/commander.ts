@@ -5,9 +5,10 @@ import { MAX_STOPS, type RosterEntry } from "../shared/protocol";
 import { Life, SQUAD_SPACING } from "../shared/soldier";
 import { find, make, makeButton } from "./dom";
 import type { GroundPaths } from "./ground-paths";
-import { hasArrived, mateColor, RING_FROM_ABOVE, type SquadOrders } from "./orders";
+import { hasArrived, RING_FROM_ABOVE, type SquadOrders } from "./orders";
 import type { SoldierState } from "./soldier-view";
 import { markPaint, SpotRing } from "./spot-ring";
+import { bySquad, underKey } from "./squads";
 
 const ENEMY = "#ff4a35";
 /** How steeply the camera looks down, and its narrow lens, which keeps lines nearly parallel. */
@@ -24,6 +25,9 @@ const GRAB = 26;
 const PICK_RANGE = 400;
 /** Metres above the floor that everything is cut away from at first, to look under roofs, and for each press after that. */
 const CUT = { first: 2.2, step: 1 };
+/** How squads line up when several are sent to one place, and metres between the rows. */
+const SQUADS_PER_ROW = 2;
+const ROW_SPACING = 3;
 const LOOK_MS = 500;
 const NOTICE_MS = 3500;
 const HELD = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "KeyV", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
@@ -33,6 +37,7 @@ interface Links {
   paths(): GroundPaths;
   squad(): RosterEntry[];
   name(id: number): string;
+  color(id: number): string;
   isAi(id: number): boolean;
   /** The server gets to know what we look at. */
   look(at: { x: number; z: number }): void;
@@ -126,9 +131,12 @@ export class Commander {
       this.far = clamp(this.far * Math.exp(e.deltaY * 0.0012), FAR.least, FAR.most);
     }, { passive: false });
     this.cards.addEventListener("click", (e) => {
-      const card = (e.target as Element).closest(".card");
-      const mate = card && this.links.squad()[[...this.cards.children].indexOf(card)];
-      if (this.open && mate) this.pick(mate.id, e.shiftKey);
+      if (!this.open) return;
+      const at = e.target as Element;
+      const card = at.closest<HTMLElement>(".card");
+      const column = at.closest<HTMLElement>(".column");
+      if (card) this.pick([Number(card.dataset.id)], e.shiftKey);
+      else if (column) this.pick(underKey(this.links.squad(), Number(column.dataset.squad) + 1), e.shiftKey);
     });
     addEventListener("keyup", (e) => this.keys.delete(e.code));
     addEventListener("blur", () => this.letGo());
@@ -212,11 +220,17 @@ export class Commander {
     for (const id of this.mates()) this.picked.add(id);
   }
 
-  private pick(id: number, more: boolean): void {
-    if (!this.mates().includes(id)) return;
+  /** Pick these. With `more` the others stay picked, and these are let go if all of them were picked already. */
+  private pick(ids: readonly number[], more: boolean): void {
+    const mates = this.mates();
+    const fit = ids.filter((id) => mates.includes(id));
+    if (fit.length === 0) return;
+    const undo = more && fit.every((id) => this.picked.has(id));
     if (!more) this.picked.clear();
-    if (more && this.picked.has(id)) this.picked.delete(id);
-    else this.picked.add(id);
+    for (const id of fit) {
+      if (undo) this.picked.delete(id);
+      else this.picked.add(id);
+    }
   }
 
   /** Move the view over those picked, or over everyone. */
@@ -298,7 +312,7 @@ export class Commander {
       if (drag.moved) this.pickInside(drag.at, e);
       else {
         const mate = this.mateAt(e);
-        if (mate !== null) this.pick(mate, e.shiftKey);
+        if (mate !== null) this.pick([mate], e.shiftKey);
         else if (!e.shiftKey) this.picked.clear();
       }
     } else if (drag.button === 2) {
@@ -334,7 +348,8 @@ export class Commander {
 
   /**
    * A place for each of those picked: side by side, facing `toward` or else the way they are going. Whoever is
-   * furthest left goes furthest left, so that nobody crosses over.
+   * furthest left goes furthest left, so that nobody crosses over. Squads stay together, two to a row, with those
+   * closest to the front in the first one.
    */
   private lineUp(at: Vec3, toward: Vec3 | null): { id: number; spot: Vec3 | null }[] {
     const ids = this.walkers().filter((id) => this.states[id]);
@@ -346,11 +361,20 @@ export class Commander {
     const yaw = toward ? headingTo(at, toward) : headingTo(middle, at);
     const right = { x: Math.cos(yaw), z: -Math.sin(yaw) };
     const across = (id: number) => this.states[id].x * right.x + this.states[id].z * right.z;
+    const behind = (id: number) => this.states[id].x * right.z * -1 + this.states[id].z * right.x;
+    const mean = (of: (id: number) => number, members: number[]) => members.reduce((sum, id) => sum + of(id), 0) / members.length;
+    const squads = bySquad(this.links.squad().filter((r) => ids.includes(r.id)))
+      .map(({ members }) => members.map((r) => r.id).sort((a, b) => across(a) - across(b)))
+      .sort((a, b) => mean(behind, a) - mean(behind, b));
+    const rows: number[][] = [];
+    for (let i = 0; i < squads.length; i += SQUADS_PER_ROW) {
+      rows.push(squads.slice(i, i + SQUADS_PER_ROW).sort((a, b) => mean(across, a) - mean(across, b)).flat());
+    }
+    const places = rows.flatMap((row, r) => row.map((id, i) => ({ id, off: (i - (row.length - 1) / 2) * SQUAD_SPACING, back: r * ROW_SPACING })));
     const paths = this.links.paths();
-    return ids.sort((a, b) => across(a) - across(b)).map((id, i) => {
-      const off = (i - (ids.length - 1) / 2) * SQUAD_SPACING;
+    return places.map(({ id, off, back }) => {
       const { drive } = this.links.orders().planOf(id);
-      const [x, z] = [at.x + right.x * off, at.z + right.z * off];
+      const [x, z] = [at.x + right.x * off - right.z * back, at.z + right.z * off + right.x * back];
       const beside = { x, y: standingHeight(this.map, x, z, at.y + 0.5), z };
       return { id, spot: paths.openSpot(beside, drive) ?? paths.openSpot(at, drive) };
     });
@@ -420,8 +444,7 @@ export class Commander {
     const action = this.actions.find((a) => a.key === e.code);
     if (HELD.has(e.code)) this.keys.add(e.code);
     else if (slot) {
-      const mate = this.links.squad()[Number(slot[1]) - 1];
-      if (mate && !e.repeat) this.pick(mate.id, e.shiftKey);
+      if (!e.repeat) this.pick(underKey(this.links.squad(), Number(slot[1])), e.shiftKey);
     } else if (action) {
       if (!e.repeat) action.run();
     } else return;
@@ -486,14 +509,14 @@ export class Commander {
   /** Circles under those picked and under enemies in view, and the places being pointed out. */
   mark(spotted: readonly number[]): void {
     this.links.orders().selection = this.picked;
-    for (const id of this.chosen()) this.circle(`mate${id}`, this.states[id], mateColor(id), this.states[id]?.yaw ?? null);
+    for (const id of this.chosen()) this.circle(`mate${id}`, this.states[id], this.links.color(id), this.states[id]?.yaw ?? null);
     for (const id of spotted) this.circle(`foe${id}`, this.states[id], ENEMY, this.states[id]?.yaw ?? null);
     const { drag, pointer } = this;
     if (drag?.button === 2 && drag.moved && drag.spot && pointer) {
       const toward = this.ground(this.sight(pointer));
       if (toward && distance2d(toward, drag.spot) > 0.3) {
         const yaw = headingTo(drag.spot, toward);
-        for (const { id, spot } of this.lineUp(drag.spot, toward)) if (spot) this.circle(`spot${id}`, spot, mateColor(id), yaw);
+        for (const { id, spot } of this.lineUp(drag.spot, toward)) if (spot) this.circle(`spot${id}`, spot, this.links.color(id), yaw);
       }
     }
     for (const [key, mark] of this.rings) {

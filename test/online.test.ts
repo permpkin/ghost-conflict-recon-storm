@@ -360,12 +360,25 @@ describe.skipIf(!server)("online", { timeout: 60_000 }, () => {
     const room = newRoom();
     const refused = connect(room, "coop", false, "desert", { commanders: "off", command: "1" });
     await wait(1500);
-    expect(above.players[0].commands).toBe(0);
+    expect(above.players[0]).toMatchObject({ commands: true, leads: [0] });
     expect(above.latest!.me).toBeNull();
     expect(above.latest!.s.filter((r) => above.roster[r[0]].team === 0).every((r) => r[10] === 0)).toBe(true);
-    expect(refused.players[0].commands).toBeNull();
+    expect(refused.players[0]).toMatchObject({ commands: false, leads: [] });
     expect(refused.latest!.me).not.toBeNull();
     expect(refused.notices).toEqual(["Commanders are turned off in this match"]);
+  });
+
+  it("gives a lone commander several squads, and takes orders for all of them at once", async () => {
+    const above = connect(newRoom(), "coop", false, "desert", { size: "1", squad: "own", squads: "4", command: "1" });
+    await wait(1500);
+    expect(above.players[0]).toMatchObject({ commands: true, leads: [0, 1, 2, 3] });
+    const ours = above.roster.filter((r) => r.team === 0).map((r) => r.id);
+    expect(ours).toHaveLength(16);
+    const list = ours.map((to) => ({ t: "path", to, stops: [{ x: 0, y: 5, z: 20 }] }));
+    for (let i = 0; i < 20; i++) above.socket.send(JSON.stringify({ t: "orders", list }));
+    await wait(500);
+    expect(above.closed).toBeNull();
+    expect(above.latest!.orders.filter((o) => ours.includes(o[0]) && o[1] === 2)).toHaveLength(16);
   });
 
   it("closes a single-player match to others, with only the soldiers asked for", async () => {

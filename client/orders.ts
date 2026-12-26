@@ -55,6 +55,7 @@ interface Links {
   /** Everyone in the player's squad. */
   squad(): number[];
   name(id: number): string;
+  color(id: number): string;
   alert(): void;
   /** These AI teammates just got an order. */
   ordered(ids: number[]): void;
@@ -325,7 +326,7 @@ export class SquadOrders {
       const { stops, drive } = this.planOf(id);
       if (stops.length === 0) continue;
       if (hasArrived(s, stops, drive)) continue;
-      this.links.paths.draw(pathKey(id), s, stops, { color: mateColor(id), drive });
+      this.links.paths.draw(pathKey(id), s, stops, { color: this.links.color(id), drive });
     }
   }
 
@@ -374,10 +375,14 @@ export class SquadOrders {
     if (!net || !at || ids.length === 0) return;
     const { people } = this.around;
     const all = this.mates().filter((id) => this.isMate(id)).every((id) => ids.includes(id));
-    const nearest = ids.reduce((a, b) => (distance2d(people[b], at) < distance2d(people[a], at) ? b : a));
+    const near = [...ids].sort((a, b) => distance2d(people[a], at) - distance2d(people[b], at));
     // Killing a prisoner is up to whoever holds them.
     const finish = station.kind === "grab" && people[station.on]?.grip !== 0;
-    const to = all || finish ? [null] : station.kind === "ride" ? ids : [nearest];
+    // No more than there are seats for, counting those who sit there already.
+    const seats = station.kind === "ride" ? (this.around.cars[station.on]?.seats ?? []) : [];
+    const aboard = near.filter((id) => seats.includes(id));
+    const riders = [...aboard, ...near.filter((id) => !aboard.includes(id)).slice(0, seats.filter((id) => id === null).length)];
+    const to = all || finish ? [null] : station.kind === "ride" ? riders : near.slice(0, 1);
     for (const id of to) net.placeMark(at, id, null, station);
     this.links.ordered([...ids]);
   }
@@ -399,7 +404,7 @@ export class SquadOrders {
   }
 
   private nameTag(id: number): Name {
-    return { text: this.links.name(id), color: mateColor(id) };
+    return { text: this.links.name(id), color: this.links.color(id) };
   }
 
   private showMark(mark: Mark, you: number, place: Place): void {

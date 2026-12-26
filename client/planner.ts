@@ -13,8 +13,9 @@ import type { GroundPaths } from "./ground-paths";
 import { ORDER_TEXT, ROLE_TEXT } from "./hud";
 import { drawFacing, drawVehicle, ring, text } from "./map-marks";
 import { MapWindow } from "./map-window";
-import { hasArrived, mateColor, pathKey, type Plan, type SquadOrders } from "./orders";
+import { hasArrived, pathKey, type Plan, type SquadOrders } from "./orders";
 import type { SoldierState } from "./soldier-view";
+import { bySquad, underKey } from "./squads";
 import type { CarState } from "./vehicle-view";
 
 const ENEMY = "#e2543a";
@@ -44,6 +45,7 @@ interface Links {
   squad(): RosterEntry[];
   mine(): number | null;
   name(id: number): string;
+  color(id: number): string;
   isAi(id: number): boolean;
   /** Called when the map goes away, with whether play goes on. */
   closed(resume: boolean): void;
@@ -245,8 +247,9 @@ export class Planner {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const slot = /^Digit([1-4])$/.exec(e.code);
     if (slot) {
-      const mate = this.links.squad()[Number(slot[1]) - 1];
-      if (mate && this.mates().includes(mate.id)) this.pick(mate.id, e.shiftKey);
+      const under = underKey(this.links.squad(), Number(slot[1])).filter((id) => this.mates().includes(id));
+      const more = under.filter((id) => !this.picked.has(id));
+      (e.shiftKey && more.length > 0 ? more : under).forEach((id, i) => this.pick(id, e.shiftKey || i > 0));
     } else if (e.code === "KeyM" || e.code === "Escape") {
       if (!e.repeat) this.close();
     } else if (e.code === "KeyA") this.pickAll();
@@ -473,9 +476,9 @@ export class Planner {
         g.lineWidth = 2 * px;
         g.stroke();
       }
-      drawFacing(g, s.x, s.z, s.yaw, id === mine ? YOU : mateColor(id), 6.5 * px, px);
+      drawFacing(g, s.x, s.z, s.yaw, id === mine ? YOU : this.links.color(id), 6.5 * px, px);
       const down = s.life === Life.Downed ? ", down" : "";
-      text(g, id === mine ? `You${down}` : this.links.name(id) + down, s.x, s.z - 21 * px, id === mine ? YOU : mateColor(id), px);
+      text(g, id === mine ? `You${down}` : this.links.name(id) + down, s.x, s.z - 21 * px, id === mine ? YOU : this.links.color(id), px);
     }
     g.globalAlpha = 1;
   }
@@ -520,8 +523,8 @@ export class Planner {
     const width = this.picked.has(id) ? 2 : 1.25;
     g.globalAlpha = this.picked.has(id) ? 1 : 0.7;
     const way = dragged ? null : this.links.paths().wayOf(pathKey(id));
-    if (!way) return this.line([from, ...stops], mateColor(id), width, true);
-    if (way.points.length > 1) this.line([from, ...way.points.slice(1)], mateColor(id), width);
+    if (!way) return this.line([from, ...stops], this.links.color(id), width, true);
+    if (way.points.length > 1) this.line([from, ...way.points.slice(1)], this.links.color(id), width);
     if (way.blockedAt !== null) this.line([from, ...stops].slice(way.blockedAt), BLOCKED, width, true);
   }
 
@@ -550,7 +553,7 @@ export class Planner {
       ids.forEach((id, i) => {
         g.beginPath();
         g.arc(at.x, at.z, DOT * px, i * turn, (i + 1) * turn);
-        g.strokeStyle = mateColor(id);
+        g.strokeStyle = this.links.color(id);
         g.lineWidth = (this.picked.has(id) ? 2 : 1.25) * px;
         g.stroke();
       });
@@ -559,7 +562,7 @@ export class Planner {
         const facing = Math.atan2(-Math.cos(yaw), -Math.sin(yaw));
         g.beginPath();
         g.arc(at.x, at.z, (DOT + 4) * px, facing - Math.PI / 4, facing + Math.PI / 4);
-        g.strokeStyle = mateColor(ids[0]);
+        g.strokeStyle = this.links.color(ids[0]);
         g.lineWidth = 2 * px;
         g.stroke();
       }
@@ -573,6 +576,7 @@ export class Planner {
   private fillPanel(): void {
     const mates = this.mates();
     const chosen = this.chosen();
+    const several = bySquad(this.links.squad()).length > 1;
     const rows = this.links.squad().map(({ id, role }, slot) => {
       const ai = mates.includes(id);
       const { order, stops, station } = this.planOf(id);
@@ -580,7 +584,7 @@ export class Planner {
       const doing = order === "go" && !station && stops.length > 0 ? `${stops.length} ${stops.length === 1 ? "waypoint" : "waypoints"}` : ORDER_TEXT[order];
       const life = this.states[id]?.life;
       const what = id === this.links.mine() ? "You" : life === Life.Dead ? "Killed" : life === Life.Downed ? "Down" : !ai ? "Player" : blocked ? "No way there" : order === "go" && stops.length === 0 ? "At their waypoint" : doing;
-      return { id, slot: slot + 1, ai, role: ROLE_TEXT[role], what, blocked, name: this.links.name(id), picked: chosen.includes(id) };
+      return { id, slot: several ? "" : `${slot + 1}  `, ai, role: ROLE_TEXT[role], what, blocked, name: this.links.name(id), picked: chosen.includes(id) };
     });
     const anyStop = chosen.some((id) => this.planOf(id).stops.length > 0);
     const note = performance.now() < this.notice.until ? this.notice.text : chosen.length === 0 ? HELP : "";
@@ -588,6 +592,7 @@ export class Planner {
     if (listed === this.listed) return;
     this.listed = listed;
     this.note.textContent = note;
+    this.list.classList.toggle("several", several);
     this.tools.forEach((b, i) => (b.disabled = chosen.length === 0 || (i === 0 && !anyStop)));
     rows.forEach((r, i) => {
       let b = this.list.children[i] as HTMLButtonElement | undefined;
@@ -600,8 +605,8 @@ export class Planner {
       b.dataset.id = String(r.id);
       b.disabled = !r.ai;
       b.setAttribute("aria-pressed", String(r.picked));
-      const name = make("b", "", `${r.slot}  ${r.name}`);
-      if (r.ai) name.style.color = mateColor(r.id);
+      const name = make("b", "", r.slot + r.name);
+      if (r.ai) name.style.color = this.links.color(r.id);
       b.replaceChildren(name, make("small", "", r.role), make("span", r.blocked ? "blocked" : "", r.what));
     });
     while (this.list.children.length > rows.length) this.list.lastElementChild!.remove();

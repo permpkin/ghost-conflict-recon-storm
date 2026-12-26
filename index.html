@@ -14,7 +14,8 @@
       <aside id="command-side" aria-label="Commander">
         <h2>Commander</h2>
         <dl>
-          <dt>Click, drag, 1–4</dt><dd>pick soldiers. Shift adds</dd>
+          <dt>Click, drag</dt><dd>pick soldiers. Shift adds</dd>
+          <dt>1–4</dt><dd>pick one soldier, or a squad if you have several</dd>
           <dt>Right-click</dt><dd>send them there. Shift adds a waypoint</dd>
           <dt>Right-drag</dt><dd>send them there, to face where you let go</dd>
           <dt>WASD, Q / E, wheel</dt><dd>move, turn and zoom the view</dd>
@@ -58,7 +59,7 @@
         <div id="plan-tools"></div>
         <label id="plan-storeys" hidden>Show up to <span id="plan-height"></span><input id="plan-cut" type="range" step="0.5" /></label>
         <dl>
-          <dt>1–4, A</dt><dd>pick one, or all. Shift adds</dd>
+          <dt>1–4, A</dt><dd>pick one (or a squad if you have several), or all. Shift adds</dd>
           <dt>Click</dt><dd>add a waypoint</dd>
           <dt>Drag</dt><dd>move a waypoint, or pull a new one out of the line</dd>
           <dt>Right-click</dt><dd>remove a waypoint</dd>
@@ -158,20 +159,27 @@
         </div>
         <div class="box">
           <h3>Squad</h3>
-          <fieldset id="squad-size" class="pairs solo">
-            <legend>Soldiers</legend>
-            <label class="pick"><input type="radio" name="soldiers" value="1" /><span>Solo</span></label>
-            <label class="pick"><input type="radio" name="soldiers" value="2" /><span>You + 1 AI</span></label>
-            <label class="pick"><input type="radio" name="soldiers" value="3" /><span>You + 2 AI</span></label>
-            <label class="pick"><input type="radio" name="soldiers" value="4" /><span>You + 3 AI</span></label>
-          </fieldset>
-          <fieldset id="squad-roles" class="pairs solo">
-            <legend>Specialists</legend>
-          </fieldset>
           <fieldset class="solo">
             <legend>Your place</legend>
             <label class="pick"><input type="radio" name="place" value="" checked /><span>In the fight</span></label>
             <label class="pick"><input type="radio" name="place" value="command" /><span>Commander<small>From above, with AI in every soldier</small></span></label>
+          </fieldset>
+          <fieldset class="pairs solo above">
+            <legend>Squads under your command</legend>
+            <label class="pick"><input type="radio" name="squads" value="1" checked /><span>One</span></label>
+            <label class="pick"><input type="radio" name="squads" value="2" /><span>Two</span></label>
+            <label class="pick"><input type="radio" name="squads" value="3" /><span>Three</span></label>
+            <label class="pick"><input type="radio" name="squads" value="4" /><span>Four</span></label>
+          </fieldset>
+          <fieldset id="squad-size" class="pairs solo">
+            <legend>Soldiers<b class="above"> in each squad</b></legend>
+            <label class="pick"><input type="radio" name="soldiers" value="1" /><span><b class="foot">Solo</b><b class="above">1</b></span></label>
+            <label class="pick"><input type="radio" name="soldiers" value="2" /><span><b class="foot">You + 1 AI</b><b class="above">2</b></span></label>
+            <label class="pick"><input type="radio" name="soldiers" value="3" /><span><b class="foot">You + 2 AI</b><b class="above">3</b></span></label>
+            <label class="pick"><input type="radio" name="soldiers" value="4" /><span><b class="foot">You + 3 AI</b><b class="above">4</b></span></label>
+          </fieldset>
+          <fieldset id="squad-roles" class="pairs solo">
+            <legend>Specialists</legend>
           </fieldset>
           <fieldset class="multi">
             <legend>Your place</legend>

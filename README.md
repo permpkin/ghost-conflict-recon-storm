@@ -139,6 +139,8 @@ title, boxes and Back and Deploy at the bottom. Sizes are in `--u`, one step of 
   a squad of fewer than four.
 - **Enemies:** missions keep every enemy the map places. Waves are smaller for squads of fewer than four
   (`WAVES.perMissing`).
+- **Commander:** with "Commander" as your place, you can take one to four squads, which gives 16 soldiers at most (`squadCount()`).
+  Each squad after the first brings half of the map's enemies again, as in co-op, and larger waves.
 - **Alone,** nobody can revive you, so going down ends the mission. Without a medic nobody heals during a mission.
 
 ## Squads
@@ -165,9 +167,12 @@ Mission whether the match has commanders (on unless switched off). It works in c
 - **View:** WASD or the arrows move, Q and E turn, the wheel zooms, Space goes to those picked. [ and ] take roofs off and
   put them back. Only enemies that somebody on the squad has in view are drawn (`client/spotter.ts`). In versus the server
   also leaves out what the side can't see, and holds the commander's viewpoint within `COMMAND_REACH` of the squad.
+- **Several squads** (single player only): 1 to 4 pick a whole squad, as does the top of its column, and a click picks one
+  soldier. Colors tell squads apart. Sent to one place, they line up two squads to a row. When you go down to fight in one
+  squad, the others keep the orders they have.
 - **Other people in the squad** keep their own soldiers and can't be ordered. The squad's score counts for the commander.
-- **In the code:** `Player.commands` in `shared/world.ts` holds the squad someone commands, and the server checks the host's
-  setting and every order. `client/commander.ts` is the view. A new order needs an entry in its `actions` table.
+- **In the code:** `ledBy()` in `shared/world.ts` says which squads someone commands, and the server checks the host's
+  setting and every order. Orders given at once travel in one `orders` message, to stay below the message limit. `client/commander.ts` is the view. A new order needs an entry in its `actions` table.
 
 ## Squad gear
 

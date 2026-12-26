@@ -55,6 +55,9 @@ export type MatchSize = (typeof MATCH_SIZES)[number];
 /** Smallest size of each mode with other people, and what a match gets when nobody chose one. */
 export const DEFAULT_SIZE: Record<Mode, MatchSize> = { coop: 4, waves: 4, versus: 8 };
 
+/** Most squads one player commands in single player. */
+export const MOST_COMMANDED = 4;
+
 /** The size of a single-player match, which nobody can join. There is no versus alone. */
 export const ALONE = 1;
 
@@ -67,6 +70,12 @@ export function squadRoles(size: MatchSize, asked: string | null): readonly Role
   const wanted = asked?.split(",") ?? [];
   const roles = SQUAD_ROLES.filter((r) => wanted.includes(r));
   return roles.length > 0 && size === ALONE ? roles : SQUAD_ROLES;
+}
+
+/** How many squads a single-player match has, all of them the player's. Other matches decide for themselves. */
+export function squadCount(size: MatchSize, asked: string | null): number {
+  const n = Number(asked);
+  return size === ALONE && Number.isInteger(n) && n >= 1 && n <= MOST_COMMANDED ? n : 1;
 }
 
 /** Inputs a player sends at once. Large matches send fewer, larger messages, because servers limit how many they take. */
@@ -129,8 +138,13 @@ export interface PlayerInfo extends Tally {
   next: Team | null;
   /** The squad they chose. They fight with another while there is no room in it, or until it joins next round. */
   squad: number;
-  /** The squad they command from above, with AI in all of its soldiers, or null while they fight themselves. */
-  commands: number | null;
+  /** They command from above, and have no soldier. */
+  commands: boolean;
+  /**
+   * Squads whose AI carries out their orders without them on the ground: the one they command, or in single player
+   * every squad except the one they fight in.
+   */
+  leads: readonly number[];
   /** How many others want this player removed. */
   votes: number;
 }
@@ -359,17 +373,26 @@ export interface AiInput {
   sees: number | null;
 }
 
-export type ClientMessage =
-  /** Oldest first. `view` is what was on screen during the last one. */
-  | { t: "in"; inputs: Input[]; view: number }
-  | { t: "ai"; inputs: AiInput[] }
-  | { t: "switch"; id: number }
+/** What soldiers are told. */
+export type OrderMessage =
   | { t: "order"; order: "follow" | "hold"; to: number | null }
   | { t: "mark"; x: number; y: number; z: number; to: number | null; yaw: number | null; station: Station | null }
   /** Send one AI teammate from place to place. */
   | { t: "path"; to: number; stops: Vec3[] }
   /** Which way soldiers sent somewhere should watch from there: toward this point. */
-  | { t: "face"; x: number; z: number; to: number | null }
+  | { t: "face"; x: number; z: number; to: number | null };
+
+/** Orders sent at once: somewhere to go and which way to face, for everyone a commander can have. */
+export const MAX_ORDERS = MOST_COMMANDED * SQUAD_SIZE * 2;
+
+export type ClientMessage =
+  | OrderMessage
+  /** Several orders, oldest first, so that commanding many soldiers doesn't take many messages. */
+  | { t: "orders"; list: OrderMessage[] }
+  /** Oldest first. `view` is what was on screen during the last one. */
+  | { t: "in"; inputs: Input[]; view: number }
+  | { t: "ai"; inputs: AiInput[] }
+  | { t: "switch"; id: number }
   | { t: "team"; team: Team }
   /** Join a squad, or lead one of your own with null. */
   | { t: "squad"; squad: number | null }
@@ -459,6 +482,36 @@ function parseInput(v: unknown): Input | null {
 }
 
 /** Returns null for anything malformed. */
+function parseOrder(m: unknown): OrderMessage | null {
+  if (!isObject(m)) return null;
+  switch (m.t) {
+    case "order":
+      return (m.order === "follow" || m.order === "hold") && isRecipient(m.to)
+        ? { t: "order", order: m.order, to: m.to }
+        : null;
+    case "mark": {
+      const station = parseStation(m.station);
+      return station !== undefined && isPosition(m.x) && isPosition(m.y) && isPosition(m.z) && isRecipient(m.to) &&
+        (m.yaw === null || inRange(m.yaw, -7, 7))
+        ? { t: "mark", x: m.x, y: m.y, z: m.z, to: m.to, yaw: m.yaw, station }
+        : null;
+    }
+    case "path": {
+      if (!isId(m.to) || !Array.isArray(m.stops) || m.stops.length === 0 || m.stops.length > MAX_STOPS) return null;
+      const stops: Vec3[] = [];
+      for (const p of m.stops as unknown[]) {
+        if (!isObject(p) || !isPosition(p.x) || !isPosition(p.y) || !isPosition(p.z)) return null;
+        stops.push({ x: p.x, y: p.y, z: p.z });
+      }
+      return { t: "path", to: m.to, stops };
+    }
+    case "face":
+      return isPosition(m.x) && isPosition(m.z) && isRecipient(m.to) ? { t: "face", x: m.x, z: m.z, to: m.to } : null;
+    default:
+      return null;
+  }
+}
+
 export function parseClientMessage(raw: string): ClientMessage | null {
   let m: unknown;
   try {
@@ -486,28 +539,16 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     }
     case "switch":
       return isId(m.id) ? { t: "switch", id: m.id } : null;
+    case "orders": {
+      if (!Array.isArray(m.list) || m.list.length === 0 || m.list.length > MAX_ORDERS) return null;
+      const list = (m.list as unknown[]).map(parseOrder).filter((o) => o !== null);
+      return list.length === m.list.length ? { t: "orders", list } : null;
+    }
     case "order":
-      return (m.order === "follow" || m.order === "hold") && isRecipient(m.to)
-        ? { t: "order", order: m.order, to: m.to }
-        : null;
-    case "mark": {
-      const station = parseStation(m.station);
-      return station !== undefined && isPosition(m.x) && isPosition(m.y) && isPosition(m.z) && isRecipient(m.to) &&
-        (m.yaw === null || inRange(m.yaw, -7, 7))
-        ? { t: "mark", x: m.x, y: m.y, z: m.z, to: m.to, yaw: m.yaw, station }
-        : null;
-    }
-    case "path": {
-      if (!isId(m.to) || !Array.isArray(m.stops) || m.stops.length === 0 || m.stops.length > MAX_STOPS) return null;
-      const stops: Vec3[] = [];
-      for (const p of m.stops as unknown[]) {
-        if (!isObject(p) || !isPosition(p.x) || !isPosition(p.y) || !isPosition(p.z)) return null;
-        stops.push({ x: p.x, y: p.y, z: p.z });
-      }
-      return { t: "path", to: m.to, stops };
-    }
+    case "mark":
+    case "path":
     case "face":
-      return isPosition(m.x) && isPosition(m.z) && isRecipient(m.to) ? { t: "face", x: m.x, z: m.z, to: m.to } : null;
+      return parseOrder(m);
     case "team":
       return m.team === 0 || m.team === 1 ? { t: "team", team: m.team } : null;
     case "squad":

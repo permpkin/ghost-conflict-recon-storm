@@ -73,6 +73,13 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 
 #squad { position: absolute; left: 16px; bottom: 16px; display: flex; gap: 6px; }
 .card { width: 112px; padding: 6px 8px; background: var(--panel); border: 1px solid rgb(111 151 173 / 0.45); font-size: 13px; }
+#squad.several { align-items: flex-end; }
+#squad .column { width: 130px; }
+#squad .column > b { display: block; padding: 3px 8px; font-size: 13px; font-weight: 600; white-space: pre; background: var(--panel); border-bottom: 2px solid var(--squad); }
+#squad .column .card { width: auto; padding: 2px 8px 4px; border-top: 0; }
+#squad .column .card.picked { box-shadow: -3px 0 0 var(--order); }
+#squad .column .card .role { display: none; }
+#squad .column .card.down .role { display: block; }
 .card.mine { border-color: var(--warn); }
 .card .who { display: flex; justify-content: space-between; }
 .card .role { color: var(--glow); font-size: 12px; }
@@ -160,7 +167,8 @@ body:has(#menu:not([hidden])) #view { filter: saturate(0.4) brightness(var(--bri
 #menu .pick [type="checkbox"] + span::after { content: "Off"; float: right; }
 #menu .pick [type="checkbox"]:checked + span::after { content: "On"; }
 #menu.alone .multi, #menu:not(.alone) .solo { display: none; }
-#menu .pick b { font-weight: inherit; }
+#menu:has([name="place"][value="command"]:checked) .foot, #menu:not(:has([name="place"][value="command"]:checked)) .above { display: none; }
+#menu :is(.pick, legend) b { font-weight: inherit; }
 #menu .pairs { grid-template-columns: 1fr 1fr; }
 #menu .pairs .pick [type="checkbox"] + span::after { content: none; }
 #menu .pick :focus-visible + span { outline: 2px solid #fff; outline-offset: 1px; }
@@ -201,6 +209,11 @@ p.row { margin: 0; }
 #plan-mates small { font-size: 13px; color: var(--glow); }
 #plan-mates span { grid-column: 1 / -1; font-size: 13px; color: #dcebf2; }
 #plan-mates .blocked { color: #f0a48f; }
+/* Two squads to a column. */
+#plan-mates.several { grid-template-rows: repeat(8, auto); grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px 6px; }
+#plan-mates.several button { grid-template-columns: 1fr; gap: 0; padding: 3px 8px; font-size: 13px; }
+#plan-mates.several small { display: none; }
+#plan-mates.several span { font-size: 11px; }
 #plan-note { margin: 0; color: var(--warn); }
 #plan-note:empty { display: none; }
 #plan-storeys input { display: block; width: 100%; }
@@ -222,7 +235,7 @@ body:has(#plan:not([hidden])) :is(#orders, #weapon, #tags, #signs, #prompt, #ban
 #command-tools button { padding: 4px 8px; text-align: left; }
 #command-tools kbd { display: inline-block; min-width: 44px; font: inherit; color: var(--warn); }
 .commanding :is(#orders, #weapon, #threat, #stealth, #reticle) { visibility: hidden; }
-.commanding .card { pointer-events: auto; cursor: pointer; }
+.commanding :is(.card, .column) { pointer-events: auto; cursor: pointer; }
 
 /* The panel lies over the left of the stage. The rest of the section is for turning the soldier. */
 #gear { position: fixed; inset: 0; cursor: grab; touch-action: none; }

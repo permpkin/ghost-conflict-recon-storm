@@ -8,6 +8,8 @@ import {
   type MatchSummary,
   MAX_MESSAGE_BYTES,
   matchSize,
+  type OrderMessage,
+  squadCount,
   squadRoles,
   type Mode,
   parseClientMessage,
@@ -117,13 +119,13 @@ export class Match extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** The first player in a room picks its mode, map, difficulty and roles, and whether strangers can join. */
+  /** The first player in a room picks its mode, map, difficulty, roles and squads, and whether strangers can join. */
   private begin({ map, sent }: OpenedMap, params: URLSearchParams): void {
     this.open = params.get("visit") === "public";
     const mode = (params.get("mode") ?? "coop") as Mode;
     const size = matchSize(mode, params.get("size"));
     const roles = squadRoles(size, params.get("roles"));
-    this.world = new World(mode, Math.random, map, this.open, size, difficultyOf(params.get("difficulty")), params.get("commanders") !== "off", roles);
+    this.world = new World(mode, Math.random, map, this.open, size, difficultyOf(params.get("difficulty")), params.get("commanders") !== "off", roles, squadCount(size, params.get("squads")));
     this.invite = newKey(12);
     this.accounts.clear();
     this.removed.clear();
@@ -213,17 +215,14 @@ export class Match extends DurableObject<Env> {
       case "switch":
         this.world.switchSoldier(c.id, m.id);
         break;
+      case "orders":
+        for (const order of m.list) obey(this.world, c.id, order);
+        break;
       case "order":
-        this.world.setOrder(c.id, m.order, m.to);
-        break;
       case "mark":
-        this.world.placeMark(c.id, m, m.to, m.yaw, m.station);
-        return;
       case "path":
-        this.world.setPath(c.id, m.to, m.stops);
-        break;
       case "face":
-        this.world.setFacing(c.id, m, m.to);
+        obey(this.world, c.id, m);
         break;
       case "team":
         if (!this.world.chooseTeam(c.id, m.team)) {
@@ -467,6 +466,19 @@ export class Match extends DurableObject<Env> {
     this.timer = null;
     this.world = null;
     this.map = null;
+  }
+}
+
+function obey(world: World, by: number, m: OrderMessage): void {
+  switch (m.t) {
+    case "order":
+      return world.setOrder(by, m.order, m.to);
+    case "mark":
+      return world.placeMark(by, m, m.to, m.yaw, m.station);
+    case "path":
+      return world.setPath(by, m.to, m.stops);
+    case "face":
+      return world.setFacing(by, m, m.to);
   }
 }
 
