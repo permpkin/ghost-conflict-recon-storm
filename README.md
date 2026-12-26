@@ -40,7 +40,7 @@ sounds and voices, and you can play its levels.
   you need its permission for that. Move `.local/assets` away first to deploy the game with its own look.
 - **Never in git:** it ignores the original folders, `.local/` and `dist/`. A build from a fresh clone has none of them.
 - **Limits:** Cloudflare takes files of up to 25 MiB, and 20,000 of them on the free plan. A first visit downloads about
-  26 MB of models and 4 MB of sounds, and each level adds its own files when it's opened.
+  26 MB of models and 8 MB of sounds, and each level adds its own files when it's opened.
 - **Which ones are used** is listed in `client/model-list.ts` and `client/motion-list.ts`.
 - **Without them**, or for anything missing, everything keeps its own look. Palms do
   without Desert Siege.
