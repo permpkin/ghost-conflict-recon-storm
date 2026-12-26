@@ -4,9 +4,9 @@ import { GRENADE_BLAST } from "../shared/grenade";
 import { Grip, isBehind, prisonerSpot } from "../shared/hold";
 import { crateInReach, gunInReach, KIT_KINDS, KITS, limitAim, setupSpot } from "../shared/kits";
 import { isLevelId, levelMap } from "../shared/level";
-import { isLevelEdit, type LevelEdit } from "../shared/map-file";
+import { isLevelEdit, type LevelEdit, type MapFile } from "../shared/map-file";
 import { type GameMap, raycastWorld, terrainHeight } from "../shared/map";
-import { buildMap } from "../shared/map-build";
+import { buildMap, isTooMuch, TOO_MUCH } from "../shared/map-build";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
 import { gunIn, type Outfit, STANDARD } from "../shared/loadout";
 import { aimDirection, angleDelta, damp, pointAlong } from "../shared/math";
@@ -17,6 +17,7 @@ import {
   isRoomCode,
   MATCH_SIZES,
   matchSize,
+  type LevelRef,
   type MapInfo,
   MODES,
   MOODS,
@@ -56,11 +57,18 @@ import { GrenadeView } from "./grenades";
 import { Hud } from "./hud";
 import { DrivePredictor, quat } from "./driving";
 import { Menu } from "./menu";
+import type { MatchFeed } from "./feed";
 import { Connection, type JoinOptions } from "./net";
 import { GroundPaths } from "./ground-paths";
 import { mateColor, SquadOrders } from "./orders";
 import { Planner } from "./planner";
 import { Predictor } from "./prediction";
+import { ReplayCamera } from "./replay/camera";
+import { DAMAGED, ReplayError, ReplayFile } from "./replay/file";
+import { ReplayList } from "./replay/list";
+import { ReplayPanel } from "./replay/panel";
+import { Replay } from "./replay/replay";
+import { keepReplay } from "./replay/store";
 import { ALERT } from "../shared/awareness";
 import { surfaceAt } from "../shared/surface";
 import { footNoise, isHidden, lightAt, STEALTH, visibility } from "../shared/stealth";
@@ -102,6 +110,9 @@ if (AT_HOME) await Promise.all([loadOriginals(), loadMotions()]);
 const hud = new Hud();
 const sound = new Sound();
 let net: Connection | null = null;
+let replay: Replay | null = null;
+/** The match on screen, played or replayed. */
+const shown = (): MatchFeed | null => net ?? replay;
 let views: SoldierView[] = [];
 let states: SoldierState[] = [];
 let carViews: (VehicleView | undefined)[] = [];
@@ -110,9 +121,9 @@ let seq = 0;
 let owed = 0;
 let lastFrame = performance.now();
 
-const roster = (id: number): RosterEntry | undefined => net?.roster[id];
+const roster = (id: number): RosterEntry | undefined => shown()?.roster[id];
 const outfitOf = (id: number): Outfit => roster(id)?.outfit ?? STANDARD.assault;
-const myTeam = (): Team => net?.players.find((p) => p.id === net?.you)?.team ?? 0;
+const myTeam = (): Team => replay?.file.header.team ?? net?.players.find((p) => p.id === net?.you)?.team ?? 0;
 
 let squad = 0;
 /** Our squad: the soldiers we give orders to. It is that of the soldier we have, or last had. */
@@ -150,6 +161,7 @@ const controls = new Controls(canvas, {
     controls.suspend();
     planner.show(states);
   },
+  watchReplay: () => void watchLast(),
 });
 
 /** The planning map. The match goes on while it is open, and our soldier stands still. */
@@ -295,7 +307,7 @@ function currentRide(soldier: number | undefined) {
 
 /** The gun a soldier is manning in the newest snapshot. */
 function currentPost(soldier: number | null | undefined) {
-  const row = net?.latest?.k.guns.find((g) => g[10] !== null && g[10] === soldier);
+  const row = shown()?.latest?.k.guns.find((g) => g[10] !== null && g[10] === soldier);
   return row ? { id: row[0], gun: gunOfRow(row), rounds: row[9], row } : null;
 }
 let lastPost: { id: number; lobs: boolean } | null = null;
@@ -310,7 +322,7 @@ function followPost(post: ReturnType<typeof currentPost>): void {
 
 function onRoster(soldiers: RosterEntry[]): void {
   clearViews();
-  views = soldiers.map((r) => new SoldierView(r, map, sceneryView.physics, net?.mode === "versus"));
+  views = soldiers.map((r) => new SoldierView(r, map, sceneryView.physics, shown()?.mode === "versus"));
   scene.add(...views.map((v) => v.group));
   predictor.reconcile(null);
   orders.reset();
@@ -321,7 +333,7 @@ function onRecruits(soldiers: RosterEntry[]): void {
     const old = views[r.id];
     if (old) scene.remove(old.group);
     old?.dispose();
-    views[r.id] = new SoldierView(r, map, sceneryView.physics, net?.mode === "versus");
+    views[r.id] = new SoldierView(r, map, sceneryView.physics, shown()?.mode === "versus");
     scene.add(views[r.id].group);
   }
 }
@@ -355,7 +367,7 @@ function onOwn(state: OwnState | null): void {
 }
 
 const label = (id: number): string => {
-  const human = net?.players.find((p) => p.id === net?.latest?.s[id]?.[10]);
+  const human = shown()?.players.find((p) => p.id === shown()?.latest?.s[id]?.[10]);
   return human?.name ?? roster(id)?.name ?? "Unknown";
 };
 
@@ -366,7 +378,7 @@ function onEvents(events: GameEvent[]): void {
       case "shot": {
         const view = views[e.id];
         const mine = e.id === predictor.soldier;
-        if (e.mounted) arsenal.fired(e.id, net!.latest!.k);
+        if (e.mounted) arsenal.fired(e.id, shown()!.latest!.k);
         const from = view?.group.visible && !e.mounted ? view.muzzleWorld() : new THREE.Vector3(...e.from);
         const to = new THREE.Vector3(...e.to);
         if (!mine) {
@@ -383,7 +395,7 @@ function onEvents(events: GameEvent[]): void {
         if (e.id === predictor.soldier) meter.sinceShot = 0;
         const from = new THREE.Vector3(e.from.x, e.from.y, e.from.z);
         if (e.id !== predictor.soldier) playShot(e.id, from, true);
-        arsenal.fired(e.id, net!.latest!.k);
+        arsenal.fired(e.id, shown()!.latest!.k);
         arsenal.launch(e.from, e.v);
         break;
       }
@@ -618,6 +630,7 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
   const dt = Math.min((now - lastFrame) / 1000, 0.25);
   lastFrame = now;
+  if (replay) return replayFrame(replay, dt, now);
   owed = Math.min(owed + dt, DT * 6);
   while (owed >= DT) {
     owed -= DT;
@@ -656,22 +669,7 @@ function frame(now: number): void {
     };
   }
   placePrisoners(own);
-  cars.forEach((c, i) => {
-    let view = carViews[i];
-    if (c.status === VehicleStatus.Gone) {
-      if (view) scene.remove(view.group);
-      carViews[i] = undefined;
-      return;
-    }
-    if (!view) scene.add((carViews[i] = view = new VehicleView(c.kind, map)).group);
-    view.update(dt, c, { effects, glass, heard: heardBreaking });
-    // Riders go exactly where the drawn vehicle is.
-    c.seats.forEach((id, seat) => {
-      if (id === null || !states[id]) return;
-      const { yaw } = VEHICLES[c.kind].seats[seat];
-      states[id] = { ...states[id], ...seatPoint(c, c.kind, seat), ride: { q: quat(c), yaw, driving: seat === 0 } };
-    });
-  });
+  drawCars(dt);
   const ride = own && currentRide(mine ?? undefined);
   const car = ride && cars[ride.id];
   if (own && ride && car) {
@@ -680,11 +678,7 @@ function frame(now: number): void {
   } else {
     chase.id = -1;
   }
-  sceneryView.physics.eye.copy(camera.position);
-  if (net?.latest) arsenal.pose(dt, net.latest.k, states, views);
-  views.forEach((v, i) => states[i] && v.update(dt, states[i]));
-  sceneryView.update(dt, states, cars);
-  views.forEach((v, i) => states[i] && v.settle());
+  drawSoldiers(dt);
 
   const alive = own && mine !== null && states[mine]?.life === Life.Active;
   const post = alive ? predictor.post : null;
@@ -715,12 +709,7 @@ function frame(now: number): void {
   const throwing = alive && own.windup > 0 ? overCover(map, { ...own, yaw: controls.yaw, pitch: controls.pitch }, predictor.covers) : null;
   const thrown = net?.grenades() ?? [];
   grenades.update(dt, thrown, throwing, cars);
-  effects.update(dt);
-  arsenal.update(dt, net?.latest?.k ?? null, camera, now);
-  glass.update(dt);
-  leaves.update(dt);
-  gore.update(dt, views);
-  updateEngine();
+  drawTraces(dt, now);
   updateHud(alive ? own : null, thrown);
   updateMeter(dt, alive ? own : null, car ? { driving: ride.seat === 0, speed: carViews[ride.id]?.speed ?? 0 } : null);
   const onFoot = alive && usesCover();
@@ -739,6 +728,78 @@ function frame(now: number): void {
   hideFarAway();
   if (gear.open) gear.draw(renderer, dt);
   else renderer.render(scene, camera);
+}
+
+function drawCars(dt: number): void {
+  cars.forEach((c, i) => {
+    let view = carViews[i];
+    if (c.status === VehicleStatus.Gone) {
+      if (view) scene.remove(view.group);
+      carViews[i] = undefined;
+      return;
+    }
+    if (!view) scene.add((carViews[i] = view = new VehicleView(c.kind, map)).group);
+    view.update(dt, c, { effects, glass, heard: heardBreaking });
+    // Riders go exactly where the drawn vehicle is.
+    c.seats.forEach((id, seat) => {
+      if (id === null || !states[id]) return;
+      const { yaw } = VEHICLES[c.kind].seats[seat];
+      states[id] = { ...states[id], ...seatPoint(c, c.kind, seat), ride: { q: quat(c), yaw, driving: seat === 0 } };
+    });
+  });
+}
+
+function drawSoldiers(dt: number): void {
+  const arms = shown()?.latest?.k;
+  sceneryView.physics.eye.copy(camera.position);
+  if (arms) arsenal.pose(dt, arms, states, views);
+  views.forEach((v, i) => states[i] && v.update(dt, states[i]));
+  sceneryView.update(dt, states, cars);
+  views.forEach((v, i) => states[i] && v.settle());
+}
+
+/** What shots, blasts and engines leave in the air. */
+function drawTraces(dt: number, now: number): void {
+  effects.update(dt);
+  arsenal.update(dt, shown()?.latest?.k ?? null, camera, now);
+  glass.update(dt);
+  leaves.update(dt);
+  gore.update(dt, views);
+  updateEngine();
+}
+
+/** The same picture as in a match, without anyone to steer. */
+function replayFrame(played: Replay, dt: number, now: number): void {
+  try {
+    const step = played.advance(dt);
+    if (step > 0) {
+      ({ soldiers: states, cars } = played.sample());
+      placePrisoners(null);
+      drawCars(step);
+      drawSoldiers(step);
+    }
+    const watched = panel.watched;
+    const focus = replayCamera.place(dt, map, watched === null ? undefined : states[watched]);
+    cam.fov = camera.fov = BASE_FOV;
+    camera.updateProjectionMatrix();
+    moveSun(sun, focus.x, focus.y, focus.z);
+    if (step > 0) {
+      grenades.update(step, played.grenades(), null, cars);
+      drawTraces(step, now);
+    } else {
+      sound.engine(0, 0, false, 0);
+      // The camera may have turned to someone who was out of its view.
+      views.forEach((v, i) => (v.group.visible = states[i]?.hidden === false));
+    }
+    paths.begin(dt, [], []);
+    paths.end();
+    signs.update(dt, camera, null, states);
+    panel.update();
+    hideFarAway();
+    renderer.render(scene, camera);
+  } catch (error) {
+    replayFailed(error);
+  }
 }
 
 /** Prisoners are drawn right in front of whoever holds them, however far behind either of their updates is. */
@@ -801,6 +862,7 @@ function updateHud(own: Body | null, thrown: GrenadeRow[]): void {
   hud.setStatus(waveLine() ?? `Enemies left: ${enemies}`, scoreLine(), `Room ${net.room}, ${net.players.length} online`);
   hud.setBanner(phase !== "playing" ? roundBanner(team) : own ? waveBanner() : "");
   hud.setDeath(phase === "playing" && isDown() ? deathNotes() : null);
+  hud.offerReplay(replayOffered());
   board.update({ free: !controls.captured && !planner.open && !gear.open, held: controls.scoreboard });
   const danger = own && thrown.some(([, x, , z]) => Math.hypot(x - own.x, z - own.z) < GRENADE_BLAST.radius + 1);
   hud.setPrompt(danger ? "Grenade!" : promptFor(own, mine));
@@ -988,6 +1050,90 @@ function randomRoom(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => letters[b % letters.length]).join("");
 }
 
+/** When our soldier is down or the squad has lost, and the mission can be watched again. */
+const replayOffered = (): boolean =>
+  net !== null && net.recorder.ready && (net.phase === "playing" ? isDown() : net.phase === `won${myTeam() === 0 ? 1 : 0}`);
+
+/** Leave the match and watch what was recorded of it. */
+async function watchLast(): Promise<void> {
+  if (!replayOffered()) return;
+  const recording = net!.recorder.finish();
+  leaveMatch("Opening the replay");
+  try {
+    if (recording) await openReplay((await recording).file);
+  } catch (error) {
+    replayFailed(error);
+  }
+}
+
+async function openReplay(blob: Blob): Promise<void> {
+  const file = await ReplayFile.open(blob);
+  const given: MapFile | LevelRef = file.header.map;
+  let show: () => void;
+  if ("level" in given) show = await openLevel(given.level, given.edit, given.stamp);
+  else {
+    if (isTooMuch(given)) throw new ReplayError(TOO_MUCH);
+    show = () => changeMap(buildMap(given));
+  }
+  // They joined a match or opened another replay meanwhile.
+  if (shown()) return;
+  show();
+  let changed = false;
+  const opened: Replay = new Replay(file, scenery, {
+    roster(soldiers) {
+      onRoster(soldiers);
+      changed = true;
+    },
+    recruits(soldiers) {
+      onRecruits(soldiers);
+      changed = true;
+    },
+    events: onEvents,
+    own() {
+      // Only now is it known which soldiers are people.
+      if (changed) panel.people(opened.roster, myTeam());
+      changed = false;
+    },
+  }, (error) => replay === opened && replayFailed(error));
+  replay = opened;
+  sound.unlock();
+  menu.hidden = true;
+  panel.open();
+  await opened.jump(0);
+}
+
+function closeReplay(message: string): void {
+  replay?.stop();
+  replay = null;
+  panel.close();
+  clearViews();
+  sound.engine(0, 0, false, 0);
+  showMenu(message);
+}
+
+function replayFailed(error: unknown): void {
+  console.error("The replay stopped", error);
+  // They already moved on to a match.
+  if (net) return;
+  closeReplay(error instanceof ReplayError || (!replay && error instanceof Error) ? error.message : DAMAGED);
+}
+
+function watch(blob: Blob): void {
+  notice.textContent = "Opening the replay";
+  openReplay(blob).catch(replayFailed);
+}
+
+const replayCamera = new ReplayCamera(canvas, camera, () => replay !== null);
+const panel = new ReplayPanel({
+  replay: () => replay,
+  camera: replayCamera,
+  name: (id) => label(id),
+  here: (id) => states[id]?.hidden === false,
+  close: () => closeReplay(""),
+});
+const replayList = new ReplayList({ watch, notice: (text) => (notice.textContent = text) });
+document.getElementById("replay-offer")!.addEventListener("click", () => void watchLast());
+
 function showMenu(message: string): void {
   planner.close(false);
   gear.close();
@@ -1046,6 +1192,14 @@ function join(choice: Omit<JoinOptions, "name" | "team" | "invite" | "outfits"> 
         orders.reset();
         showMenu(reason);
       },
+      recorded(recording) {
+        keepReplay(recording).then(() => replayList.refresh(), (error: unknown) => {
+          console.error("The replay couldn't be kept", error);
+          const text = "This browser had no room to keep the replay";
+          if (net) hud.addFeed(text);
+          else notice.textContent = text;
+        });
+      },
     },
   );
   net = connection;
@@ -1057,17 +1211,19 @@ function join(choice: Omit<JoinOptions, "name" | "team" | "invite" | "outfits"> 
 
 let shareLink = "";
 
+function leaveMatch(message: string): void {
+  net?.close();
+  net = null;
+  clearViews();
+  predictor.reconcile(null);
+  orders.reset();
+  showMenu(message);
+}
+
 const board = new Board({
   net: () => net,
   resume: () => controls.capture(),
-  leave() {
-    net?.close();
-    net = null;
-    clearViews();
-    predictor.reconcile(null);
-    orders.reset();
-    showMenu("");
-  },
+  leave: () => leaveMatch(""),
   link: () => shareLink,
 });
 
@@ -1102,6 +1258,7 @@ for (const id of ["open-gear", "board-gear"]) document.getElementById(id)!.addEv
 const menuPanel = new Menu({
   notice: (text) => (notice.textContent = text),
   joinListed: ({ room, mode }) => join({ room, mode, size: null, map: "", visit: "listed", ownSquad: chosen().ownSquad }),
+  openReplays: () => replayList.refresh(),
   openPublic: () => join({ ...chosen(), room: randomRoom(), visit: "public" }),
 });
 
@@ -1179,7 +1336,7 @@ async function previewMap(): Promise<void> {
       const file = await fetchMap(id);
       show = isLevelEdit(file) ? await openLevel(file.level, file) : () => changeMap(buildMap(file));
     }
-    if (!net && mapField.value === id) show();
+    if (!shown() && mapField.value === id) show();
   } catch (error) {
     notice.textContent = error instanceof Error ? error.message : "That map couldn't be loaded";
   }
@@ -1210,6 +1367,8 @@ if (import.meta.env.DEV) {
   Object.assign(window, {
     debug: {
       get net() { return net; },
+      get replay() { return replay; },
+      get states() { return states; },
       get cars() { return carViews; },
       get soldiers() { return views; },
       get predictor() { return predictor; },

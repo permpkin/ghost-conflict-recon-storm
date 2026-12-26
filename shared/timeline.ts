@@ -32,6 +32,11 @@ class Track<R extends Row> {
     while (this.copies.length > KEEP) this.copies.shift();
   }
 
+  /** The newest copy, as an update for someone who has none yet. */
+  whole(): Update<R> {
+    return [...this.copies.at(-1)!.row, 0, this.pace.every];
+  }
+
   at(view: number): Between<R> {
     const { a, b, t } = around(this.copies, view - this.pace.lagAt(view));
     return { a: a.row, b: b.row, t };
@@ -63,6 +68,13 @@ export class Timeline {
     this.grenades.push({ tick: m.tick, rows: now.g });
     if (this.grenades.length > KEEP) this.grenades.shift();
     return (this.latest = now);
+  }
+
+  /** The newest state of everything in one snapshot, for a timeline that starts here. Null before the first snapshot. */
+  whole(): SnapMessage | null {
+    if (!this.latest) return null;
+    const { s: _s, v: _v, e: _e, ...rest } = this.latest;
+    return { ...rest, t: "snap", s: this.soldiers.map((track) => track.whole()), v: this.vehicles.map((track) => track.whole()) };
   }
 
   soldiersAt(view: number): Between<SoldierRow>[] {
@@ -102,9 +114,8 @@ function merge<R extends Row>(
 ): R[] {
   const rows = before ? [...before] : [];
   for (const update of updates) {
-    const every = update.pop() as number;
-    const gap = update.pop() as number;
-    const row = update as unknown as R;
+    const [gap, every] = update.slice(-2) as [number, number];
+    const row = update.slice(0, -2) as unknown as R;
     rows[row[0]] = row;
     (tracks[row[0]] ??= new Track(isBlank)).add(tick, row, gap, every);
   }

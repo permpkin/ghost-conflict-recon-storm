@@ -105,10 +105,14 @@ export const MARGIN = 8;
 const covers = (b: Box, x: number, z: number, room: number) =>
   Math.abs(x - b.x) < b.hx + room && Math.abs(z - b.z) < b.hz + room;
 
+/** Setting this map up would take too long. Expects a file from `parseMapFile`. */
+export const isTooMuch = (file: MapFile, map = buildMap(file)): boolean =>
+  map.boxes.filter((b) => b.kind !== "glass").length > MAX_BOXES * (MAX_ITEMS[file.size] / MAX_ITEMS[240]) || sceneryCost(map.boxes, MAX_COST) > MAX_COST;
+
 /** Reasons this map can't be played, in words for its author. Expects a file from `parseMapFile`. */
 export function mapProblems(file: MapFile): string[] {
   const map = buildMap(file);
-  if (map.boxes.filter((b) => b.kind !== "glass").length > MAX_BOXES * (MAX_ITEMS[file.size] / MAX_ITEMS[240]) || sceneryCost(map.boxes, MAX_COST) > MAX_COST) return [TOO_MUCH];
+  if (isTooMuch(file, map)) return [TOO_MUCH];
 
   const out: string[] = [];
   const enemies = countEnemies(file);

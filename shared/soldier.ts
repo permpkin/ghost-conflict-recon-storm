@@ -576,7 +576,7 @@ export const RIDER_CAMERA_RISE = 0.5;
  * Start of the over-the-shoulder sight line. The camera sits further back on this same line,
  * so the reticle and the server agree on what is being aimed at.
  */
-export function sightOrigin(map: GameMap, b: Body, side = sideOf(b.buttons), rise = CAMERA_RISE): Vec3 {
+export function sightOrigin(map: GameMap, b: Parameters<typeof eyePosition>[0] & Pick<Body, "buttons">, side = sideOf(b.buttons), rise = CAMERA_RISE): Vec3 {
   const pivot = eyePosition(b);
   pivot.y += rise;
   const sign = Math.sign(side || 1);

@@ -1,12 +1,11 @@
-import { DIVE_TIME, type DiveKind } from "../shared/dive";
 import { AI_INTERVAL, AiDirector } from "../shared/ai";
 import { type Outfits, packOutfits } from "../shared/loadout";
-import { angleDelta, lerp, type Vec3 } from "../shared/math";
+import type { MapFile } from "../shared/map-file";
+import type { Vec3 } from "../shared/math";
 import { keepsWheel } from "../shared/orders";
 import {
   type AlertRow,
   type GameEvent,
-  type GrenadeRow,
   type HeardRow,
   inputsPerMessage,
   type LevelRef,
@@ -17,32 +16,19 @@ import {
   type Order,
   type OrderRow,
   ORDERS,
-  type OwnState,
   packAi,
   packInput,
   type Phase,
-  type PlayerInfo,
-  type RosterEntry,
   round,
   type ServerMessage,
-  type Snapshot,
-  type SoldierRow,
   type Station,
   type Team,
-  type VehicleRow,
   type Visit,
 } from "../shared/protocol";
-import type { MapFile } from "../shared/map-file";
 import type { Scenery } from "../shared/scenery";
-import { Timeline } from "../shared/timeline";
-import { type Input, Life, MAX_HP, TICK_RATE } from "../shared/soldier";
-import { VehicleStatus } from "../shared/fleet";
-import { VEHICLE_KINDS } from "../shared/vehicle";
-import type { SoldierState } from "./soldier-view";
-import type { CarState } from "./vehicle-view";
-
-/** Other soldiers are drawn this far in the past, so there are always two snapshots to blend. */
-const DELAY_TICKS = 3.5;
+import { type Input, TICK_RATE } from "../shared/soldier";
+import { DELAY_TICKS, type FeedHandlers, MatchFeed } from "./feed";
+import { Recorder, type Recording } from "./replay/recorder";
 
 export interface JoinOptions {
   room: string;
@@ -59,40 +45,31 @@ export interface JoinOptions {
   invite: string;
 }
 
-export interface NetHandlers {
+export interface NetHandlers extends FeedHandlers {
   /** Build the world for this match. Null when the player left meanwhile. */
   map(given: MapFile | LevelRef): Promise<Scenery | null>;
-  roster(soldiers: RosterEntry[]): void;
-  /** New people arrived. Some take the places of others who were gone. */
-  recruits(soldiers: RosterEntry[]): void;
-  events(events: GameEvent[]): void;
-  own(state: OwnState | null): void;
   welcome(): void;
   result(match: MatchSummary): void;
   notice(text: string): void;
   closed(reason: string): void;
+  /** A mission that is worth another look is over. */
+  recorded(recording: Recording): void;
 }
 
-export class Connection {
-  you = 0;
+export class Connection extends MatchFeed {
   room = "";
-  mode: Mode = "coop";
   size: MatchSize = 4;
   /** Strangers can find this match in the public list. */
   open = false;
   /** Lets friends without an account join a public match. */
   invite = "";
-  roster: RosterEntry[] = [];
-  players: PlayerInfo[] = [];
+  readonly recorder: Recorder;
   private readonly socket: WebSocket;
-  private readonly timeline = new Timeline();
   private unsent: Input[] = [];
   private lastButtons = 0;
   private clock: number | null = null;
-  private scenery: Scenery | null = null;
   private ai: AiDirector | null = null;
   private readonly aiTimer: ReturnType<typeof setInterval>;
-  private rosterStale = false;
   /** What arrived while the map was still being opened. */
   private waiting: ServerMessage[] | null = null;
 
@@ -100,6 +77,8 @@ export class Connection {
     options: JoinOptions,
     private readonly on: NetHandlers,
   ) {
+    super(on);
+    this.recorder = new Recorder(this, (recording) => on.recorded(recording));
     const url = new URL(`/ws/${options.room}`, location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("mode", options.mode);
@@ -115,14 +94,10 @@ export class Connection {
     this.socket.addEventListener("message", (e) => this.receive(JSON.parse(String(e.data)) as ServerMessage));
     this.socket.addEventListener("close", (e) => {
       clearInterval(this.aiTimer);
+      this.recorder.leave();
       on.closed(e.reason || (this.you ? "Connection lost" : "Couldn't connect to the match"));
     });
     this.aiTimer = setInterval(() => this.runAi(), AI_INTERVAL * 1000);
-  }
-
-  /** The newest state of everything, however long ago each part of it was sent. */
-  get latest(): Snapshot | null {
-    return this.timeline.latest;
   }
 
   /** Sides whose AI this browser runs. */
@@ -165,6 +140,7 @@ export class Connection {
     const messages: ServerMessage[] = (this.waiting = []);
     this.scenery = await this.on.map(given);
     if (!this.scenery) return;
+    this.recorder.begin(given);
     this.ai = new AiDirector(this.scenery.map);
     this.scenery.listen((area) => this.ai?.mapChanged(area));
     this.waiting = null;
@@ -179,6 +155,8 @@ export class Connection {
       this.waiting.push(m);
       return;
     }
+    // Before anything else sees it, because recordings start again from the state so far.
+    this.recorder.take(m);
     switch (m.t) {
       case "welcome":
         this.you = m.you;
@@ -194,9 +172,6 @@ export class Connection {
           this.close();
         });
         break;
-      case "players":
-        this.players = m.players;
-        break;
       case "result":
         this.on.result(m.match);
         break;
@@ -204,40 +179,24 @@ export class Connection {
         this.on.notice(m.text);
         break;
       case "roster":
-        this.roster = m.soldiers;
-        this.timeline.reset();
+        this.take(m);
         this.ai?.reset();
-        this.rosterStale = true;
-        break;
-      case "recruits":
-        for (const r of m.soldiers) this.roster[r.id] = r;
-        // Before the first snapshot nobody has been drawn yet.
-        if (!this.rosterStale) this.on.recruits(m.soldiers);
-        break;
-      case "scenery":
-        this.scenery?.load(m.rows, m.ground);
         break;
       case "snap": {
-        if (this.rosterStale) {
-          this.rosterStale = false;
-          this.on.roster(this.roster);
-        }
         const measured = m.tick - (performance.now() / 1000) * TICK_RATE;
         if (this.clock === null || Math.abs(measured - this.clock) > 8) this.clock = measured;
         else this.clock += (measured - this.clock) * 0.08;
-        const { e: events, me } = this.timeline.add(m);
-        if (this.hosting.length > 0) this.ai?.hear(events);
-        // Explosions come first, so debris already lying there is thrown before new debris appears.
-        this.on.events(events);
-        // Solids must match the server before our own movement is replayed over its state.
-        for (const e of events) {
-          if (e.k === "break") this.scenery?.apply(e);
-          else if (e.k === "dig") this.scenery?.applyGround(e.rows);
-        }
-        this.on.own(me);
+        this.take(m);
         break;
       }
+      default:
+        this.take(m);
     }
+  }
+
+  protected override happened(events: GameEvent[]): void {
+    if (this.hosting.length > 0) this.ai?.hear(events);
+    super.happened(events);
   }
 
   private runAi(): void {
@@ -249,24 +208,10 @@ export class Connection {
     this.send({ t: "ai", i: inputs.map(packAi) });
   }
 
-  /** Server tick currently on screen. Sent with shots so the server can rewind targets. */
-  get viewTick(): number {
+  /** Sent with shots so the server can rewind targets. */
+  override get viewTick(): number {
     const now = (performance.now() / 1000) * TICK_RATE + (this.clock ?? 0) - DELAY_TICKS;
     return Math.max(0, Math.min(now, (this.latest?.tick ?? 0) + 2));
-  }
-
-  /** Every soldier and vehicle as they are drawn now. Those far away are a little further in the past. */
-  sample(): { soldiers: SoldierState[]; cars: CarState[] } {
-    const view = this.viewTick;
-    return {
-      soldiers: this.timeline.soldiersAt(view).map(({ a, b, t }) => blend(a, b, t)),
-      cars: this.timeline.vehiclesAt(view).map(({ a, b, t }) => blendCar(a, b, t)),
-    };
-  }
-
-  /** Grenades in the air or on the ground at the current view time. */
-  grenades(): GrenadeRow[] {
-    return this.timeline.grenadesAt(this.viewTick);
   }
 
   /** Large matches wait for a few inputs and send them together, unless a button changed. */
@@ -321,72 +266,11 @@ export class Connection {
   }
 
   close(): void {
+    this.recorder.leave();
     this.socket.close(1000);
   }
 
   private send(m: object): void {
     if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(m));
   }
-}
-
-function blendCar(a: VehicleRow, b: VehicleRow, t: number): CarState {
-  // Vehicles that arrive or are cleared away don't travel there.
-  if ((a[11] === VehicleStatus.Gone) !== (b[11] === VehicleStatus.Gone)) a = b;
-  const q = [5, 6, 7, 8].map((i) => a[i as 5]);
-  const to = [5, 6, 7, 8].map((i) => b[i as 5]);
-  // Opposite quaternions are the same rotation, so take the short way round.
-  const sign = q.reduce((sum, v, i) => sum + v * to[i], 0) < 0 ? -1 : 1;
-  const mixed = q.map((v, i) => lerp(v, to[i] * sign, t));
-  const len = Math.hypot(...mixed) || 1;
-  const [x, y, z, w] = mixed.map((v) => v / len);
-  return {
-    kind: VEHICLE_KINDS[a[1]],
-    x: lerp(a[2], b[2], t),
-    y: lerp(a[3], b[3], t),
-    z: lerp(a[4], b[4], t),
-    q: { x, y, z, w },
-    steer: lerp(a[9], b[9], t),
-    hp: b[10],
-    status: b[11],
-    seats: b[12],
-    flats: b[13],
-    broken: b[14],
-  };
-}
-
-function blend(a: SoldierRow, b: SoldierRow, t: number): SoldierState {
-  // Someone coming into view has no earlier position to blend from, and someone leaving has no later one.
-  if (a[21] !== b[21]) [a, b] = a[21] ? [a, a] : [b, b];
-  // The dead only come back between waves, somewhere else.
-  if (a[7] === Life.Dead) a = b;
-  return {
-    hidden: a[21] === 0,
-    x: lerp(a[1], b[1], t),
-    y: lerp(a[2], b[2], t),
-    z: lerp(a[3], b[3], t),
-    yaw: a[4] + angleDelta(a[4], b[4]) * t,
-    pitch: lerp(a[5], b[5], t),
-    stance: b[6],
-    life: b[7],
-    buttons: b[8],
-    reloading: b[11] === 1,
-    lean: lerp(a[13], b[13], t),
-    twist: lerp(a[14], b[14], t),
-    tilt: lerp(a[15], b[15], t),
-    stagger: b[16],
-    coverX: lerp(a[19], b[19], t),
-    coverZ: lerp(a[20], b[20], t),
-    hp: b[9] / MAX_HP,
-    knock: a[17] > b[17] ? lerp(a[17], b[17], t) : b[17],
-    rise: lerp(a[24], b[24], t),
-    grip: b[25],
-    fall: b[22] === 0 && a[22] !== 0 ? a[18] : b[18],
-    ...blendDive(a, b, t),
-  };
-}
-
-/** One snapshot may fall before a dive starts or after it ends. Run the clock through those gaps. */
-function blendDive(a: SoldierRow, b: SoldierRow, t: number): { dive: DiveKind; diveTime: number } {
-  if (b[22] === 0) return { dive: a[22], diveTime: a[22] === 0 ? 0 : lerp(a[23], DIVE_TIME[a[22]], t) };
-  return { dive: b[22], diveTime: lerp(a[22] === b[22] ? a[23] : 0, b[23], t) };
 }

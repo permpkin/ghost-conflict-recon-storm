@@ -183,6 +183,22 @@ The squad holds out against wave after wave until everyone is down. The result i
 - **Maps** can mark where the squad starts and where waves arrive, on foot or in vehicles (`stands` and `entries`).
   For anything not marked, `findEntries()` picks places around the squad.
 
+## Replays
+
+Missions are recorded as they are played. When your soldier goes down, or the squad loses, P leaves the match and plays it back.
+The menu's "Replays" tab has the last ten, saves them as files, and opens such files.
+
+- **What is kept:** every mission that ended, and those left after dying. Up to 30 minutes, counted back from the end.
+- **How it works:** a recording is what the server told this player, so a replay of a versus round only shows enemies their
+  side could see. `client/feed.ts` puts messages together for both the live connection and `client/replay/replay.ts`,
+  which plays a recording back. `recorder.ts` writes it in parts of 20 seconds that each begin with the whole state, which is what makes
+  jumping quick.
+- **Cameras** are in `client/replay/camera.ts`: follow, orbit, overhead and free.
+- **Files** (`.gcreplay`) hold the map, or only the id of a Ghost Recon level or one from the 3D level editor. Those replays
+  need the level to be on the computer that plays them. No models, textures or levels are ever in the file.
+- **Files are untrusted.** `check.ts` checks every value before it is used. A new event or field that playback needs has to be
+  added there. Raise `REPLAY_VERSION` in `format.ts` when a change makes older recordings play wrongly.
+
 ## Friends, public matches and accounts
 
 - **Friends** join with the link or room code and never need an account.

@@ -13,13 +13,16 @@ const SIGN_IN_PROBLEMS: Record<string, string> = {
   failed: "Sign-in didn't work. Try again.",
 };
 
-const MODE_NAMES: Record<Mode, string> = { coop: "Co-op", waves: "Waves", versus: "Versus" };
+export const MODE_NAMES: Record<Mode, string> = { coop: "Co-op", waves: "Waves", versus: "Versus" };
 
-type Tab = "play" | "public" | "history";
+const TABS = ["play", "public", "history", "replays"] as const;
+type Tab = (typeof TABS)[number];
 
 export interface MenuLinks {
   notice(text: string): void;
   joinListed(room: RoomInfo): void;
+  /** The tab with replays is on show. */
+  openReplays(): void;
   /** Open a public match with the choices on the first tab. */
   openPublic(): void;
 }
@@ -61,9 +64,10 @@ export class Menu {
     for (const b of this.root.querySelectorAll<HTMLButtonElement>("[data-tab]")) {
       b.setAttribute("aria-pressed", String(b.dataset.tab === tab));
     }
-    for (const name of ["play", "public", "history"]) find(`tab-${name}`).hidden = name !== tab;
+    for (const name of TABS) find(`tab-${name}`).hidden = name !== tab;
     if (tab === "public") void this.loadRooms();
     if (tab === "history") void this.loadHistory();
+    if (tab === "replays") this.links.openReplays();
   }
 
   // -- Account ---------------------------------------------------------------

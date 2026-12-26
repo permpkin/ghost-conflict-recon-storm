@@ -18,7 +18,7 @@ describe("joining a match", () => {
     const ignore = () => {};
     const handlers: NetHandlers = {
       map: () => new Promise((done) => (open = () => done(new Scenery(buildMap(file))))),
-      roster: ignore, recruits: ignore, own: ignore, welcome: ignore, result: ignore, notice: ignore, closed: ignore,
+      roster: ignore, recruits: ignore, own: ignore, welcome: ignore, result: ignore, notice: ignore, closed: ignore, recorded: ignore,
       events: (list) => events.push(...list.map((e) => e.k)),
     };
     const net = new Connection({ room: "r", mode: "coop", name: "T", map: "desert", visit: "v" as never, invite: "", size: null, team: null, ownSquad: false, outfits: STANDARD }, handlers);
