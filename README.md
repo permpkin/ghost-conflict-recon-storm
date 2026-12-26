@@ -57,6 +57,7 @@ sounds and voices, and you can play its levels.
   when soldiers make a sound, `client/sound.ts` how loud it is. Without them, the game makes its own for shots, breaking
   things and engines, and is silent for the rest. Enemies only make a sound of
   noticing someone with the original's voices: they call out when they spot someone or a grenade lands, and chat on patrol.
+- **The scope** shows the rings of the original's sniper sight around our crosshair. The original drew no lines.
 - `tools/ghost-recon/` reads the original formats: `.wav` sounds, `.chr`, `.qob`, `.pob` and `.map` models, `.bmf` motions, `.rsb` textures,
   and `.mis` and `.env` missions.
 

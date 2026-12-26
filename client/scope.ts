@@ -29,7 +29,7 @@ export class Scope {
     this.disc.frustumCulled = false;
   }
 
-  /** Show the original's crosshair, if it was converted. */
+  /** Add the rings of the original's sniper sight, if they were converted. It has no lines, so ours stay. */
   async dress(): Promise<void> {
     const picture = await loadLocalPicture("scope");
     if (!picture) return;
@@ -40,7 +40,6 @@ export class Scope {
     g.scale(1, -1);
     g.drawImage(picture, 0, -picture.height);
     this.frame.replaceChildren(canvas);
-    this.frame.classList.add("original");
   }
 
   hide(): void {

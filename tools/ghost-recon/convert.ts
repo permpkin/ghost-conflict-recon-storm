@@ -139,6 +139,11 @@ await save("vehicles.glb", packShapes(await loadVehicles(VEHICLE_MODELS), pictur
 await save("trees.glb", packShapes(await loadTrees(TREES), picture));
 for (const [name, file] of Object.entries(CARDS)) await save(`${name}.png`, toPng(bleach(trim(await loadPicture(file)))));
 
+/** The rings of the sniper rifles' sight, in the top left of a picture with other marks. */
+const SIGHT = 112 / 128;
+const sight = await attempt("scope", async () => crop(await loadPicture("reticle_sr"), [0, 0, SIGHT, SIGHT]));
+if (sight) await save("scope.png", toPng(sight));
+
 await save("sounds.bin", await convertSounds(SOUNDS, library, readFile));
 
 /** A picture, or the part of it that was chosen. */

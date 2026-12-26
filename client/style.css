@@ -18,8 +18,6 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 #scope {
   --scope: 64vh; position: absolute; left: 50%; top: 50%; width: var(--scope); height: var(--scope); translate: -50% -50%;
   border-radius: 50%; box-shadow: 0 0 0 1.1vh #0b0c0d, 0 0 0 1.3vh rgb(120 125 128 / 0.35), 0 0 3vh 1.4vh rgb(0 0 0 / 0.55), inset 0 0 5vh 1.5vh rgb(0 0 0 / 0.75);
-}
-#scope:not(.original) {
   --hair: rgb(6 8 9 / 0.85); --thin: calc(50% - 0.5px), var(--hair) 0 calc(50% + 0.5px), transparent 0;
   background:
     linear-gradient(90deg, var(--hair) 24%, transparent 0 76%, var(--hair) 0) center / 100% 3px no-repeat,
@@ -29,7 +27,8 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
     linear-gradient(90deg, transparent var(--thin)) center / 100% 100% no-repeat,
     linear-gradient(transparent var(--thin)) center / 100% 100% no-repeat;
 }
-#scope canvas { width: 100%; height: 100%; border-radius: 50%; }
+/* As large as it was on the original's screen, which was 480 high. */
+#scope canvas { --size: calc(100vh * 112 / 480); position: absolute; inset: 0; margin: auto; width: var(--size); height: var(--size); }
 
 #reticle { position: absolute; left: 50%; top: 50%; --gap: 12px; }
 #reticle i, #reticle b { position: absolute; background: var(--warn); box-shadow: 0 0 2px #000; }
