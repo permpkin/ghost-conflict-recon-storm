@@ -6,7 +6,7 @@ import { Grip, isBehind, prisonerSpot } from "../shared/hold";
 import { injuries } from "../shared/impact";
 import { crateInReach, gunInReach, KIT_KINDS, KITS, limitAim, setupSpot } from "../shared/kits";
 import { isLevelId, levelMap } from "../shared/level";
-import { isLevelEdit, type LevelEdit, type MapFile } from "../shared/map-file";
+import { isLevelEdit, type MapFile } from "../shared/map-file";
 import { type GameMap, raycastWorld, terrainHeight } from "../shared/map";
 import { buildMap, daylight, isTooMuch, TOO_MUCH } from "../shared/map-build";
 import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
@@ -57,6 +57,7 @@ import { COVER_COLOR, CoverMove } from "./cover-move";
 import { Effects } from "./effects";
 import { GlassShards } from "./glass";
 import { Leaves } from "./leaves";
+import { BulletHoles } from "./bullet-holes";
 import { Foley } from "./foley";
 import { Gear } from "./gear";
 import { Gore, goreIsOn, setGore } from "./gore";
@@ -96,6 +97,7 @@ import { StepEase } from "./step-ease";
 import { Sound } from "./sound";
 import { loadSounds } from "./sound-bank";
 import { WAVES } from "../shared/waves";
+import { WIND_SPEEDS, WIND_WAYS, windChoice, windVector } from "../shared/wind";
 import { findVantage } from "./vantage";
 import { type CarState, VehicleView } from "./vehicle-view";
 import type { Zones } from "./zones";
@@ -109,6 +111,8 @@ const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 const menu = document.querySelector<HTMLFormElement>("#menu")!;
 const nameField = document.querySelector<HTMLInputElement>("#name")!;
 const sizeField = document.querySelector<HTMLSelectElement>("#size")!;
+const windField = document.querySelector<HTMLSelectElement>("#wind")!;
+const windWayField = document.querySelector<HTMLSelectElement>("#windway")!;
 const difficultyField = document.querySelector<HTMLSelectElement>("#difficulty")!;
 const mapField = document.querySelector<HTMLSelectElement>("#map")!;
 const roomField = document.querySelector<HTMLInputElement>("#room")!;
@@ -258,6 +262,7 @@ interface Stage {
   effects: Effects;
   glass: GlassShards;
   leaves: Leaves;
+  holes: BulletHoles;
   gore: Gore;
   foley: Foley;
   grenades: GrenadeView;
@@ -285,7 +290,8 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
     // The match still works: damage is decided by the server, only loose pieces and physical falls are missing.
     console.error("Physics didn't load", error);
   });
-  const effects = new Effects(scene);
+  const effects = new Effects(scene, windVector(map.wind));
+  const holes = new BulletHoles(zones, scenery, sceneryView);
   const paths = new GroundPaths(scene, map);
   const cover = new CoverMove(scene, map, camera.position, (low) => (controls.stance = low ? Stance.Crouch : Stance.Stand));
   const gore = new Gore(scene, map, sceneryView.physics, sceneryView.debris, (at) => {
@@ -293,8 +299,14 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
     sound.splat(distance, pan);
   });
   scenery.listen((area, change) => {
-    if (change === "reload") gore.clear();
-    else gore.blood.mapChanged(area);
+    if (change === "reload") {
+      gore.clear();
+      // A new round restores what broke, so every hole still has something to be in. A jump in a replay goes to another time.
+      if (replay) holes.clear();
+    } else {
+      gore.blood.mapChanged(area);
+      holes.mapChanged(area);
+    }
     paths.mapChanged(area);
     cover.mapChanged(area);
   });
@@ -308,6 +320,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
     effects,
     glass: new GlassShards(scene, (x, z, y) => terrainHeight(map, x, z, y)),
     leaves: new Leaves(scene, scenery),
+    holes,
     gore,
     foley: new Foley(sound, map, { heardAt, hostile: isHostile, hunts: (id) => roster(id)?.wave !== undefined, gun: heldBy }),
     grenades: new GrenadeView(scene, map),
@@ -338,7 +351,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
 const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gore, foley, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(
+let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, holes, gore, foley, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(
   buildMap(BUILT_IN[firstMap]()),
 );
 
@@ -351,10 +364,11 @@ let vantage = findVantage(map);
 let pictured = false;
 
 /** Get a level ready. Returns a function that shows it. */
-async function openLevel(id: string, edit?: LevelEdit, stamp?: number): Promise<() => void> {
+async function openLevel(id: string, { edit, stamp, wind }: Pick<LevelRef, "edit" | "stamp" | "wind"> = {}): Promise<() => void> {
   const files = await loadLevel(id);
   if (stamp !== undefined && files.level.stamp !== stamp) throw new Error("This level was changed after the match began. Start a new match to play it");
-  return () => changeMap(levelMap(files.level, edit), files);
+  const map = levelMap(files.level, edit);
+  return () => changeMap({ ...map, wind: wind ?? map.wind }, files);
 }
 
 function changeMap(next: GameMap, files?: LevelFiles): void {
@@ -365,7 +379,7 @@ function changeMap(next: GameMap, files?: LevelFiles): void {
   signs.reset();
   sceneryView.physics.dispose();
   disposeScene(scene);
-  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, gore, foley, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next, files));
+  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, holes, gore, foley, grenades, arsenal, predictor, driver, paths, cover, orders, signs } = openStage(next, files));
   planner.opened(map);
   commander.opened(map, scene);
   vantage = findVantage(map);
@@ -379,6 +393,8 @@ function clearViews(): void {
   for (const v of views) v.dispose();
   views = [];
   carViews = [];
+  holes.forgetCars();
+  effects.smoking.clear();
 }
 
 /** Our seat in the newest snapshot. */
@@ -469,6 +485,7 @@ function onEvents(events: GameEvent[]): void {
       case "shot": {
         const view = views[e.id];
         const mine = e.id === predictor.soldier;
+        holes.shot(new THREE.Vector3(...e.from), new THREE.Vector3(...e.to), e.hit, carViews);
         if (isUnseen(e.id)) break;
         if (e.mounted) arsenal.fired(e.id, shown()!.latest!.k);
         const from = view?.group.visible && !e.mounted ? view.muzzleWorld() : new THREE.Vector3(...e.from);
@@ -482,7 +499,7 @@ function onEvents(events: GameEvent[]): void {
         leaves.shot(from, to, camera.position, roster(e.id)?.team !== myTeam());
         for (const v of carViews) v?.passed(from, to);
         const turret = currentTurret(e.id);
-        if (turret?.blast) effects.smoke(from, 0.8);
+        if (turret?.blast) effects.smoke(from, 1, 4, 0.2);
         const mounted = turret?.gun ?? KITS[currentPost(e.id)?.gun.kind ?? "turret"].fires.gun;
         sceneryView.shot(from, to, e.hit, e.mounted ? (mounted?.damage ?? 0) : gunOf(e.id).damage);
         break;
@@ -505,7 +522,7 @@ function onEvents(events: GameEvent[]): void {
         sound.crumble("metal", distance, pan);
         if (e.did === "wrecked") {
           effects.dust(at, 4);
-          effects.smoke(at, 1);
+          effects.smoke(at, 1.2, 8);
         }
         break;
       }
@@ -838,7 +855,7 @@ function frame(now: number): void {
   }
   const foes = net.phase === "playing" ? net.roster.filter((r) => r.team !== myTeam()).map((r) => r.id) : [];
   const fromAbove = commander.open || planner.open;
-  if (fromAbove) spotter.update(dt, map, mySquad().map((r) => r.id), foes, states);
+  if (fromAbove) spotter.update(dt, map, mySquad().map((r) => r.id), foes, states, net.puffs());
   if (commander.open) for (const id of foes) if (states[id]?.life === Life.Active && !spotter.has(id)) states[id] = { ...states[id], hidden: true };
   placePrisoners(own);
   drawCars(dt);
@@ -952,7 +969,7 @@ function drawSoldiers(dt: number): void {
 
 /** What shots, blasts and engines leave in the air. */
 function drawTraces(dt: number, now: number): void {
-  effects.update(dt);
+  effects.update(dt, shown()?.puffs() ?? [], camera.position);
   arsenal.update(dt, shown()?.latest?.k ?? null, camera, now);
   glass.update(dt);
   leaves.update(dt);
@@ -1274,7 +1291,7 @@ async function openReplay(blob: Blob): Promise<void> {
   const file = await ReplayFile.open(blob);
   const given: MapFile | LevelRef = file.header.map;
   let show: () => void;
-  if ("level" in given) show = await openLevel(given.level, given.edit, given.stamp);
+  if ("level" in given) show = await openLevel(given.level, given);
   else {
     if (isTooMuch(given)) throw new ReplayError(TOO_MUCH);
     show = () => changeMap(buildMap(given));
@@ -1354,7 +1371,7 @@ function showMenu(message: string): void {
 }
 
 /** Address that brings a friend straight into this match, without an account. */
-function inviteLink(connection: Connection, map: string, squads: number): string {
+function inviteLink(connection: Connection, { map, squads, wind }: Pick<JoinOptions, "map" | "squads" | "wind">): string {
   const query = new URLSearchParams({ mode: connection.mode, size: String(connection.size) });
   // In single player it only keeps the choices for when the page is loaded again.
   if (connection.size !== ALONE) query.set("room", connection.room);
@@ -1363,6 +1380,8 @@ function inviteLink(connection: Connection, map: string, squads: number): string
   if (squads > 1) query.set("squads", String(squads));
   if (!connection.commanders) query.set("commanders", "off");
   if (map) query.set("map", map);
+  if (wind.speed !== null) query.set("wind", String(wind.speed));
+  if (wind.toward !== null) query.set("windway", String(wind.toward));
   if (connection.open) query.set("invite", connection.invite);
   return `${location.origin}/?${query}`;
 }
@@ -1379,7 +1398,7 @@ function join(choice: Omit<JoinOptions, "name" | "team" | "invite" | "outfits"> 
     {
       welcome() {
         squad = 0;
-        shareLink = inviteLink(connection, choice.map, choice.squads);
+        shareLink = inviteLink(connection, choice);
         if (connection.size !== ALONE) roomField.value = connection.room;
         history.replaceState(null, "", shareLink);
       },
@@ -1389,7 +1408,7 @@ function join(choice: Omit<JoinOptions, "name" | "team" | "invite" | "outfits"> 
       },
       notice: (text) => hud.addFeed(text),
       async map(given) {
-        const show = "level" in given ? await openLevel(given.level, given.edit, given.stamp) : () => changeMap(buildMap(given));
+        const show = "level" in given ? await openLevel(given.level, given) : () => changeMap(buildMap(given));
         if (net !== connection) return null;
         show();
         return scenery;
@@ -1475,7 +1494,7 @@ for (const id of ["open-gear", "board-gear"]) document.getElementById(id)!.addEv
 
 const menuPanel = new Menu({
   notice: (text) => (notice.textContent = text),
-  joinListed: ({ room, mode, difficulty }) => join({ room, mode, difficulty, size: null, roles: SQUAD_ROLES, squads: 1, map: "", visit: "listed", ownSquad: chosen().ownSquad, command: chosen().command, commanders: true }),
+  joinListed: ({ room, mode, difficulty }) => join({ room, mode, difficulty, size: null, roles: SQUAD_ROLES, squads: 1, map: "", wind: { speed: null, toward: null }, visit: "listed", ownSquad: chosen().ownSquad, command: chosen().command, commanders: true }),
   openReplays: () => replayList.refresh(),
   openSetup() {
     const versus = menu.querySelector<HTMLInputElement>('[name="mode"][value="versus"]')!;
@@ -1485,12 +1504,14 @@ const menuPanel = new Menu({
   openPublic: () => join({ ...chosen(), room: randomRoom(), visit: "public" }),
 });
 
+const chosenWind = (): JoinOptions["wind"] => windChoice(new URLSearchParams({ wind: windField.value, windway: windWayField.value }));
+
 /** What Single player or Host a match says. */
 function chosen(): Omit<JoinOptions, "room" | "name" | "invite" | "outfits"> {
   const data = new FormData(menu);
   const team = data.get("team");
   const mode = MODES.find((m) => m === data.get("mode")) ?? "coop";
-  const both = { mode, difficulty: difficultyOf(difficultyField.value), map: mapField.value };
+  const both = { mode, difficulty: difficultyOf(difficultyField.value), map: mapField.value, wind: chosenWind() };
   if (menuPanel.screen === "solo") {
     const command = data.get("place") === "command";
     const squads = command ? Number(data.get("squads")) : 1;
@@ -1541,6 +1562,11 @@ document.getElementById("resolutions")!.replaceChildren(
     return make("label", "pick", pick, make("span", ""));
   }),
 );
+
+const linkedWind = windChoice(query);
+for (const [field, list, linked] of [[windField, WIND_SPEEDS, linkedWind.speed], [windWayField, WIND_WAYS, linkedWind.toward]] as const) {
+  field.replaceChildren(new Option("As on the map", ""), ...list.map(([value, text]) => new Option(text, String(value), false, value === linked)));
+}
 
 const linkedDifficulty = difficultyOf(query.get("difficulty"));
 difficultyField.replaceChildren(
@@ -1606,7 +1632,7 @@ async function previewMap(): Promise<void> {
     if (isLevelId(id)) show = await openLevel(id);
     else {
       const file = await fetchMap(id);
-      show = isLevelEdit(file) ? await openLevel(file.level, file) : () => changeMap(buildMap(file));
+      show = isLevelEdit(file) ? await openLevel(file.level, { edit: file }) : () => changeMap(buildMap(file));
     }
     if (!shown() && mapField.value === id) show();
   } catch (error) {
@@ -1667,6 +1693,8 @@ if (import.meta.env.DEV) {
       get scenery() { return scenery; },
       get sceneryView() { return sceneryView; },
       get gore() { return gore; },
+      get holes() { return holes; },
+      get effects() { return effects; },
       onEvents, commander, spotter,
       controls, renderer, camera,
     },

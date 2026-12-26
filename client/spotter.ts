@@ -1,5 +1,6 @@
 import { type GameMap, hasLineOfSight } from "../shared/map";
 import { distance2d } from "../shared/math";
+import { type Puff, SMOKE, smokeBetween } from "../shared/smoke";
 import { eyeHeight, Life } from "../shared/soldier";
 import type { SoldierState } from "./soldier-view";
 import type { CarState } from "./vehicle-view";
@@ -22,7 +23,7 @@ export class Spotter {
   }
 
   /** `states` has to be as the server sent it, without anyone hidden by what this found out before. */
-  update(dt: number, map: GameMap, squad: readonly number[], foes: readonly number[], states: readonly SoldierState[]): void {
+  update(dt: number, map: GameMap, squad: readonly number[], foes: readonly number[], states: readonly SoldierState[], smoke: readonly Puff[] = []): void {
     for (const [id, left] of this.seen) {
       if (left > dt && states[id] && !states[id].hidden) this.seen.set(id, left - dt);
       else this.seen.delete(id);
@@ -35,7 +36,7 @@ export class Spotter {
     for (const id of foes) {
       const o = states[id];
       if (!o || o.hidden || o.life !== Life.Active) continue;
-      if (eyes.some((s) => distance2d(s, o) < SPOT_RANGE * map.sight && hasLineOfSight(map, height(s, 1), height(o, 0.8)))) this.seen.set(id, KEEP);
+      if (eyes.some((s) => distance2d(s, o) < SPOT_RANGE * map.sight && hasLineOfSight(map, height(s, 1), height(o, 0.8)) && smokeBetween(smoke, height(s, 1), height(o, 0.8)) < SMOKE.opaque)) this.seen.set(id, KEEP);
     }
   }
 

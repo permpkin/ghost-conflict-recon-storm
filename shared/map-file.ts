@@ -5,6 +5,7 @@ import { isLevelId } from "./level";
 import { clamp } from "./math";
 import { isMix } from "./surface";
 import { VEHICLE_KINDS, VEHICLES } from "./vehicle";
+import { MAX_WIND, type Wind } from "./wind";
 
 /** What is placed on a map, whatever its ground is made of. */
 export interface Contents {
@@ -17,6 +18,8 @@ export interface Contents {
   stands: Spawn[];
   /** Where waves come from, if marked. */
   entries: WaveEntry[];
+  /** Missing from maps saved before there was wind. */
+  wind?: Wind;
 }
 
 /** Saved form of a map. The editor writes it, and the server and every client build the same world from it. */
@@ -181,7 +184,13 @@ function parseContents(m: Record<string, unknown>, place: Place, most: { items: 
     entries: list(m.entries ?? [], LIMITS.entries, "wave entry points", (o) => ({
       ...place(o), by: choice(o.by, ["foot", "vehicle"] as const, "Bad wave entry point"),
     })),
+    ...(m.wind === undefined ? {} : { wind: parseWind(m.wind) }),
   };
+}
+
+function parseWind(v: unknown): Wind {
+  const o = record(v, "Bad wind");
+  return { speed: number(o.speed, 0, MAX_WIND, "Bad wind speed"), toward: number(o.toward, 0, 360, "Bad wind direction") };
 }
 
 const parseRoute = (o: Record<string, unknown>, routes: readonly Route[]) =>
@@ -244,6 +253,9 @@ const parseLevelEdit = (value: unknown): { file: LevelEdit } | { error: string }
     check(contents.items.every((o) => fitsLevel(o.kind)), "Buildings and roads can't be added to this level");
     return { v: 1, name: parseName(m.name), level: m.level, ...contents };
   });
+
+/** The wind of a match, which doesn't come from a map file. */
+export const isWind = (v: unknown): v is Wind => "file" in attempt(() => parseWind(v));
 
 /** Checks anything that the editor can save. */
 export const parseSaved = (value: unknown): { file: SavedFile } | { error: string } =>

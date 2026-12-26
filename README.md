@@ -332,6 +332,8 @@ draws it. Work in progress is kept in the browser until you save.
 - **Painted ground** is one number per height sample, holding two surfaces and how they mix (`shared/surface.ts`).
   Mud, snow and sand slow vehicles. Footsteps are louder on rubble and mud, and quieter on grass. Bullets and
   wheels throw up dust in the surface's colour.
+- **Wind** has one speed and direction for the whole map and match (`shared/wind.ts`). The map editor sets a map's own, and
+  "Wind" in the match setup can replace it. The server sends the result with the map, so everyone and every replay has the same.
 - **Water** slows soldiers and vehicles. Soldiers can't go deeper than 1.2 m.
 
 ## Characters
@@ -424,6 +426,9 @@ server and the player's light and noise meter all use it.
   Enemies need longer to notice someone who is dim, low, slow or far away. Holding Alt creeps.
 - **Foliage:** bushes and tall grass hide anyone in them who is crouched or lying, still or creeping, and hasn't just
   fired. Nobody further than 3 m away can see them. Low grass only hides people lying down. It stops no bullets.
+- **Smoke** in the way shortens how far AI soldiers see, on every side, and thick smoke hides people completely beyond 3 m.
+  `shared/smoke.ts` works the clouds out from the blast, the wind and the match clock, so what a player sees is what
+  blocks the AI. Numbers to tune are in `SMOKE`. In versus the server still sends players who stand behind smoke.
 - **Versus:** the server leaves hidden players out of what it sends to the other side, so no setting or modified
   client can show them.
 - **Squad mates** keep low and hold fire while the player they follow is crouched or lying, until shooting starts. They
@@ -493,6 +498,13 @@ the yellow outline shows, and whoever sets it up is on the gun. G leaves it, and
 - **Craters:** explosions lower `map.heights` itself (`shared/ground.ts`), so read the terrain each time too.
   A spot never sinks more than 0.8 m. Built things have footings that deep, and the ground under crates and
   drums stays put, so nothing is left hanging. Each match has its own heights, and a new round restores them.
+- **Smoke:** explosions throw up clouds that drift with the wind, spread and thin out within a minute, while the crater
+  smokes on for about 15 seconds. `client/smoke-view.ts` draws them, along with the smoke of engines, wrecks and gun barrels,
+  which only looks and hides nobody. Smoke goes through walls. Dust drifts too.
+- **Bullet holes:** `client/bullet-holes.ts` puts one in whatever a bullet hits: ground, walls, wood, metal, rocks,
+  trees and vehicles. They stay through every round until the player leaves, or until what they are in breaks. Past `MOST_HOLES`
+  (30,000, and 500 per vehicle) the oldest goes. Each browser keeps its own, so late joiners don't see earlier ones, nor does
+  anyone see those of shots more than 150 m away. Jumping in a replay clears them.
 - **Joining late:** a `scenery` message with all damage and craters so far follows every roster.
 - **Vehicles and explosives:** call `world.ram()` and `world.explode()`. `scenery.wouldBreak()` predicts a ram.
 - **Loose pieces:** `client/debris.ts` throws bricks, planks and felled trunks into the Rapier world of `client/physics.ts`. They are

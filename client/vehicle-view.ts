@@ -51,7 +51,8 @@ export class VehicleView {
   readonly group = new THREE.Group();
   /** Metres per second along its heading. */
   speed = 0;
-  private readonly body: THREE.Mesh[] = [];
+  /** Everything of it that stops bullets. */
+  readonly body: THREE.Mesh[] = [];
   /** Turns with the turret, and the gun in it goes up and down. */
   private readonly turret = new THREE.Group();
   private readonly gun = new THREE.Group();
@@ -210,11 +211,11 @@ export class VehicleView {
     const engine = world(s, 0, 0.35, VEHICLES[s.kind].hull.half.z * -0.65);
     if (s.status === VehicleStatus.Burning) {
       effects.fire(engine);
-      effects.smoke(engine, 0.9);
+      if (Math.random() < 0.5) effects.smoke(engine, 1.2, 9);
     } else if (s.status === VehicleStatus.Wreck) {
-      if (Math.random() < 0.35) effects.smoke(engine, 0.8);
-    } else if (s.hp < 0.4 && Math.random() < 0.5) {
-      effects.smoke(engine, 0.45);
+      if (Math.random() < 0.16) effects.smoke(engine, 1.1, 11);
+    } else if (s.hp < 0.4 && Math.random() < 0.3) {
+      effects.smoke(engine, 0.5, 5);
     }
   }
 }

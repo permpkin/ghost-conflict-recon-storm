@@ -17,6 +17,7 @@ import {
 } from "./soldier";
 import type { VehicleStatusId } from "./fleet";
 import type { VehicleState } from "./vehicle";
+import type { Wind } from "./wind";
 
 export const MODES = ["coop", "waves", "versus"] as const;
 export type Mode = (typeof MODES)[number];
@@ -351,6 +352,8 @@ export interface LevelRef {
   edit?: LevelEdit;
   /** Which version of a level from the 3D editor. */
   stamp?: number;
+  /** Missing from older replays. */
+  wind?: Wind;
 }
 
 export type ServerMessage =

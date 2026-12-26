@@ -14,6 +14,7 @@ import { deleteMap, fetchMap, listMaps, saveMap } from "../maps";
 import { Artboard } from "./artboard";
 import { VEHICLE_KINDS, type VehicleKind, VEHICLES } from "../../shared/vehicle";
 import { type Surface, SURFACES } from "../../shared/surface";
+import { compassPoint, MAX_WIND, USUAL_WIND, type Wind } from "../../shared/wind";
 import { type Brush, brushOn, dab } from "./brush";
 import { GROUND_KEY } from "../level-editor/to-heightmap";
 import { blankMap, MapDocument, type Ref, round, type Traveller } from "./document";
@@ -731,6 +732,16 @@ function drawSettings(): void {
 
 const clock = (hour: number) => `${String(Math.floor(hour) % 24).padStart(2, "0")}:${String(Math.round((hour % 1) * 60)).padStart(2, "0")}`;
 
+function windFields(): HTMLElement[] {
+  // Older maps have none of their own until it is set.
+  const wind = doc.body.wind ?? USUAL_WIND;
+  const set = (change: Partial<Wind>) => (doc.body.wind = { ...(doc.body.wind ?? USUAL_WIND), ...change });
+  return [
+    slider({ label: "Wind", value: wind.speed, min: 0, max: MAX_WIND, step: 0.5, show: (v) => (v === 0 ? "None" : `${v} m/s`), set: (speed) => set({ speed }) }, true),
+    slider({ label: "Wind blows toward", value: wind.toward, min: 0, max: 345, step: 15, show: (v) => `${compassPoint(v)}, ${v}°`, set: (toward) => set({ toward }) }, true),
+  ];
+}
+
 function drawMapSettings(): void {
   const { body } = doc;
   const name = find<HTMLInputElement>("map-name");
@@ -744,6 +755,7 @@ function drawMapSettings(): void {
     slider({ label: "Highest", value: body.relief, min: LIMITS.relief[0], max: LIMITS.relief[1], step: 1, show: metres, set: setRelief }, true),
     checkbox("Water", "Enable water", wet, (on) => (body.water = on ? doc.lowGround() : null)),
   ];
+  fields.push(...windFields());
   if (wet) {
     const note = document.createElement("p");
     note.className = "note";
@@ -770,6 +782,7 @@ function drawLevelSettings({ info }: Level, plan: FloorPlan): void {
   find("legend").textContent = `From ${low} m to ${high} m high. Dark lines are walls, and nobody can walk on grey ground`;
   fill(find("map-settings"), [
     note, slider({ label: "Show up to", value: plan.cut, min: low, max: high, step: 0.5, show: metres, set: cutAt }, false),
+    ...windFields(),
   ]);
 }
 

@@ -29,6 +29,7 @@ import {
 import { headingOf } from "./quat";
 import { joinRoute, type Leg, nextLeg } from "./route";
 import type { Area } from "./scenery";
+import { type Puff, SMOKE, smokeBetween } from "./smoke";
 import { foliageBetween, isHidden, lightAt, STEALTH, visibility } from "./stealth";
 import { bodyPoints, Button, eyePosition, type Input, Life, moveDirection, rayCapsule, slotOf, Stance, type StanceId } from "./soldier";
 import { dutyOf, isOverturned, outline, type Pose, rayVehicle, roomFor, toWorld, type Turret, VEHICLE_KINDS, vehicleCover, type VehicleKind, VEHICLES } from "./vehicle";
@@ -281,6 +282,7 @@ export class AiDirector {
   private plansLeft = 0;
   private commanders: readonly Pick<PlayerInfo, "team" | "leads">[] = [];
   private carCovers: CoverSolid[] | null = null;
+  private smoke: readonly Puff[] = [];
 
   constructor(
     private readonly map: GameMap,
@@ -361,7 +363,9 @@ export class AiDirector {
     alerts: readonly AlertRow[] = [],
     arms: readonly GunRow[] = [],
     players: readonly Pick<PlayerInfo, "team" | "leads">[] = [],
+    smoke: readonly Puff[] = [],
   ): AiInput[] {
+    this.smoke = smoke;
     this.commanders = players;
     this.now += dt;
     this.plansLeft = 3 + Math.floor(rows.length / 16);
@@ -924,7 +928,7 @@ export class AiDirector {
     const inView = (o: Unit) =>
       mates.some((m) =>
         m.human
-          ? distance2d(m, o) < SQUAD.sight * this.map.sight && Math.abs(angleDelta(m.yaw, headingTo(m, o))) < FOCUS && this.sees(m, o, headOf(m), chestOf(o))
+          ? distance2d(m, o) < SQUAD.sight * this.map.sight && Math.abs(angleDelta(m.yaw, headingTo(m, o))) < FOCUS && this.sees(m, o, headOf(m), chestOf(o)) && smokeBetween(this.smoke, headOf(m), chestOf(o)) < SMOKE.opaque
           : this.brains.get(m.id)?.target === o.id,
       );
     let best: Unit | null = null;
@@ -1026,8 +1030,9 @@ export class AiDirector {
       const off = Math.abs(angleDelta(watch ?? u.yaw, headingTo(u, o)));
       if (off > ((wary || close) && watch === null ? 1.9 : FIELD_OF_VIEW)) continue;
       if (!this.sees(u, o, eye, headOf(o)) && !this.sees(u, o, eye, chestOf(o))) continue;
-      if (!o.zone && !close) {
-        range *= Math.exp(-0.4 * foliageBetween(this.map, eye, chestOf(o)));
+      if (!close) {
+        if (!o.zone) range *= Math.exp(-0.4 * foliageBetween(this.map, eye, chestOf(o)));
+        range *= Math.exp(-smokeBetween(this.smoke, eye, chestOf(o)));
         if (d > range) continue;
       }
       if (known || o.zone) {

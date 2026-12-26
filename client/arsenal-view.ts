@@ -132,7 +132,7 @@ export class ArsenalView {
     const mesh = new THREE.Mesh(this.shellShape, this.shellMaterial);
     this.scene.add(mesh);
     this.flights.push({ shell: start(), mesh, owed: 0, landsIn: trial.age, whistled: false });
-    this.effects.smoke(new THREE.Vector3(from.x, from.y, from.z), 0.5);
+    this.effects.smoke(new THREE.Vector3(from.x, from.y, from.z), 0.5, 3, 0.2);
   }
 
   update(dt: number, state: ArmsState | null, camera: THREE.Camera, now: number): void {

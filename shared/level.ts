@@ -5,6 +5,7 @@ import type { Vec3 } from "./math";
 import { type Surface, SURFACES } from "./surface";
 import { LevelNav } from "./level-nav";
 import { cut, type Mesh, Triangles } from "./triangles";
+import { USUAL_WIND } from "./wind";
 
 /**
  * A level made of triangles instead of a height for every place, so floors can lie above each other: tunnels, caves,
@@ -333,6 +334,7 @@ export function levelMap(level: Level, edit?: LevelEdit): GameMap {
     hour: info.hour,
     water: null,
     sight: info.sight,
+    wind: edit?.wind ?? USUAL_WIND,
     size: info.size,
     // The ground is in the level. This one is never seen or stood on.
     samples: 2,

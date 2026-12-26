@@ -3,6 +3,7 @@ import type { Level } from "./level";
 import { clamp, type Vec3 } from "./math";
 import { solidsAlong, solidsAround } from "./solids";
 import type { VehicleKind } from "./vehicle";
+import type { Wind } from "./wind";
 
 export type BoxKind = "wall" | "roof" | "metal" | "crate" | "sandbag" | "rock" | "trunk" | "brick" | "fence" | "barrel" | "glass" | "supply";
 
@@ -106,6 +107,7 @@ export interface GameMap {
   water: number | null;
   /** How far AI sees here compared with a clear day, from fog and darkness. */
   sight: number;
+  wind: Wind;
   /** Side length in metres. The map is centred on the origin. */
   size: number;
   /** Height samples per side. */

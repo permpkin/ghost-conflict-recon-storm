@@ -44,6 +44,8 @@ export interface JoinOptions {
   difficulty: Difficulty;
   name: string;
   map: string;
+  /** Null leaves it to the map. */
+  wind: { speed: number | null; toward: number | null };
   visit: Visit;
   team: Team | null;
   /** Lead a squad of our own instead of joining the others. */
@@ -102,6 +104,8 @@ export class Connection extends MatchFeed {
     url.searchParams.set("difficulty", options.difficulty);
     url.searchParams.set("name", options.name);
     url.searchParams.set("map", options.map);
+    if (options.wind.speed !== null) url.searchParams.set("wind", String(options.wind.speed));
+    if (options.wind.toward !== null) url.searchParams.set("windway", String(options.wind.toward));
     url.searchParams.set("visit", options.visit);
     url.searchParams.set("invite", options.invite);
     if (options.size !== null) url.searchParams.set("size", String(options.size));
@@ -235,7 +239,7 @@ export class Connection extends MatchFeed {
     // A hidden tab's timers slow down. Going quiet lets the server hand the AI to someone else.
     if (document.hidden && this.players.length > 1) return;
     const { s, orders, v, g, a, k } = this.latest;
-    const inputs = this.ai.think(AI_INTERVAL, this.roster, s, orders, v, g, this.hosting, a, k.guns, this.players);
+    const inputs = this.ai.think(AI_INTERVAL, this.roster, s, orders, v, g, this.hosting, a, k.guns, this.players, this.smoke.puffs(this.scenery!.map, this.latest.tick / TICK_RATE));
     this.send({ t: "ai", i: inputs.map(packAi) });
   }
 

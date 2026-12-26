@@ -4,7 +4,8 @@ import { angleDelta, lerp } from "../shared/math";
 import type { GameEvent, GrenadeRow, Mode, OwnState, PlayerInfo, RosterEntry, ServerMessage, SnapMessage, Snapshot, SoldierRow, VehicleRow } from "../shared/protocol";
 import type { GroundRow } from "../shared/ground";
 import type { Scenery, SceneryRow } from "../shared/scenery";
-import { Life, MAX_HP } from "../shared/soldier";
+import { type Puff, Smoke } from "../shared/smoke";
+import { Life, MAX_HP, TICK_RATE } from "../shared/soldier";
 import { Timeline } from "../shared/timeline";
 import { VEHICLE_KINDS } from "../shared/vehicle";
 import type { SoldierState } from "./soldier-view";
@@ -33,6 +34,7 @@ export abstract class MatchFeed {
   players: PlayerInfo[] = [];
   protected readonly timeline = new Timeline();
   protected scenery: Scenery | null = null;
+  readonly smoke = new Smoke();
   private rosterStale = false;
 
   constructor(private readonly handlers: FeedHandlers) {}
@@ -53,6 +55,7 @@ export abstract class MatchFeed {
       case "roster":
         this.roster = m.soldiers;
         this.timeline.reset();
+        this.smoke.clear();
         this.rosterStale = true;
         break;
       case "recruits":
@@ -75,6 +78,7 @@ export abstract class MatchFeed {
       this.handlers.roster(this.roster);
     }
     const { e: events, me } = this.timeline.add(m);
+    for (const e of events) if (e.k === "blast") this.smoke.add(e.at, e.radius, m.tick / TICK_RATE);
     this.happened(events);
     this.handlers.own(me);
   }
@@ -112,6 +116,11 @@ export abstract class MatchFeed {
       soldiers: this.timeline.soldiersAt(view).map(({ a, b, t }) => blend(a, b, t)),
       cars: this.timeline.vehiclesAt(view).map(({ a, b, t }) => blendCar(a, b, t)),
     };
+  }
+
+  /** Clouds of smoke at the current view time. */
+  puffs(): Puff[] {
+    return this.scenery ? this.smoke.puffs(this.scenery.map, this.viewTick / TICK_RATE) : [];
   }
 
   /** Grenades in the air or on the ground at the current view time. */

@@ -75,8 +75,8 @@ export class MapDocument {
 
   toFile(): SavedFile {
     if (this.level) {
-      const { v, name, items, guards, spawns, vehicles, routes, stands, entries } = structuredClone(this.body);
-      return { v, name, level: this.level.id, items, guards, spawns, vehicles, routes, stands, entries };
+      const { v, name, items, guards, spawns, vehicles, routes, stands, entries, wind } = structuredClone(this.body);
+      return { v, name, level: this.level.id, items, guards, spawns, vehicles, routes, stands, entries, ...(wind && { wind }) };
     }
     return this.toMap();
   }

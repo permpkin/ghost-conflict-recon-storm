@@ -3,6 +3,7 @@ import { isLevelId } from "../shared/level";
 import { BUILT_IN_IDS, isBuiltIn, isSavedId } from "../shared/maps";
 import { packOutfits, parseOutfits } from "../shared/loadout";
 import { cleanName, isRoomCode, matchSize, MODES, type Mode, squadCount, squadRoles, VISITS, type Visit } from "../shared/protocol";
+import { windChoice } from "../shared/wind";
 import { accountOf, handleAuth, handleMe, handleSignOut } from "./accounts";
 import { addressOf, fail, fromElsewhere, json } from "./http";
 import { handleLevels } from "./made-levels";
@@ -39,6 +40,7 @@ async function joinMatch(request: Request, env: Env, url: URL, room: string): Pr
   const team = asked.get("team");
   const mode = MODES.find((m) => m === asked.get("mode")) ?? ("coop" satisfies Mode);
   const outfits = parseOutfits(asked.get("outfits"));
+  const wind = windChoice(asked);
   const account = await accountOf(request, env);
   // Built from scratch, so nothing the visitor sends can pose as an account.
   const target = new URL(url.origin);
@@ -49,6 +51,8 @@ async function joinMatch(request: Request, env: Env, url: URL, room: string): Pr
     difficulty: difficultyOf(asked.get("difficulty")),
     name: cleanName(asked.get("name")),
     map,
+    ...(wind.speed !== null && { wind: String(wind.speed) }),
+    ...(wind.toward !== null && { windway: String(wind.toward) }),
     visit,
     invite: asked.get("invite") ?? "",
     address: addressOf(request),

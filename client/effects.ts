@@ -1,5 +1,7 @@
 import type { Surface } from "../shared/surface";
 import * as THREE from "three";
+import type { Puff } from "../shared/smoke";
+import { SmokeView } from "./smoke-view";
 
 interface Spark {
   sprite: THREE.Sprite;
@@ -7,6 +9,8 @@ interface Spark {
   age: number;
   life: number;
   grow: number;
+  /** Dust goes with the wind, and sparks don't. */
+  drifts: boolean;
 }
 
 /** Dust thrown up by a bullet or a wheel. */
@@ -14,7 +18,7 @@ const DUST: Record<Surface, number> = {
   grass: 0x7d7a50, dirt: 0x8f7354, mud: 0x4f4030, rubble: 0x9c968a, sand: 0xd4b98a, rock: 0x948e86, snow: 0xe8eef2, tarmac: 0x6c6a68,
 };
 
-/** Tracers, muzzle flashes and impact puffs. */
+/** Tracers, muzzle flashes, impact puffs and smoke. */
 export class Effects {
   private readonly tracers: { mesh: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; at: number }[] = [];
   private readonly sparks: Spark[] = [];
@@ -33,7 +37,14 @@ export class Effects {
   /** Camera shake left over from explosions, 0 to 1. */
   shake = 0;
 
-  constructor(private readonly scene: THREE.Scene) {
+  readonly smoking: SmokeView;
+
+  /** `wind` is in metres per second. */
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly wind: { x: number; z: number },
+  ) {
+    this.smoking = new SmokeView(scene, wind);
     scene.add(this.flash);
     const c = document.createElement("canvas");
     c.width = c.height = 32;
@@ -64,15 +75,16 @@ export class Effects {
     this.puff(at, surface ? DUST[surface] : 0xc29c68, 0.4 + strength * 0.5, 0.7 + strength * 0.5, 1.2, false, 2.6);
   }
 
-  smoke(at: THREE.Vector3, size: number): void {
-    this.puff(at, 0x2a2622, size, 1.6, 0.8, false, 1.4, 1.8);
+  /** A small cloud that drifts off for `life` seconds. `dark` is 1 for burning oil and 0 for steam. */
+  smoke(at: THREE.Vector3, size: number, life: number, dark = 1): void {
+    this.smoking.emit(at, size, life, dark);
   }
 
   fire(at: THREE.Vector3): void {
     for (let i = 0; i < 2; i++) this.puff(at, i ? 0xff7a1e : 0xffc04a, 0.5 + Math.random() * 0.5, 0.35, 1.4, true, 0, 1.6);
   }
 
-  /** Fireball, smoke and flash. `distance` is how far away the camera is. */
+  /** Fireball, thrown earth and flash. The smoke is in `MatchFeed.puffs`. `distance` is how far away the camera is. */
   explosion(at: THREE.Vector3, distance: number): void {
     this.flash.position.copy(at).setY(at.y + 1);
     this.flash.intensity = 400;
@@ -123,10 +135,12 @@ export class Effects {
     this.scene.add(sprite);
     const velocity = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.9, Math.random() - 0.5);
     velocity.y += speed > 0 ? rise / speed : 0;
-    this.sparks.push({ sprite, velocity: velocity.multiplyScalar(speed), age: 0, life, grow });
+    this.sparks.push({ sprite, velocity: velocity.multiplyScalar(speed), age: 0, life, grow, drifts: !glow });
   }
 
-  update(dt: number): void {
+  /** `puffs` is the smoke of explosions, and `eye` where it is seen from. */
+  update(dt: number, puffs: readonly Puff[], eye: THREE.Vector3): void {
+    this.smoking.update(dt, puffs, eye);
     this.flash.intensity *= Math.exp(-14 * dt);
     this.shake *= Math.exp(-4.5 * dt);
     for (let i = this.tracers.length - 1; i >= 0; i--) {
@@ -152,6 +166,11 @@ export class Effects {
         continue;
       }
       s.sprite.position.addScaledVector(s.velocity, dt);
+      if (s.drifts) {
+        const caught = dt * Math.min(1, s.age / 1.5);
+        s.sprite.position.x += this.wind.x * caught;
+        s.sprite.position.z += this.wind.z * caught;
+      }
       s.sprite.scale.addScalar(s.grow * dt);
       s.sprite.material.opacity = 1 - s.age / s.life;
     }

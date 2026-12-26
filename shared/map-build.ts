@@ -7,6 +7,7 @@ import { sceneryCost } from "./scenery";
 import { SQUAD_SPACING } from "./soldier";
 import { roomFor, VEHICLES } from "./vehicle";
 import { waveStart, WAVES } from "./waves";
+import { USUAL_WIND } from "./wind";
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
 const smoothstep = (lo: number, hi: number, v: number) => smooth(clamp((v - lo) / (hi - lo), 0, 1));
@@ -39,6 +40,7 @@ export function buildMap(file: MapFile): GameMap {
     hour: file.hour,
     water: file.water,
     sight: CLEAR[file.biome] * lerp(0.55, 1, daylight(file.hour)),
+    wind: file.wind ?? USUAL_WIND,
     size: file.size,
     samples,
     heights: Float32Array.from(levels, (v) => (v / WHITE) * file.relief),

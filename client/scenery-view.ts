@@ -298,6 +298,24 @@ export class SceneryView {
     return mesh;
   }
 
+  /** Where a ray meets one object as it is drawn, for those that differ from their solids. */
+  surface(piece: number, ray: THREE.Raycaster): { at: THREE.Vector3; normal: THREE.Vector3 } | null {
+    const slice = this.slices.get(piece);
+    const mesh = this.loose.get(piece)?.mesh ?? slice?.mesh;
+    if (!mesh) return null;
+    mesh.updateWorldMatrix(true, false);
+    const { geometry } = mesh;
+    const { start, count } = geometry.drawRange;
+    if (slice) geometry.setDrawRange(slice.start, slice.count);
+    const hit = ray.intersectObject(mesh, false)[0];
+    geometry.setDrawRange(start, count);
+    if (!hit?.face) return null;
+    const normal = hit.face.normal.clone().transformDirection(mesh.matrixWorld);
+    // The back of a leaf or a thin sheet faces away from the shooter.
+    if (normal.dot(ray.ray.direction) > 0) normal.negate();
+    return { at: hit.point.clone(), normal };
+  }
+
   // -- Breaking ----------------------------------------------------------------
 
   private onBreak(b: Break): void {

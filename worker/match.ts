@@ -19,6 +19,7 @@ import {
   type Team,
 } from "../shared/protocol";
 import { TICK_RATE } from "../shared/soldier";
+import { windChoice, windOf } from "../shared/wind";
 import { World } from "../shared/world";
 import { newKey } from "./http";
 import type { Env } from "./index";
@@ -119,19 +120,20 @@ export class Match extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** The first player in a room picks its mode, map, difficulty, roles and squads, and whether strangers can join. */
+  /** The first player in a room picks its mode, map, wind, difficulty, roles and squads, and whether strangers can join. */
   private begin({ map, sent }: OpenedMap, params: URLSearchParams): void {
+    const wind = windOf(map.wind, windChoice(params));
     this.open = params.get("visit") === "public";
     const mode = (params.get("mode") ?? "coop") as Mode;
     const size = matchSize(mode, params.get("size"));
     const roles = squadRoles(size, params.get("roles"));
-    this.world = new World(mode, Math.random, map, this.open, size, difficultyOf(params.get("difficulty")), params.get("commanders") !== "off", roles, squadCount(size, params.get("squads")));
+    this.world = new World(mode, Math.random, { ...map, wind }, this.open, size, difficultyOf(params.get("difficulty")), params.get("commanders") !== "off", roles, squadCount(size, params.get("squads")));
     this.invite = newKey(12);
     this.accounts.clear();
     this.removed.clear();
     this.resultSent = false;
     this.listedAt = 0;
-    this.map = sent;
+    this.map = { ...sent, wind };
     this.room = params.get("room") ?? "";
     this.sentRound = this.world.round;
   }

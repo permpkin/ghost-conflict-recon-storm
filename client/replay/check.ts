@@ -1,5 +1,5 @@
 import { parseOutfit } from "../../shared/loadout";
-import { parseSaved } from "../../shared/map-file";
+import { isWind, parseSaved } from "../../shared/map-file";
 import { isLevelId } from "../../shared/level";
 import { KIT_KINDS } from "../../shared/kits";
 import { MODES, SQUAD_SIZE } from "../../shared/protocol";
@@ -117,6 +117,7 @@ const levelRef: Check = (v) =>
       return "file" in checked && "level" in checked.file;
     }),
     stamp: maybe(num(0, 1e15)),
+    wind: maybe(isWind),
   })(v);
 const map: Check = (v) => typeof v === "object" && v !== null && ("level" in v ? levelRef(v) : "file" in parseSaved(v));
 
