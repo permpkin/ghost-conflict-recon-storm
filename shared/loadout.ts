@@ -1,5 +1,7 @@
 /** What a player can pick for each soldier of their squad. To add a gun, model, camouflage or skin, add it to its list here. */
 
+import type { CalibreId } from "./ballistics";
+
 export type Role = "assault" | "gunner" | "sniper" | "medic";
 export const SQUAD_ROLES: readonly Role[] = ["assault", "gunner", "sniper", "medic"];
 
@@ -7,6 +9,7 @@ export interface Weapon {
   name: string;
   /** How AI soldiers shoot it: in bursts, in long ones, or shot by shot from further away. */
   use: "bursts" | "heavy" | "precise";
+  /** At the muzzle, to the body. */
   damage: number;
   /** Seconds between shots. */
   interval: number;
@@ -22,8 +25,8 @@ export interface Weapon {
   settle: number;
   /** Camera field of view while aiming. */
   aimFov: number;
-  /** How hard a hit shoves the target. An assault rifle is 1. */
-  impact: number;
+  /** With the distance, decides how hard it hits. */
+  calibre: CalibreId;
   /** Seconds to get it into the hands. */
   draw: number;
 }
@@ -42,7 +45,7 @@ export const PRIMARIES = {
     kick: 0.0075,
     settle: 0.075,
     aimFov: 40,
-    impact: 1,
+    calibre: "5.56",
     draw: 0.55,
   },
   carbine: {
@@ -58,7 +61,7 @@ export const PRIMARIES = {
     kick: 0.0065,
     settle: 0.08,
     aimFov: 44,
-    impact: 0.85,
+    calibre: "5.45",
     draw: 0.5,
   },
   battle: {
@@ -74,7 +77,7 @@ export const PRIMARIES = {
     kick: 0.017,
     settle: 0.07,
     aimFov: 34,
-    impact: 1.4,
+    calibre: "7.62x51",
     draw: 0.65,
   },
   smg: {
@@ -90,7 +93,7 @@ export const PRIMARIES = {
     kick: 0.0045,
     settle: 0.1,
     aimFov: 48,
-    impact: 0.6,
+    calibre: "9mm",
     draw: 0.35,
   },
   machinegun: {
@@ -106,7 +109,7 @@ export const PRIMARIES = {
     kick: 0.0065,
     settle: 0.055,
     aimFov: 44,
-    impact: 1.1,
+    calibre: "7.62x39",
     draw: 0.8,
   },
   lightgun: {
@@ -122,7 +125,7 @@ export const PRIMARIES = {
     kick: 0.007,
     settle: 0.06,
     aimFov: 42,
-    impact: 1,
+    calibre: "5.56",
     draw: 0.7,
   },
   sniper: {
@@ -138,7 +141,7 @@ export const PRIMARIES = {
     kick: 0.05,
     settle: 0.06,
     aimFov: 14,
-    impact: 2.8,
+    calibre: "50",
     // With any sidearm's draw this is as slow as working the bolt, so swapping never fires faster.
     draw: 1,
   },
@@ -155,7 +158,7 @@ export const PRIMARIES = {
     kick: 0.03,
     settle: 0.07,
     aimFov: 20,
-    impact: 1.7,
+    calibre: "7.62x51",
     draw: 0.8,
   },
 } as const satisfies Record<string, Weapon>;
@@ -175,7 +178,7 @@ export const SECONDARIES = {
     kick: 0.012,
     settle: 0.1,
     aimFov: 48,
-    impact: 0.7,
+    calibre: "9mm",
     draw: 0.35,
   },
   heavypistol: {
@@ -191,7 +194,7 @@ export const SECONDARIES = {
     kick: 0.024,
     settle: 0.09,
     aimFov: 48,
-    impact: 1.1,
+    calibre: "44",
     draw: 0.4,
   },
   machinepistol: {
@@ -207,7 +210,7 @@ export const SECONDARIES = {
     kick: 0.008,
     settle: 0.09,
     aimFov: 52,
-    impact: 0.5,
+    calibre: "9mm",
     draw: 0.4,
   },
 } as const satisfies Record<string, Weapon>;

@@ -340,9 +340,12 @@ draws it. Work in progress is kept in the browser until you save.
   `Button.Vault` starts it, and it runs as a kind of dive in `stepBody`, so hits follow the pose. `NavGrid` can include
   vaults in its paths, marked `over`, which runs to cover, AI soldiers and the lines on the ground all use.
 - **Hits:** `shared/impact.ts` turns each hit into a push. Off-centre hits twist the torso, and shots
-  follow the twisted gun. Enough push in a short time knocks a soldier down. Any bullet in the legs does too, and
-  chest hits throw people back (`shoveSpeed()`). A hit on an arm or leg may take it off (`tearChance()`, 1 in 2 for a
-  sniper rifle). With sniper and marksman rifles and mounted guns that kills, but only those who can't be revived.
+  follow the twisted gun. Enough push in a short time knocks a soldier down, which one hit in the legs nearly always
+  is, and chest hits throw people back (`shoveSpeed()`).
+- **Calibres:** `shared/ballistics.ts` has the weight and speed of every round, and how much energy takes off an arm,
+  leg or head. Push, damage and lost limbs follow from the energy left at that distance, with no chance involved.
+  Bullets slow down over a third of the real distance. Only those who can't be revived lose limbs
+  or die from a single .50 cal to the chest.
 - **Guns:** everyone carries a sidearm besides their main weapon. `gunIn()` gives the one in hand, and
   `Button.Sidearm` stays on while that is the sidearm. AI draws it when caught close up with an empty weapon.
 - **Dives:** going down while sprinting starts a slide into prone or a roll into a crouch. `shared/dive.ts` gives
@@ -356,7 +359,7 @@ draws it. Work in progress is kept in the browser until you save.
 - **Cost:** at most 14 bodies move at once and only within 90 m (`MOST_AWAKE`, `FAR`). Others use a plain
   animation. The dead stop being simulated once still, until a blast, a vehicle or a breaking wall disturbs them.
 - **Gore:** `client/gore.ts` follows the server's hits, deaths and blasts, and decides nothing itself. The server
-  says when a bullet takes a limb. `client/wounds.ts` picks what blasts and headshots do, from numbers in the hit, so
+  says when a bullet takes a limb or head. `client/wounds.ts` picks what blasts do, from numbers in the hit, so
   everyone sees the same. `client/tear.ts` cuts the
   model there, closes the cut where the skin was one piece, and the ragdoll lets go of that joint. Only the dead lose limbs, because
   the wounded can be revived. `client/blood.ts` flies the drops and keeps at most 360 stains, which vanish with the wall

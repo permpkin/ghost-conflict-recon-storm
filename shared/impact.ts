@@ -12,24 +12,14 @@ const MAX_TWIST = 1.2;
 const MAX_TILT = 0.5;
 /** How fast poise returns, per second. */
 const RECOVERY = 0.6;
-const BALANCE_COST: Record<Exclude<HitZone, "legs">, number> = { head: 0.45, body: 0.55 };
+/** Balance lost for each unit of force. All of it goes with one pistol round in the legs from up to 30 m. */
+const BALANCE_COST: Record<HitZone, number> = { head: 0.45, body: 0.55, legs: 2.2 };
 /** Nobody is thrown faster than this, however many bullets hit them. In metres per second. */
 const TOP_SPEED = 8;
 
-/** Speed that a hit gives the whole body. A rifle round to the chest gives 2.5 m/s, one from a sniper rifle 5.3. */
+/** Speed that a hit gives the whole body. A rifle round to the chest gives 2.5 m/s, a .50 cal 5.7. */
 export const shoveSpeed = (zone: HitZone, force: number): number =>
   zone === "body" ? 9 * (1 - Math.exp(-0.32 * force)) : 0.9 * force;
-
-/** Sideways distance from the spine, as the shooter sees it, past which a hit takes the shoulder or arm. In metres. */
-const SHOULDER = 0.14;
-export type Limb = "arm" | "leg";
-export const limbOf = (zone: HitZone, aside: number): Limb | null =>
-  zone === "legs" ? "leg" : zone === "body" && aside > SHOULDER ? "arm" : null;
-
-/** Chance that a hit on a limb takes it off: 1 in 2 for a sniper rifle, less for anything weaker. */
-export const tearChance = (force: number): number => clamp((force - 0.45) * 0.7, 0, 0.5);
-/** From this force on, a torn limb kills. Weaker rounds only tear one off when they kill anyway. */
-export const TEARS_ALONE = 1.5;
 
 export const isKnockedDown = (b: { knock: number }) => b.knock > 0;
 
@@ -52,7 +42,7 @@ export interface Push {
   at: Vec3;
   /** Which way it was going. */
   dir: Vec3;
-  /** An assault rifle round is 1. */
+  /** A 5.56 mm round at the muzzle is 1. See `forceAt`. */
   force: number;
 }
 
@@ -89,14 +79,11 @@ export function applyImpact(b: Body, zone: HitZone, { at: point, dir, force }: P
     return;
   }
   if (b.stance === Stance.Prone && b.dive === Dive.None) return;
-  if (zone === "legs") {
-    // The legs go from under them: runners pitch on ahead, others fall toward where the shot came from.
-    knockDown(b, running?.x ?? -fx, running?.z ?? -fz);
-    return;
-  }
   b.poise -= force * BALANCE_COST[zone] * (b.stance === Stance.Crouch ? 0.7 : 1);
   if (b.poise > 0) return;
-  knockDown(b, fx, fz);
+  // With the legs taken from under them, runners pitch on ahead and others fall toward where the shot came from.
+  if (zone === "legs") knockDown(b, running?.x ?? -fx, running?.z ?? -fz);
+  else knockDown(b, fx, fz);
 }
 
 /** Off their feet, with the head toward the given direction. */

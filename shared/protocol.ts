@@ -1,7 +1,7 @@
 import type { Difficulty } from "./difficulty";
 import type { DiveKind } from "./dive";
 import { type Outfit, type Outfits, parseOutfits, type Role, SQUAD_ROLES } from "./loadout";
-import type { Limb } from "./impact";
+import type { Torn } from "./ballistics";
 import type { Biome } from "./map";
 import type { LevelEdit, MapFile } from "./map-file";
 import type { Vec3 } from "./math";
@@ -272,7 +272,7 @@ export type GameEvent =
       dir: [number, number, number];
       force: number;
       /** The hit killed them and took this off. */
-      torn?: Limb;
+      torn?: Torn;
     }
   | { k: "down"; id: number; by: number; dead: boolean; zone: HitZone }
   | { k: "revived"; id: number; by: number }

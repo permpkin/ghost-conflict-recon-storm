@@ -22,11 +22,8 @@ const MAIM = 0.35;
 
 export const isBurst = (toll: Toll): boolean => toll.off.includes("belly");
 
-/** What a deadly shot to the head does. `random` has to come from the hit, so that everyone sees the same. */
-export const tollOfHeadshot = (force: number, random: () => number): Toll => ({ off: [], gone: random() < (force - 0.5) / 1.2 ? ["head"] : [] });
-
-/** The server said that a limb came off. This is the part of it that was hit. */
-export const tollOfLimb = (part: PartName): Toll => ({ off: LIMBS.filter((n) => n === part), gone: [] });
+/** The server said that a bullet tore something off, and this is the part that was hit. Heads burst. */
+export const tollOfShot = (part: PartName): Toll => ({ off: LIMBS.filter((n) => n === part), gone: part === "head" ? ["head"] : [] });
 
 /** What an explosion tears off, by how hard it hit. */
 export function tollOfBlast(force: number, random: () => number): Toll {

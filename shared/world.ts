@@ -5,7 +5,8 @@ import { Dive } from "./dive";
 import { Fleet } from "./fleet";
 import { type Grenade, GRENADE_BLAST, stepGrenade, throwGrenade } from "./grenade";
 import { Holds, HOLD, isBehind, type Pair } from "./hold";
-import { applyImpact, isKnockedDown, type Limb, limbOf, type Push, RISE_TIME, tearChance, TEARS_ALONE } from "./impact";
+import { damageLeft, DEADLY, energyAt, forceAt, partHit, tearsOff, type Torn } from "./ballistics";
+import { applyImpact, isKnockedDown, type Push, RISE_TIME } from "./impact";
 import { Feed, MAX_LAG, type Subject, type Viewpoint } from "./interest";
 import {
   type Box,
@@ -1525,7 +1526,8 @@ export class World {
     applyKick(s.body, s.outfit);
     s.firedAt = this.tick;
     this.awareness.heard(s.team, from, ALERT.hearing);
-    this.damage(prisoner, Math.max(prisoner.hp, gun.damage * ZONE_DAMAGE.head), "head", s, { at: head, dir, force: gun.impact });
+    const push = { at: head, dir, force: forceAt(gun.calibre, 0) };
+    this.damage(prisoner, Math.max(prisoner.hp, gun.damage * ZONE_DAMAGE.head), "head", s, push, { part: "head", joules: energyAt(gun.calibre, 0) });
   }
 
   /** AI with orders for one gun or vehicle uses that and nothing else, however close other things are. */
@@ -1619,10 +1621,10 @@ export class World {
     this.breakGlass(eyePosition(b), muzzle, s);
     this.breakGlass(muzzle, end, s);
     if (hit.soldier) {
-      const push = { at: end, dir, force: weapon.impact };
-      const limb = limbOf(hit.zone, hit.aside);
-      const torn = limb && this.random() < tearChance(weapon.impact) ? limb : null;
-      this.damage(hit.soldier, weapon.damage * ZONE_DAMAGE[hit.zone], hit.zone, s, push, torn);
+      const { calibre } = weapon;
+      const amount = weapon.damage * damageLeft(calibre, hit.t) * ZONE_DAMAGE[hit.zone];
+      const push = { at: end, dir, force: forceAt(calibre, hit.t) };
+      this.damage(hit.soldier, amount, hit.zone, s, push, { part: partHit(hit.zone, hit.aside), joules: energyAt(calibre, hit.t) });
     } else if (hit.gun) {
       this.arsenal.hurt(hit.gun, weapon.damage * 0.5);
     } else if (hit.vehicle) {
@@ -1770,11 +1772,12 @@ export class World {
     });
   }
 
-  private damage(s: Soldier, amount: number, zone: HitZone, by: Soldier, push: Push, limb: Limb | null = null): void {
+  private damage(s: Soldier, amount: number, zone: HitZone, by: Soldier, push: Push, bullet?: { part: Torn | null; joules: number }): void {
     if (this.phase !== "playing") return;
     // Those who can be revived keep their limbs, and are hurt no more than by any other hit there.
-    const tears = limb !== null && s.zone !== undefined;
-    const dmg = Math.max(Math.round(amount), tears && push.force >= TEARS_ALONE ? s.hp : 0);
+    const { part = null, joules = 0 } = (s.zone !== undefined && bullet) || {};
+    const tears = (dying: boolean) => part !== null && tearsOff(part, joules, dying);
+    const dmg = Math.max(Math.round(amount), joules >= DEADLY || tears(false) ? s.hp : 0);
     const { at, dir, force } = push;
     s.hp = Math.max(0, s.hp - dmg);
     this.events.push({
@@ -1786,7 +1789,7 @@ export class World {
       at: [round(at.x, 2), round(at.y, 2), round(at.z, 2)],
       dir: [round(dir.x, 2), round(dir.y, 2), round(dir.z, 2)],
       force: round(force, 2),
-      ...(tears && s.hp === 0 && { torn: limb }),
+      ...(part && s.hp === 0 && tears(true) && { torn: part }),
     });
     // In a seat there is nowhere to fall.
     applyImpact(s.body, zone === "legs" && this.fleet.rideOf(s.id) ? "body" : zone, push, gunIn(s.outfit, s.body.slot).maxSpread);

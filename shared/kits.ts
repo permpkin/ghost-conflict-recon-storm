@@ -1,3 +1,4 @@
+import type { CalibreId } from "./ballistics";
 import { stepImpact } from "./impact";
 import { type Box, type GameMap, raycastWorld, rayBox, standingHeight, terrainHeight, waterDepth } from "./map";
 import { aimDirection, angleDelta, clamp, distance2d, headingTo, lerp, pointAlong, type Vec3 } from "./math";
@@ -12,8 +13,8 @@ export type KitKind = (typeof KIT_KINDS)[number];
 /** Fires bullets straight ahead. */
 export interface Gun {
   damage: number;
-  /** How hard a hit shoves the target. An assault rifle is 1. */
-  impact: number;
+  /** With the distance, decides how hard it hits. */
+  calibre: CalibreId;
   minSpread: number;
   maxSpread: number;
   kick: number;
@@ -65,7 +66,7 @@ export const KITS: Record<KitKind, Kit> = {
     arc: 1.2,
     pitch: [-0.55, 0.6],
     shield: { half: 0.32, from: 1.02, to: 1.5 },
-    fires: { gun: { damage: 48, impact: 1.5, minSpread: 0.004, maxSpread: 0.022, kick: 0.0016, settle: 0.03, aimFov: 40 } },
+    fires: { gun: { damage: 48, calibre: "7.62x51", minSpread: 0.004, maxSpread: 0.022, kick: 0.0016, settle: 0.03, aimFov: 40 } },
   },
   mortar: {
     label: "mortar",

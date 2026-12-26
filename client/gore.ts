@@ -7,7 +7,7 @@ import type { Debris } from "./debris";
 import { EntryWounds } from "./entry-wounds";
 import type { Physics } from "./physics";
 import type { SoldierView } from "./soldier-view";
-import { isBurst, type Tear, type Toll, tollOfBlast, tollOfHeadshot, tollOfLimb } from "./wounds";
+import { isBurst, type Tear, type Toll, tollOfBlast, tollOfShot } from "./wounds";
 
 const SETTING = "gore";
 export const goreIsOn = (): boolean => localStorage.getItem(SETTING) !== "off";
@@ -76,8 +76,7 @@ export class Gore {
     // Everyone gets the same numbers from the server, so everyone sees the same limb come off.
     const random = seededRandom(Math.round((e.at[0] * 31 + e.at[1] * 17 + e.at[2] * 7) * 100) + id);
     if (blast) view.maim(tollOfBlast(e.force, random));
-    else if (e.zone === "head") view.maim(tollOfHeadshot(e.force, random));
-    else if (e.torn) view.maim(tollOfLimb(view.partAt(e.torn, new THREE.Vector3(...e.at))));
+    else if (e.torn) view.maim(tollOfShot(view.partAt(e.torn, new THREE.Vector3(...e.at))));
   }
 
   /** Explosions also tear at those who were dead before. */

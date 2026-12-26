@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { type GameMap, terrainHeight } from "../shared/map";
-import { type Limb, shoveSpeed } from "../shared/impact";
+import type { Limb } from "../shared/ballistics";
+import { shoveSpeed } from "../shared/impact";
 import { aimDirection, angleDelta, clamp } from "../shared/math";
 import type { HitZone } from "../shared/soldier";
 import { pointBone, solveLimb } from "./limb";

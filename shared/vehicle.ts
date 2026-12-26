@@ -174,7 +174,7 @@ const CANNON = {
   label: "main gun",
   interval: 5,
   pitch: [-0.12, 0.35],
-  gun: { damage: 1500, impact: 5, minSpread: 0.002, maxSpread: 0.012, kick: 0.01, settle: 0.02, aimFov: 28, pierces: true },
+  gun: { damage: 1500, calibre: "120mm", minSpread: 0.002, maxSpread: 0.012, kick: 0.01, settle: 0.02, aimFov: 28, pierces: true },
   blast: { radius: 6, power: 1000, damage: 150 },
 } as const satisfies Partial<Turret>;
 
@@ -344,7 +344,7 @@ export const VEHICLES: Record<VehicleKind, VehicleSpec> = {
     name: "Bradley", mass: 22_000, hp: 1600, plating: 0.12, topSpeed: 14, half: { x: 1.6, z: 3.3 }, deck: 2, roof: 2.75, carries: 6,
     turret: {
       label: "autocannon", at: vec(-0.16, 2.43, 0.53), reach: 3.2, interval: 0.3, pitch: CANNON.pitch,
-      gun: { damage: 110, impact: 3, minSpread: 0.004, maxSpread: 0.02, kick: 0.003, settle: 0.02, aimFov: 32, pierces: true },
+      gun: { damage: 110, calibre: "30mm", minSpread: 0.004, maxSpread: 0.02, kick: 0.003, settle: 0.02, aimFov: 32, pierces: true },
     },
   }),
   t62: armoured({

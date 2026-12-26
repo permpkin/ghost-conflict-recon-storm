@@ -319,30 +319,33 @@ describe("teammates and cover", () => {
 
 describe("enemies in a firefight", () => {
   it("lock on to the cover they picked, on the side they can shoot from", () => {
-    const w = new World("coop", seededRandom(5), desert);
-    w.addPlayer(1, "A");
-    const ai = new AiDirector(w.map, seededRandom(10));
-    w.scenery.listen((area) => ai.mapChanged(area));
-    const post = w.soldiers.filter((s) => s.team === 1)[3].body;
-    w.soldiers.filter((s) => s.team === 0).forEach(({ body }, i) => Object.assign(body, { x: post.x + (i - 1.5) * 3, z: post.z + 30, y: 20 }));
     let [locked, looking, stuck] = [0, 0, 0];
-    for (let i = 0; i < 30 * 40; i++) {
-      if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], undefined, w.awareness.rows()));
-      if (i === 30) w.placeMark(1, { x: post.x, y: post.y, z: post.z + 14 }, null, 0);
-      w.step();
-      ai.hear(w.takeEvents());
-      for (const s of w.soldiers) {
-        // Keep the fight going.
-        if (s.life === Life.Active) s.hp = 100;
-        if (s.team !== 1 || s.body.cover === Cover.None) continue;
-        locked++;
-        if ((s.body.buttons & Button.Aim) === 0) continue;
-        looking++;
-        if (s.body.peek === 0) stuck++;
+    // One match says little: how often someone ends up on the wrong side differs a lot between them.
+    for (let seed = 1; seed <= 6; seed++) {
+      const w = new World("coop", seededRandom(seed), desert);
+      w.addPlayer(1, "A");
+      const ai = new AiDirector(w.map, seededRandom(seed + 5));
+      w.scenery.listen((area) => ai.mapChanged(area));
+      const post = w.soldiers.filter((s) => s.team === 1)[3].body;
+      w.soldiers.filter((s) => s.team === 0).forEach(({ body }, i) => Object.assign(body, { x: post.x + (i - 1.5) * 3, z: post.z + 30, y: 20 }));
+      for (let i = 0; i < 30 * 40; i++) {
+        if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], undefined, w.awareness.rows()));
+        if (i === 30) w.placeMark(1, { x: post.x, y: post.y, z: post.z + 14 }, null, 0);
+        w.step();
+        ai.hear(w.takeEvents());
+        for (const s of w.soldiers) {
+          // Keep the fight going.
+          if (s.life === Life.Active) s.hp = 100;
+          if (s.team !== 1 || s.body.cover === Cover.None) continue;
+          locked++;
+          if ((s.body.buttons & Button.Aim) === 0) continue;
+          looking++;
+          if (s.body.peek === 0) stuck++;
+        }
       }
     }
-    expect(locked).toBeGreaterThan(600);
-    expect(looking).toBeGreaterThan(300);
+    expect(locked).toBeGreaterThan(3600);
+    expect(looking).toBeGreaterThan(1800);
     expect(stuck / looking).toBeLessThan(0.05);
-  });
+  }, 30_000);
 });

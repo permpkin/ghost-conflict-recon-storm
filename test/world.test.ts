@@ -1,7 +1,8 @@
-import { PRIMARIES, SECONDARIES, STANDARD } from "../shared/loadout";
+import { PRIMARIES, type PrimaryId, SECONDARIES, STANDARD } from "../shared/loadout";
 import { Dive } from "../shared/dive";
 import { describe, expect, it } from "vitest";
 import { AiDirector } from "../shared/ai";
+import { forceAt } from "../shared/ballistics";
 import { applyImpact, stepImpact } from "../shared/impact";
 import { terrainHeight } from "../shared/map";
 import { createDesertMap } from "../shared/maps";
@@ -130,7 +131,7 @@ describe("hit reactions", () => {
 
   it("knocks a soldier down with a sniper round, blocks firing, then stands them up", () => {
     const b = createBody(STANDARD.assault, 0, 0, 64, 0);
-    applyImpact(b, "body", { at: { x: 0, y: 1.3, z: 63.8 }, dir: bullet, force: PRIMARIES.sniper.impact }, 0.07);
+    applyImpact(b, "body", { at: { x: 0, y: 1.3, z: 63.8 }, dir: bullet, force: forceAt(PRIMARIES.sniper.calibre, 100) }, 0.07);
     expect(b.knock).toBeGreaterThan(2);
     let shots = 0;
     for (let i = 0; i < 80; i++) if (stepBody(map, b, STANDARD.assault, still(0, { buttons: Button.Fire })).fired) shots++;
@@ -159,7 +160,9 @@ describe("powerful hits", () => {
   };
 
   it("take the legs from under anyone who isn't lying down", () => {
-    for (const force of [0.5, 1, 2.8]) expect(shot("legs", force).knock).toBeGreaterThan(0);
+    for (const force of [forceAt("9mm", 25), 1, 2.8]) expect(shot("legs", force).knock).toBeGreaterThan(0);
+    // A spent pistol round only makes them stumble.
+    expect(shot("legs", forceAt("9mm", 60)).knock).toBe(0);
     expect(shot("legs", 1, { stance: Stance.Prone }).knock).toBe(0);
     // Toward the shooter from a standstill, and on ahead at a run.
     expect(aimDirection(shot("legs", 1).fall, 0).z).toBeCloseTo(-1);
@@ -172,46 +175,51 @@ describe("powerful hits", () => {
     expect(shot("body", 1, { vz: 7.5 }).vz).toBeLessThanOrEqual(8);
   });
 
-  /** Sniper shots at a standing soldier's shins, each in a match of its own. */
-  const shins = (mode: "coop" | "versus") => {
-    const ends = { torn: 0, killed: 0, downed: 0, shots: 0 };
-    for (let seed = 0; seed < 60; seed++) {
+  /** One shot at a standing soldier, at the shins unless told otherwise, in matches that differ only by chance. */
+  const shoot = (mode: "coop" | "versus", gun: PrimaryId, hp = 100, lower = 0.75) => {
+    const ends = [];
+    for (let seed = 0; seed < 20; seed++) {
       const w = new World(mode, seededRandom(seed), map);
       w.addPlayer(1, "A");
       const { me, foe } = duel(w, 12);
       if (me.team === foe.team) continue;
-      me.outfit = STANDARD.sniper;
-      me.body = Object.assign(createBody(STANDARD.sniper, 0, 0, 64, 0), { y: me.body.y });
+      const outfit = { ...STANDARD.sniper, primary: gun };
+      me.outfit = outfit;
+      me.body = Object.assign(createBody(outfit, 0, 0, 64, 0), { y: me.body.y });
+      foe.hp = hp;
       for (const s of w.soldiers) if (s !== me && s !== foe) s.life = Life.Dead;
-      const low = { ...foe, body: { ...foe.body, y: foe.body.y - 0.75 } };
+      const low = { ...foe, body: { ...foe.body, y: foe.body.y - lower } };
       for (let i = 1; i < 45; i++) {
         w.queueInput(1, still(i, { ...aimAt(w, me, low), buttons: Button.Aim | (i > 40 ? Button.Fire : 0) }), w.tick);
         w.step();
         const hit = w.takeEvents().find((e) => e.k === "hit" && e.id === foe.id);
         if (hit?.k !== "hit") continue;
-        expect(hit.zone).toBe("legs");
-        ends.shots++;
-        if (hit.torn) ends.torn++;
-        if (foe.life === Life.Dead) ends.killed++;
-        if (foe.life === Life.Downed) ends.downed++;
+        expect(hit.zone).toBe(lower > 0.5 ? "legs" : "body");
+        ends.push({ torn: hit.torn, life: foe.life });
         break;
       }
     }
+    expect(ends.length).toBeGreaterThan(5);
     return ends;
   };
 
-  it("take off a leg with about half of a sniper rifle's hits, which kills", () => {
-    const { torn, killed, shots } = shins("coop");
-    expect(shots).toBeGreaterThan(50);
-    expect(torn / shots).toBeGreaterThan(0.33);
-    expect(torn / shots).toBeLessThan(0.67);
-    expect(killed).toBe(torn);
+  it.each([
+    ["sniper", 100, "leg", Life.Dead],
+    ["marksman", 100, "leg", Life.Dead],
+    ["rifle", 100, undefined, Life.Active],
+    ["rifle", 5, "leg", Life.Dead],
+    ["smg", 5, undefined, Life.Dead],
+  ] as const)("with a %s at 12 m on %i health always end the same way", (gun, hp, torn, life) => {
+    for (const end of shoot("coop", gun, hp)) expect(end).toEqual({ torn, life });
   });
 
-  it("leave those who can be revived whole, and hurt no more than before", () => {
-    const { torn, downed, shots } = shins("versus");
-    expect(shots).toBeGreaterThan(20);
-    expect([torn, downed]).toEqual([0, 0]);
+  it("kill with a .50 cal to the chest, but not those who can be revived", () => {
+    for (const { life } of shoot("coop", "sniper", 100, 0)) expect(life).toBe(Life.Dead);
+    for (const { life } of shoot("versus", "sniper", 100, 0)) expect(life).toBe(Life.Active);
+  });
+
+  it("leave those who can be revived whole", () => {
+    for (const end of shoot("versus", "sniper")) expect(end).toEqual({ torn: undefined, life: Life.Active });
   });
 });
 

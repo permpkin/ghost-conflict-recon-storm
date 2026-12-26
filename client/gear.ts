@@ -1,4 +1,5 @@
 import type { WebGLRenderer } from "three";
+import { CALIBRES } from "../shared/ballistics";
 import { CAMOS, MODELS, type Outfit, type Outfits, packOutfits, parseOutfits, PRIMARIES, type Role, SECONDARIES, SQUAD_ROLES, STANDARD, TONES, type Weapon } from "../shared/loadout";
 import type { Biome } from "../shared/map";
 import type { Team } from "../shared/protocol";
@@ -160,6 +161,6 @@ function ratings(w: Weapon): HTMLElement {
     bar.style.width = `${Math.round(Math.min(1, Math.max(0.04, rate(w))) * 100)}%`;
     list.append(make("span", "", title), make("b", "", bar));
   }
-  list.append(make("small", "", `${w.damage} damage, ${Math.round(60 / w.interval)} a minute, ${w.magazine} rounds, ${w.reload} s to reload`));
+  list.append(make("small", "", `${CALIBRES[w.calibre].label}, ${w.damage} damage, ${Math.round(60 / w.interval)} a minute, ${w.magazine} rounds, ${w.reload} s to reload`));
   return list;
 }
