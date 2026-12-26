@@ -16,6 +16,8 @@ export type Footing = "grass" | "dirt" | "mud" | "gravel" | "sand" | "stone" | "
 /** Voices of our own side. Soldiers get one by their number. */
 export const SPEAKERS = ["1", "2", "3"] as const;
 export type Speaker = (typeof SPEAKERS)[number] | "enemy";
+/** Conversations between two enemies. */
+export const TALKS = 16;
 /** What our own side says. */
 export type Line = "order" | "killed" | "hurt" | "lost";
 
@@ -30,6 +32,8 @@ export type SoundName =
   | "blast:grenade" | "blast:big" | "whistle" | "bounce:soft" | "bounce:hard"
   | `break:${"glass" | "stone" | "wood" | "metal" | "trunk"}`
   | `bed:${Biome | "night"}` | `call:${Biome | "night"}`
+  /** What enemies say. The parts of a talk are in order, and two of them take turns. */
+  | "spotted" | "grenade" | "idle" | `talk:${number}`
   | `pain:${Speaker}` | `death:${Speaker}` | `${Line}:${(typeof SPEAKERS)[number]}`;
 
 type Files = readonly string[];
@@ -46,6 +50,21 @@ function voice(n: (typeof SPEAKERS)[number], file: string): SoundList {
     [`killed:${n}`]: [`${file}_enemy_killed_generic#`],
     [`hurt:${n}`]: [`${file}_wounded_team#`],
     [`lost:${n}`]: [`${file}_killed_team#`],
+  };
+}
+
+/** `file` is how the names of this voice's files begin. */
+function enemies(file: string, idle: Files, answers: boolean): SoundList {
+  return {
+    "pain:enemy": [`${file}_wounded#`],
+    "death:enemy": [`${file}_killed#`],
+    spotted: [`${file}_detect_generic#`],
+    grenade: [`${file}_grenade#`],
+    idle: idle.map((name) => `${file}_${name}#`),
+    ...Object.fromEntries(Array.from({ length: TALKS }, (_, i) => {
+      const talk = `${file}_conversation${i + 1}`;
+      return [`talk:${i + 1}`, answers ? [talk, `${talk}_#`] : [talk]];
+    })),
   };
 }
 
@@ -156,8 +175,7 @@ export const SOUNDS: SoundList = {
   ...voice("1", "tm1"),
   ...voice("2", "tm2"),
   ...voice("3", "tmp"),
-  "pain:enemy": ["em1_wounded#"],
-  "death:enemy": ["em1_killed#"],
+  ...enemies("em1", ["cough", "humming", "mutter", "sneeze", "whistling"], true),
 };
 
 /** What the expansions replace, on their own levels and on desert maps. */
@@ -174,8 +192,7 @@ export const SOUND_LOOKS: Record<Theme, SoundList> = {
     "reload:hostile:medic": ["w_bizon9mm_rl"],
     "bed:desert": ["l_windyroad"],
     "call:desert": ["a_boubou", "a_bbbarbet", "a_wwcliffbird"],
-    "pain:enemy": ["em2_wounded#"],
-    "death:enemy": ["em2_killed#"],
+    ...enemies("em2", ["cough", "humming", "mutter", "sneeze", "whistling"], false),
   },
   island: {
     "shot:squad:sniper": ["w_sr25_ss"],
@@ -185,7 +202,8 @@ export const SOUND_LOOKS: Record<Theme, SoundList> = {
     "shot:hostile:medic": ["w_mp5_ss"],
     "shot:hostile:pistol": ["w_makarov_ss"],
     "call:forest": ["e_zapatasparrow", "e_zapatawren", "e_parrots"],
-    "pain:enemy": ["ec1_wounded#"],
-    "death:enemy": ["ec1_killed#"],
+    // There are no other idle sounds in this voice, and wordless ones suit any.
+    ...enemies("ec1", [], false),
+    idle: ["em1_cough#", "em1_humming#", "em1_sneeze#", "em1_whistling#"],
   },
 };

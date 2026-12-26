@@ -3,13 +3,13 @@ import { Dive } from "../shared/dive";
 import type { GunId } from "../shared/loadout";
 import { type GameMap, terrainHeight, waterDepth } from "../shared/map";
 import { clamp } from "../shared/math";
-import type { GrenadeRow } from "../shared/protocol";
+import { type AlertRow, type GrenadeRow, MOODS } from "../shared/protocol";
 import { Life, Stance } from "../shared/soldier";
 import { STEALTH } from "../shared/stealth";
 import { FOOTFALL, type Surface, surfaceAt } from "../shared/surface";
 import type { SoldierState } from "./soldier-view";
 import type { Range, Sound } from "./sound";
-import { type Footing, type Line, SPEAKERS, type SoundName, type Speaker } from "./sound-list";
+import { type Footing, type Line, SPEAKERS, type SoundName, type Speaker, TALKS } from "./sound-list";
 
 /** Someone who moved further than this since the last frame, in metres, didn't walk there. */
 const JUMP = 3;
@@ -23,6 +23,16 @@ const NEAR_MISS = 3.5;
 const RADIO_PAUSE = 4;
 /** The same between answers to orders. */
 const ANSWER_PAUSE = 1.5;
+
+/** An enemy who lost sight of us for less than this many seconds doesn't call out again. */
+const SPOT_PAUSE = 3;
+/** Seconds between two enemies calling out, so a group doesn't do so all at once. */
+const CALL_PAUSE = 0.8;
+/** Enemies this close to a grenade that lands warn the others, in metres. */
+const GRENADE_FEAR = 7;
+/** Seconds an enemy is silent between things said on patrol, and how close two have to be to talk. */
+const CHATTER = [14, 40] as const;
+const TALK_RANGE = 6;
 
 const FOOTING: Record<Surface, Footing> = {
   grass: "grass", dirt: "dirt", mud: "mud", rubble: "gravel", sand: "sand", rock: "stone", snow: "snow", tarmac: "tarmac",
@@ -46,9 +56,21 @@ interface Track {
   stance: number;
 }
 
+/** What an enemy last knew and said. */
+interface Mind {
+  /** They noticed something and haven't given up yet. */
+  alert: boolean;
+  sinceWatching: number;
+  /** Seconds until they say something, if they are still unaware of us by then. */
+  chatterIn: number;
+}
+const pause = () => CHATTER[0] + Math.random() * (CHATTER[1] - CHATTER[0]);
+
 interface Links {
   heardAt(at: THREE.Vector3): { distance: number; pan: number };
   hostile(id: number): boolean;
+  /** Whether this enemy came for us, and so has nothing to chat about. */
+  hunts(id: number): boolean;
   /** What they have in their hands. */
   gun(id: number): GunId;
 }
@@ -57,7 +79,10 @@ interface Links {
 export class Foley {
   private readonly tracks = new Map<number, Track>();
   private readonly shells = new Map<number, { y: number; falling: boolean }>();
+  private readonly minds = new Map<number, Mind>();
+  private states: readonly SoldierState[] = [];
   private quietUntil = 0;
+  private callIn = 0;
 
   constructor(
     private readonly sound: Sound,
@@ -69,10 +94,14 @@ export class Foley {
   reset(): void {
     this.tracks.clear();
     this.shells.clear();
+    this.minds.clear();
   }
 
-  update(dt: number, states: readonly SoldierState[], grenades: readonly GrenadeRow[]): void {
+  update(dt: number, states: readonly SoldierState[], grenades: readonly GrenadeRow[], alerts: readonly AlertRow[]): void {
     if (dt <= 0) return;
+    this.states = states;
+    this.callIn -= dt;
+    this.think(dt, alerts);
     states.forEach((s, id) => this.follow(dt, id, s));
     this.bounces(dt, grenades);
   }
@@ -132,10 +161,72 @@ export class Foley {
       const falling = rise < -1.5 || (old?.falling === true && rise < -0.2);
       this.shells.set(id, { y, falling });
       if (!old?.falling || falling) continue;
+      this.warn(x, y, z);
       const { distance, pan } = this.links.heardAt(new THREE.Vector3(x, y, z));
       this.sound.playSmall(SOFT.has(this.under({ x, y, z }).footing) ? "bounce:soft" : "bounce:hard", "impact", distance, pan);
     }
     for (const id of this.shells.keys()) if (!seen.has(id)) this.shells.delete(id);
+  }
+
+  /** Enemies call out when they spot someone, and chat while they know of nobody. */
+  private think(dt: number, alerts: readonly AlertRow[]): void {
+    const moods = new Map(alerts.map((r) => [r[0], MOODS[r[4]]]));
+    this.states.forEach((s, id) => {
+      if (!this.links.hostile(id)) return;
+      if (!this.canSpeak(id)) {
+        // Hands around the throat end any chat. Cries of pain last longer than the life of who utters them.
+        if (s.grip < 0) this.sound.silence(id);
+        this.minds.delete(id);
+        return;
+      }
+      const mood = moods.get(id);
+      let mind = this.minds.get(id);
+      if (!mind) this.minds.set(id, (mind = { alert: false, sinceWatching: mood === "watching" ? 0 : Infinity, chatterIn: pause() }));
+      mind.sinceWatching += dt;
+      mind.alert = mood !== undefined;
+      if (mood) mind.chatterIn = pause();
+      if (mood === "watching") {
+        if (mind.sinceWatching > SPOT_PAUSE && this.callIn <= 0 && this.speak(id, "spotted", "voice")) this.callIn = CALL_PAUSE;
+        mind.sinceWatching = 0;
+      }
+      if (mood || s.ride || this.links.hunts(id)) return;
+      mind.chatterIn -= dt;
+      if (mind.chatterIn > 0) return;
+      mind.chatterIn = pause();
+      const other = this.states.findIndex((o, i) => i !== id && this.links.hostile(i) && this.canSpeak(i) && !moods.has(i) && !o.ride && Math.hypot(o.x - s.x, o.z - s.z) < TALK_RANGE);
+      if (other < 0) this.speak(id, "idle", "talk");
+      else {
+        const their = this.minds.get(other);
+        if (their) their.chatterIn = pause();
+        this.talk(id, other, `talk:${1 + Math.floor(Math.random() * TALKS)}`, 0);
+      }
+    });
+  }
+
+  /** One says a part of a conversation, then the other the next. */
+  private talk(id: number, other: number, name: SoundName, part: number): void {
+    // Either of them may have noticed something since.
+    if (![id, other].every((i) => this.canSpeak(i) && this.minds.get(i)?.alert === false)) return;
+    this.speak(id, name, "talk", part, () => this.talk(other, id, name, part + 1));
+  }
+
+  /** The enemy closest to where a grenade landed warns the others. */
+  private warn(x: number, y: number, z: number): void {
+    const far = (s: SoldierState) => Math.hypot(s.x - x, s.y - y, s.z - z);
+    const near = this.states.flatMap((s, id) => (this.links.hostile(id) && this.canSpeak(id) && far(s) < GRENADE_FEAR ? [{ id, far: far(s) }] : []));
+    const [closest] = near.sort((a, b) => a.far - b.far);
+    if (closest) this.speak(closest.id, "grenade", "voice");
+  }
+
+  private canSpeak(id: number): boolean {
+    const s = this.states[id];
+    return s !== undefined && !s.hidden && s.life === Life.Active && s.grip >= 0;
+  }
+
+  private speak(id: number, name: SoundName, range: "voice" | "talk", part?: number, then?: () => void): boolean {
+    const s = this.states[id];
+    const { distance, pan } = this.links.heardAt(new THREE.Vector3(s.x, s.y + 1.5, s.z));
+    return this.sound.say(id, name, range, distance, pan, part, then);
   }
 
   /** A bullet lands. `ear` is where the listener is, or null when they fired it. */

@@ -34,10 +34,11 @@ function open(clip: PackedClip): Recording {
   return made;
 }
 
-/** One of the recordings of this sound, or undefined when none was converted. */
-export function recordingOf(name: SoundName, theme: Theme | null): Recording | undefined {
+/** One of the recordings of this sound, or the one asked for. Undefined when it wasn't converted. */
+export function recordingOf(name: SoundName, theme: Theme | null, part?: number): Recording | undefined {
   const clips = (theme && themed[theme].get(name)) ?? usual.get(name);
-  return clips && open(clips[Math.floor(Math.random() * clips.length)]);
+  const clip = clips?.[part ?? Math.floor(Math.random() * clips.length)];
+  return clip && open(clip);
 }
 
 /** Load whatever was converted. Without it, the game makes its own sounds. */

@@ -58,7 +58,7 @@ export async function convertSounds(
   const sounds = new Map<string, Clip[]>();
   for (const [sound, patterns] of Object.entries(list)) {
     const clips: Clip[] = [];
-    for (const pattern of patterns) {
+    for (const pattern of patterns ?? []) {
       const files = filesOf(pattern, names);
       if (files.length === 0) console.log(`${pattern}.wav was not found, so "${sound}" does without it`);
       for (const file of files) {

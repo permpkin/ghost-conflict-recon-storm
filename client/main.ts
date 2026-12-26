@@ -254,7 +254,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
     glass: new GlassShards(scene, (x, z, y) => terrainHeight(map, x, z, y)),
     leaves: new Leaves(scene, scenery),
     gore,
-    foley: new Foley(sound, map, { heardAt, hostile: isHostile, gun: heldBy }),
+    foley: new Foley(sound, map, { heardAt, hostile: isHostile, hunts: (id) => roster(id)?.wave !== undefined, gun: heldBy }),
     grenades: new GrenadeView(scene, map),
     arsenal: new ArsenalView(scene, zones, map, effects, (at) => {
       const { distance, pan } = heardAt(at);
@@ -857,7 +857,7 @@ function drawSoldiers(dt: number): void {
   views.forEach((v, i) => states[i] && v.update(dt, states[i]));
   sceneryView.update(dt, states, cars);
   views.forEach((v, i) => states[i] && v.settle());
-  foley.update(dt, states, shown()?.grenades() ?? []);
+  foley.update(dt, states, shown()?.grenades() ?? [], shown()?.latest?.a ?? []);
 }
 
 /** What shots, blasts and engines leave in the air. */

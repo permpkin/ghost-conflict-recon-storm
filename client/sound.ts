@@ -45,6 +45,8 @@ const RANGES = {
   handling: { gain: 0.2, near: 4, reach: 30 },
   step: { gain: 0.16, near: 4, reach: 35 },
   voice: { gain: 0.45, near: 8, reach: 90 },
+  /** Not meant for anyone else. */
+  talk: { gain: 0.25, near: 5, reach: 40 },
   /** Heard over the radio, wherever they are. */
   radio: { gain: 0.3, near: Infinity, reach: Infinity },
 } as const;
@@ -122,8 +124,8 @@ export class Sound {
     this.surround(null, false);
   }
 
-  private find(name: SoundName): Recording | undefined {
-    return this.context ? recordingOf(name, this.theme) : undefined;
+  private find(name: SoundName, part?: number): Recording | undefined {
+    return this.context ? recordingOf(name, this.theme, part) : undefined;
   }
 
   /** Play one of the original's sounds. Returns null when there is none, so that something else can be played. */
@@ -179,14 +181,25 @@ export class Sound {
     this.bursts.set(who, burst);
   }
 
-  /** Someone speaks or cries out, which cuts off what they were saying. */
-  say(who: number, name: SoundName, range: "voice" | "radio", distance: number, pan: number): void {
-    if (distance > RANGES[range].reach) return;
-    const words = this.play(name, range, distance, pan);
-    if (!words) return;
-    this.speech.get(who)?.stop();
+  /** Someone speaks or cries out, which cuts off what they were saying. Returns whether they do. `then` runs if they get to finish. */
+  say(who: number, name: SoundName, range: "voice" | "talk" | "radio", distance: number, pan: number, part?: number, then?: () => void): boolean {
+    const found = distance > RANGES[range].reach ? undefined : this.find(name, part);
+    if (!found) return false;
+    const words = this.start(found, range, distance, pan, 1, true).source;
+    this.silence(who);
     this.speech.set(who, words);
-    words.onended = () => this.speech.get(who) === words && this.speech.delete(who);
+    words.onended = () => {
+      if (this.speech.get(who) !== words) return;
+      this.speech.delete(who);
+      then?.();
+    };
+    return true;
+  }
+
+  silence(who: number): void {
+    const words = this.speech.get(who);
+    this.speech.delete(who);
+    words?.stop();
   }
 
   isSpeaking(who: number): boolean {
