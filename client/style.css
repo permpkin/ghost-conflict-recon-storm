@@ -186,6 +186,7 @@ body:has(#menu:not([hidden])) #view { filter: saturate(0.4) brightness(var(--bri
 }
 #menu .box.wide { grid-column: span 2; }
 #menu .box:has(#map) { height: 100%; }
+#menu :is(#screen-video, #screen-game) { align-content: start; }
 #menu .accept { grid-column: 3; justify-self: end; width: calc(160 * var(--u)); font-weight: 600; background: rgb(255 255 255 / 0.28); }
 #menu footer { display: flex; justify-content: space-between; align-items: center; gap: calc(12 * var(--u)); min-height: calc(15 * var(--u)); }
 #menu-back { width: calc(160 * var(--u)); }

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { isMadeId, type Level } from "../shared/level";
 import { cover } from "./ground-weather";
-import { fetchLevel, loadLocalModel, MISSING } from "./local-files";
+import { fetchLevel, loadLevelScene, MISSING } from "./local-files";
 import { joinModel, type OriginalTree } from "./originals";
 import type { Zones } from "./zones";
 
@@ -29,7 +29,7 @@ export interface LevelModel extends Pick<LevelFiles, "trees" | "sky"> {
 }
 
 export async function loadLevelModel(id: string): Promise<LevelModel> {
-  const model = await loadLocalModel(`levels/${id}`);
+  const model = await loadLevelScene(id);
   if (!model) throw new Error(MISSING);
   const materials = new Map<THREE.Material, THREE.Material>();
   const paint = (from: THREE.MeshStandardMaterial): THREE.Material => {

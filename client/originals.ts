@@ -4,7 +4,7 @@ import type { Theme } from "../shared/level";
 import type { CamoId } from "../shared/loadout";
 import type { Biome, GameMap, TreeKind } from "../shared/map";
 import { VEHICLE_KINDS, type VehicleKind, VEHICLES } from "../shared/vehicle";
-import { loadLocalModel, loadLocalPicture } from "./local-files";
+import { loadAssetModel, loadAssetPicture } from "./local-files";
 import { CARDS, type Cover, COVERS, LOOKS, type SoldierModel, SOLDIERS, type TreeModel, type WeaponModel } from "./model-list";
 
 /** Models of the original Ghost Recon, for people who converted their own copy with `npm run convert`. */
@@ -175,7 +175,7 @@ function leafy(g: THREE.BufferGeometry): THREE.BufferGeometry {
 }
 
 async function loadSoldiers({ soldiers }: Collection, folder: string): Promise<void> {
-  const file = await loadLocalModel(`${folder}soldiers`);
+  const file = await loadAssetModel(`${folder}soldiers`);
   for (const root of file?.scene.children ?? []) {
     const { geometry, materials, meshes } = joinModel(root);
     const { bones, boneInverses } = (meshes[0] as THREE.SkinnedMesh).skeleton;
@@ -185,7 +185,7 @@ async function loadSoldiers({ soldiers }: Collection, folder: string): Promise<v
 }
 
 async function loadWeapons({ weapons }: Collection, folder: string): Promise<void> {
-  const file = await loadLocalModel(`${folder}weapons`);
+  const file = await loadAssetModel(`${folder}weapons`);
   for (const root of file?.scene.children ?? []) {
     const name = root.userData.name as string;
     const joint = (n: string) => {
@@ -202,7 +202,7 @@ async function loadWeapons({ weapons }: Collection, folder: string): Promise<voi
 }
 
 async function loadVehicles({ vehicles }: Collection, folder: string): Promise<void> {
-  const file = await loadLocalModel(`${folder}vehicles`);
+  const file = await loadAssetModel(`${folder}vehicles`);
   const pieces = new Map<string, OriginalPiece>();
   for (const root of file?.scene.children ?? []) {
     const { geometry, materials } = joinModel(root);
@@ -221,7 +221,7 @@ async function loadVehicles({ vehicles }: Collection, folder: string): Promise<v
 }
 
 async function loadTrees({ trees }: Collection, folder: string): Promise<void> {
-  const file = await loadLocalModel(`${folder}trees`);
+  const file = await loadAssetModel(`${folder}trees`);
   for (const root of file?.scene.children ?? []) {
     const [kind] = (root.userData.name as string).split(":");
     const { geometry, materials } = joinModel(root);
@@ -238,7 +238,7 @@ async function loadTrees({ trees }: Collection, folder: string): Promise<void> {
 
 async function loadCards({ cards }: Collection, folder: string, names: string[]): Promise<void> {
   await Promise.all(names.map(async (name) => {
-    const picture = await loadLocalPicture(`${folder}${name}`);
+    const picture = await loadAssetPicture(`${folder}${name}`);
     if (!picture) return;
     const texture = new THREE.CanvasTexture(picture);
     // Bitmaps are already turned the right way up.
@@ -251,7 +251,7 @@ async function loadCards({ cards }: Collection, folder: string, names: string[])
 
 async function loadCovers(of: Biome | "any"): Promise<void> {
   await Promise.all(Object.keys(COVERS[of]).map(async (name) => {
-    const picture = await loadLocalPicture(`${of === "any" ? "" : `${of}/`}covers/${name}`);
+    const picture = await loadAssetPicture(`${of === "any" ? "" : `${of}/`}covers/${name}`);
     if (picture) covers.set(`${of}:${name}`, picture);
   }));
 }

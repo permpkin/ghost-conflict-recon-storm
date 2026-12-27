@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Vec3 } from "../shared/math";
 import { find } from "./dom";
-import { loadLocalPicture } from "./local-files";
+import { loadAssetPicture } from "./local-files";
 
 /** Diameter of the scope, as a share of the height of the screen. `--scope` in style.css is the same. */
 const SHARE = 0.64;
@@ -31,7 +31,7 @@ export class Scope {
 
   /** Add the rings of the original's sniper sight, if they were converted. It has no lines, so ours stay. */
   async dress(): Promise<void> {
-    const picture = await loadLocalPicture("scope");
+    const picture = await loadAssetPicture("scope");
     if (!picture) return;
     const canvas = document.createElement("canvas");
     [canvas.width, canvas.height] = [picture.width, picture.height];

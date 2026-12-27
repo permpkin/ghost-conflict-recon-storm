@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { clamp } from "../shared/math";
-import { loadLocalModel } from "./local-files";
+import { loadAssetModel } from "./local-files";
 import { type Gait, type GaitName, GAITS, RELOADS } from "./motion-list";
 import { ANKLE, boneOffset, FOOT } from "./rig";
 
@@ -296,7 +296,7 @@ export let motions: Motions | null = null;
 /** Load the converted motions, if there are any. */
 export async function loadMotions(): Promise<void> {
   try {
-    const file = await loadLocalModel("motions");
+    const file = await loadAssetModel("motions");
     if (file) motions = new Motions(file.scene, file.animations);
   } catch (error) {
     console.error("Converted motions didn't load", error);

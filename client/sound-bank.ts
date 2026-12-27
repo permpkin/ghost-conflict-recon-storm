@@ -1,5 +1,5 @@
 import type { Theme } from "../shared/level";
-import { fetchLocal } from "./local-files";
+import { fetchAsset } from "./local-files";
 import { SOUND_LOOKS, type SoundName } from "./sound-list";
 import { decode, type PackedClip, readSounds } from "./sound-pack";
 
@@ -44,7 +44,7 @@ export function recordingOf(name: SoundName, theme: Theme | null, part?: number)
 /** Load whatever was converted. Without it, the game makes its own sounds. */
 export async function loadSounds(): Promise<void> {
   const load = async (into: Pack, folder: string) => {
-    const file = await fetchLocal(`${folder}sounds.bin`, "GRSN");
+    const file = await fetchAsset(`${folder}sounds.bin`, "GRSN");
     for (const [name, clips] of file ? readSounds(file) : []) into.set(name, clips);
   };
   const results = await Promise.allSettled([load(usual, ""), ...(Object.keys(SOUND_LOOKS) as Theme[]).map((t) => load(themed[t], `${t}/`))]);

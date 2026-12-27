@@ -94,6 +94,7 @@ import { ALERT } from "../shared/awareness";
 import { surfaceAt } from "../shared/surface";
 import { footNoise, isHidden, standsOut, STEALTH } from "../shared/stealth";
 import { EnemySigns } from "./enemy-signs";
+import { ASSET_SETS, chooseSet, chosenSet } from "./asset-set";
 import { AT_HOME, CONVERTED } from "./local-files";
 import { type LevelFiles, loadLevel } from "./level-view";
 import { fetchMap, fillMapMenu, reportMap } from "./maps";
@@ -122,6 +123,8 @@ const BASE_FOV = 58;
 /** How far soldiers, lying down or thrown about, and vehicles stick out around their middle. In metres. */
 const SOLDIER_REACH = 8;
 const VEHICLE_REACH = 8;
+/** The menu screen to show again after a reload. */
+const RETURN_TO = "return-to";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 const menu = document.querySelector<HTMLFormElement>("#menu")!;
@@ -1803,6 +1806,22 @@ viewField.addEventListener("change", () => chooseView(viewField.checked));
 const goreField = document.querySelector<HTMLInputElement>("#gore")!;
 goreField.checked = goreIsOn();
 goreField.addEventListener("change", () => setGore(goreField.checked));
+
+const assetsField = document.querySelector<HTMLSelectElement>("#assets")!;
+assetsField.replaceChildren(...ASSET_SETS.map(({ id, name }) => new Option(name, id)));
+assetsField.value = chosenSet().id;
+assetsField.closest<HTMLElement>(".box")!.hidden = !CONVERTED;
+assetsField.addEventListener("change", () => {
+  chooseSet(assetsField.value);
+  sessionStorage.setItem(RETURN_TO, menuPanel.screen);
+  // Everything made so far wears the old one.
+  location.reload();
+});
+const returnTo = sessionStorage.getItem(RETURN_TO);
+if (returnTo !== null) {
+  sessionStorage.removeItem(RETURN_TO);
+  menuPanel.show(returnTo);
+}
 
 debugField.checked = debugIsOn();
 debugField.addEventListener("change", () => setDebug(debugField.checked));

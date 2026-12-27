@@ -41,6 +41,11 @@ sounds and voices, and you can play its levels.
 - **Never in git:** it ignores the original folders, `.local/` and `dist/`. A build from a fresh clone has none of them.
 - **Limits:** Cloudflare takes files of up to 25 MiB, and 20,000 of them on the free plan. A first visit downloads about
   26 MB of models and 8 MB of sounds, and each level adds its own files when it's opened.
+- **On or off:** Settings, Game, Assets switches between "Default", the game's own look and sound, and "Ghost Recon". The
+  browser remembers it, and the editors follow it. Each player sees their own choice, and nothing else about the match
+  changes. Converted levels can be played with either, and keep their own look. Builds without converted files don't offer it.
+- **More sets:** add a line to `ASSET_SETS` in `client/asset-set.ts` and a folder with files named like those in
+  `.local/assets/ghost-recon`. Whatever a set lacks keeps the game's own look or sound.
 - **Which ones are used** is listed in `client/model-list.ts` and `client/motion-list.ts`.
 - **Without them**, or for anything missing, everything keeps its own look. Palms do
   without Desert Siege.

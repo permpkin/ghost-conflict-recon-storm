@@ -5,7 +5,7 @@ import { SURFACES } from "../../shared/surface";
 import { find, make, makeButton } from "../dom";
 import { Looks } from "../level-made";
 import { type LevelModel, litBy, loadLevelModel } from "../level-view";
-import { CONVERTED, fetchLocal, listConverted } from "../local-files";
+import { CONVERTED, fetchLevelFile, listConverted } from "../local-files";
 import { deleteMade, fetchMade, listMade, saveMade } from "../made-levels";
 import { loadOriginals } from "../originals";
 import type { BuildAnswer, BuildJob } from "./build";
@@ -857,7 +857,7 @@ async function openLevel(from: string, asCopy = false): Promise<void> {
     say(`Opened “${info.name}”`);
     return;
   }
-  const [bytes, model] = await Promise.all([fetchLocal(`levels/${from}.bin`, "GRLV"), loadLevelModel(from)]);
+  const [bytes, model] = await Promise.all([fetchLevelFile(`${from}.bin`, "GRLV"), loadLevelModel(from)]);
   if (!bytes) throw new Error("That level wasn't converted");
   const level = parseLevel(from, bytes);
   const drawn = model.pieces.map(({ geometry: { attributes: a, index }, from: material }): Drawn => ({
