@@ -667,8 +667,8 @@ the yellow outline shows, and whoever sets it up is on the gun. G leaves it, and
 - **Craters:** explosions lower `map.heights` itself (`shared/ground.ts`), so read the terrain each time too.
   A spot never sinks more than 0.8 m. Built things have footings that deep, and the ground under crates and
   drums stays put, so nothing is left hanging. Each match has its own heights, and a new round restores them.
-- **Smoke:** explosions throw up clouds that drift with the wind, spread and thin out within a minute, while the crater
-  smokes on for about 15 seconds. `client/smoke-view.ts` draws them, along with the smoke of engines, wrecks and gun barrels,
+- **Smoke:** explosions throw up a few small clouds that drift with the wind and are gone within 5 seconds.
+  `client/smoke-view.ts` draws them, along with the smoke of engines, wrecks and gun barrels,
   which only looks and hides nobody. Smoke goes through walls. Dust drifts too.
 - **Bullet holes:** `client/bullet-holes.ts` puts one in whatever a bullet hits: ground, walls, wood, metal, rocks,
   trees and vehicles. They stay through every round until the player leaves, or until what they are in breaks. Past `MOST_HOLES`

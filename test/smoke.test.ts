@@ -52,23 +52,23 @@ describe("wind", () => {
 });
 
 describe("smoke", () => {
-  it("goes with the wind, spreads out and lasts", () => {
+  it("goes with the wind, spreads out and is soon gone", () => {
     const wind = { speed: 5, toward: 90 };
-    const [early, late] = [smokeAt(wind, 2), smokeAt(wind, 20)];
-    expect(middle(late).x - middle(early).x).toBeGreaterThan(40);
-    expect(Math.abs(middle(late).z - blast.z)).toBeLessThan(6);
+    const [early, late] = [smokeAt(wind, 0.5), smokeAt(wind, 2.9)];
+    expect(middle(late).x - middle(early).x).toBeGreaterThan(2);
+    expect(Math.abs(middle(late).z - blast.z)).toBeLessThan(2);
     expect(Math.max(...late.map((p) => p.r))).toBeGreaterThan(Math.max(...early.map((p) => p.r)) * 1.5);
-    expect(smokeAt(wind, 60)).toEqual([]);
+    expect(smokeAt(wind, 6)).toEqual([]);
   });
 
   it("hangs where it is without wind, and is larger from larger blasts", () => {
-    expect(distance2d(middle(smokeAt({ speed: 0, toward: 0 }, 20)), blast)).toBeLessThan(4);
-    const widest = (radius: number) => Math.max(...smokeAt(USUAL_WIND, 10, radius).map((p) => p.r));
+    expect(distance2d(middle(smokeAt({ speed: 0, toward: 0 }, 2.9)), blast)).toBeLessThan(4);
+    const widest = (radius: number) => Math.max(...smokeAt(USUAL_WIND, 2, radius).map((p) => p.r));
     expect(widest(8)).toBeGreaterThan(widest(4.5));
   });
 
   it("is the same in every browser", () => {
-    expect(smokeAt(USUAL_WIND, 9)).toEqual(smokeAt(USUAL_WIND, 9));
+    expect(smokeAt(USUAL_WIND, 2)).toEqual(smokeAt(USUAL_WIND, 2));
   });
 
   it("only counts between two points", () => {
@@ -96,7 +96,7 @@ describe("smoke", () => {
         ai.think(0.1, w.roster(), w.rows(), [], [], [], undefined, [], [], [], puffs).some((i) => i.id === foe.id && i.sees === 0));
     };
     expect(seen(null)).toBe(true);
-    expect(seen(1.5)).toBe(false);
-    expect(seen(35)).toBe(true);
+    expect(seen(0.7)).toBe(false);
+    expect(seen(6)).toBe(true);
   });
 });
