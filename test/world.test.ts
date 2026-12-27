@@ -177,14 +177,14 @@ describe("powerful hits", () => {
   });
 
   /** One shot at a standing soldier, at the shins unless told otherwise, in matches that differ only by chance. */
-  const shoot = (mode: "coop" | "versus", gun: PrimaryId, hp = 100, lower = 0.75) => {
+  const shoot = (mode: "coop" | "versus", gun: PrimaryId, hp = 100, lower = 0.75, silencer: "on" | "off" = "off") => {
     const ends = [];
     for (let seed = 0; seed < 20; seed++) {
       const w = new World(mode, seededRandom(seed), map);
       w.addPlayer(1, "A");
       const { me, foe } = duel(w, 12);
       if (me.team === foe.team) continue;
-      const outfit = { ...STANDARD.sniper, primary: gun };
+      const outfit = { ...STANDARD.sniper, primary: gun, silencer };
       me.outfit = outfit;
       me.body = Object.assign(createBody(outfit, 0, 0, 64, 0), { y: me.body.y });
       foe.hp = hp;
@@ -196,7 +196,7 @@ describe("powerful hits", () => {
         const hit = w.takeEvents().find((e) => e.k === "hit" && e.id === foe.id);
         if (hit?.k !== "hit") continue;
         expect(hit.zone).toBe(lower > 0.5 ? "legs" : "body");
-        ends.push({ torn: hit.torn, life: foe.life, injured: w.rows()[foe.id][26] });
+        ends.push({ dmg: hit.dmg, force: hit.force, torn: hit.torn, life: foe.life, injured: w.rows()[foe.id][26] });
         break;
       }
     }
@@ -218,6 +218,17 @@ describe("powerful hits", () => {
   it("kill with a .50 cal to the chest, but not those who can be revived", () => {
     for (const { life } of shoot("coop", "sniper", 100, 0)) expect(life).toBe(Life.Dead);
     for (const { life } of shoot("versus", "sniper", 100, 0)) expect(life).toBe(Life.Active);
+  });
+
+  it("do half as much through a silencer, without killing outright or tearing anything off", () => {
+    for (const { life, dmg } of shoot("coop", "sniper", 100, 0, "on")) {
+      expect(life).toBe(Life.Active);
+      expect(dmg).toBeGreaterThan(40);
+      expect(dmg).toBeLessThanOrEqual(48);
+    }
+    const [[loud], [quiet]] = [shoot("coop", "sniper", 5), shoot("coop", "sniper", 5, 0.75, "on")];
+    expect(quiet).toMatchObject({ life: Life.Dead, torn: undefined });
+    expect(quiet.force).toBeCloseTo(loud.force / 2, 1);
   });
 
   it("leave those who can be revived whole, but limping", () => {

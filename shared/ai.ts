@@ -37,6 +37,7 @@ import {
 import { headingOf } from "./quat";
 import { joinRoute, type Leg, nextLeg } from "./route";
 import type { Area } from "./scenery";
+import { isSilenced } from "./silencer";
 import { type Puff, SMOKE, smokeBetween } from "./smoke";
 import { foliageBetween, isHidden, standsOut, STEALTH, underTorch } from "./stealth";
 import { bodyPoints, Button, eyeHeight, eyePosition, type Input, Life, moveDirection, rayCapsule, slotOf, Stance, type StanceId } from "./soldier";
@@ -312,6 +313,8 @@ const STARTLED = 0.8;
 const STRUCK = 1;
 /** Told to kill someone, they aim at the head of a target this close who stands still, and at the chest otherwise. */
 const HEADSHOT_RANGE = 28;
+/** Silenced rounds take several hits to the chest, so with those they go for the head from further away. */
+const SILENCED_HEADSHOT_RANGE = 45;
 /** Share of the usual wobble that is left when they have had time to aim. */
 const STEADY = 0.2;
 /** Seconds they keep aiming on command after losing their shot. */
@@ -874,7 +877,7 @@ export class AiDirector {
   /** How to stand, and where to aim, to hit an enemy from right here. */
   private clearShot(u: Unit, enemy: Unit, skill: Skill): { stance: StanceId; from: Vec3; at: Vec3 } | null {
     if (distance2d(u, enemy) > skill.sight * this.map.sight * 1.4) return null;
-    const still = enemy.speed < 0.3 && distance2d(u, enemy) < HEADSHOT_RANGE;
+    const still = enemy.speed < 0.3 && distance2d(u, enemy) < (isSilenced(u.outfit) ? SILENCED_HEADSHOT_RANGE : HEADSHOT_RANGE);
     for (const stance of new Set([u.stance, Stance.Crouch, Stance.Stand])) {
       const from = { x: u.x, y: u.y + eyeHeight(stance) - 0.12, z: u.z };
       for (const at of still ? [headOf(enemy), chestOf(enemy)] : [chestOf(enemy)]) {

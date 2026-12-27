@@ -28,8 +28,15 @@ export const ALERT = {
   /** Gunfire is heard this far away. A bullet landing this close is an attack, however far off the shooter is. */
   hearing: 48,
   nearMiss: 7,
-  /** Error in where a noise came from, per metre of distance. */
+  /** Error in where a shot came from, per metre of distance, on top of not being sure. */
   hearingError: 0.15,
+  /**
+   * How far off a single noise seems to come from, for each metre beyond `beside`, where there is no doubt about it. Heard again
+   * from about the same place it is half that, then a third. What is left at least is for each metre too.
+   */
+  noiseError: 0.5,
+  beside: 5,
+  noiseLeast: 0.05,
 } as const;
 
 /**
@@ -103,6 +110,13 @@ interface Source extends Place {
   vague: number;
 }
 
+/** A noise they heard, the way they are wrong about it, and how many times it came from about there. */
+interface Echo extends Place {
+  way: number;
+  share: number;
+  times: number;
+}
+
 interface Member extends RosterEntry {
   life: LifeId;
   body: Body;
@@ -124,6 +138,7 @@ export interface Alert extends Place {
   /** Came under fire out of nowhere, and has until this tick to work out where from. */
   dazedUntil: number;
   source: Source | null;
+  echo: Echo | null;
 }
 
 /**
@@ -178,8 +193,8 @@ export class Awareness {
   }
 
   /**
-   * A noise that carries `loud` metres on a calm day tells everyone in earshot roughly where it came from, and they go and check. How far they hear a plain noise depends on how alert they are. With `impact`, it was
-   * a shot: whoever it lands near is under attack. They are confused at first, and hunt the shooter once they know more. Every
+   * A noise that carries `loud` metres on a calm day tells everyone in earshot roughly where it came from, and they go and check.
+   * How far they hear a plain noise depends on how alert they are. With `impact`, it was a shot: whoever it lands near is under attack. They are confused at first, and hunt the shooter once they know more. Every
    * shot makes them a little surer.
    */
   heard(team: Team, from: Vec3, loud: number, impact?: Place, sort: "noise" | "shot" | "blast" = "noise"): void {
@@ -201,7 +216,7 @@ export class Awareness {
       if (!impact && range > reach * MUFFLED && !hasLineOfSight(this.map, { ...from, y: from.y + 1 }, eyePosition(s.body))) continue;
       if (!impact) {
         if (sort === "blast") this.alarm?.blast(s);
-        this.suspect(s, this.guess(from, (range * ALERT.hearingError) / 2), SURE.noise);
+        this.listen(s, from, range);
         continue;
       }
       this.shotAt(s, from, (range * ALERT.hearingError) / 2, attacked, worth);
@@ -224,6 +239,20 @@ export class Awareness {
         if (!known || this.tick - known.at >= REHEAR_TICKS) this.suspect(s, this.guess(impact, 0.5), SURE.noise);
       }
     }
+  }
+
+  /** One noise from afar could have come from anywhere over there. More of them, or being close, make it clearer. */
+  private listen(s: Member, from: Vec3, range: number): void {
+    const known = this.alerts.get(s.id);
+    const before = known?.echo;
+    const again = before && distance2d(before, from) < SURE.same ? before : null;
+    const { way, share } = again ?? this.offset();
+    const times = (again?.times ?? 0) + 1;
+    const error = Math.min(SURE.furthest, Math.max(range * ALERT.noiseLeast, ((range - ALERT.beside) * ALERT.noiseError) / times));
+    // Whoever is after a player already takes it for a sign that they are right, if they are.
+    const fits = known?.chase && distance2d(known, from) < error;
+    this.suspect(s, fits ? { x: known.x, y: known.y, z: known.z } : this.beside(from, { way, share }, error), SURE.noise);
+    this.alerts.get(s.id)!.echo = { x: from.x, z: from.z, way, share, times };
   }
 
   /** What a shot says about where it came from. */
@@ -355,6 +384,7 @@ export class Awareness {
       sure: s.wave ? 1 : 0,
       clue: s.wave ? 1 : 0,
       dazedUntil: 0,
+      echo: null,
       ...old,
       source: null,
       x,

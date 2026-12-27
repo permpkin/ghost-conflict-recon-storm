@@ -105,6 +105,25 @@ describe("what enemies know", () => {
     expect(rowOf(w, other)).toMatchObject({ 4: 0, 5: null });
   });
 
+  it("has only a rough idea of where a noise came from, until it is heard again or is close by", () => {
+    /** Metres off, on average, after a noise that far away was heard so many times. */
+    const off = (distance: number, times: number) => {
+      const errors = Array.from({ length: 30 }, (_, seed) => {
+        const { w, foes: [foe] } = field([guard(0, 0)], [], seed + 1);
+        for (let i = 0; i < times; i++) {
+          w.awareness.heard(0, { x: 0, y: 0, z: -distance }, 60);
+          for (let t = 0; t < 40; t++) w.awareness.step(w.tick + i * 40 + t);
+        }
+        return gap(rowOf(w, foe)!, 0, -distance);
+      });
+      return errors.reduce((a, b) => a + b) / errors.length;
+    };
+    expect(off(25, 1)).toBeGreaterThan(5);
+    expect(off(25, 3)).toBeLessThan(off(25, 1) / 2);
+    expect(off(12, 1)).toBeLessThan(off(25, 1) / 2);
+    expect(off(5, 1)).toBeLessThan(0.3);
+  });
+
   it("starts a carrier's call from a shout, but not from a noise", () => {
     const { w, me, foes: [carrier, other] } = field([guard(0, 0), guard(15, 0)]);
     Object.assign(me.body, { x: 0, z: -30 });

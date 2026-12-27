@@ -3,11 +3,11 @@ import type { Outfit } from "./loadout";
 
 /** Everything that decides what a silencer does. It also hides the flash, so shooting doesn't give a hiding soldier away. */
 export const SILENCER = {
-  /** Share of the damage that is left. */
-  damage: 0.9,
-  /** Metres that a shot can be heard, plus so many more for the force of the round: 10 m for 9 mm, 14 m for 5.56 mm, 31 m for .50 cal. */
-  least: 6,
-  perForce: 8,
+  /** Share of the damage that is left. Silenced rounds never kill outright or tear anything off, whatever the calibre. */
+  damage: 0.5,
+  /** Metres that a shot can be heard, plus so many more for the force of the round: 15 m for 9 mm, 18 m for 5.56 mm, 30 m for .50 cal. */
+  least: 11.8,
+  perForce: 5.8,
   /** Whoever is this close to where a bullet lands goes to see what that was. */
   thud: 4,
   /** Someone who is hit and lives knows only roughly where it came from: this much error for each metre. */

@@ -11,6 +11,7 @@ import { BUILT_IN } from "../shared/maps";
 import { seededRandom } from "../shared/math";
 import type { MapFile } from "../shared/map-file";
 import type { GameEvent, Mode, ServerMessage } from "../shared/protocol";
+import { Life } from "../shared/soldier";
 import { Scenery } from "../shared/scenery";
 import { World } from "../shared/world";
 
@@ -62,6 +63,8 @@ function play(mode: Mode, map: MapFile, seconds: number, dies: number) {
       w.explode({ x: box.x, y: box.y, z: box.z }, mine);
     }
     if (i === dies * 30) for (let k = 0; k < 3; k++) w.explode({ ...mine.body }, mine);
+    // The others hold out, so that the mission goes on without the player.
+    for (const s of w.soldiers) if (s.team === mine.team && s !== mine && s.life === Life.Active) s.hp = 1000;
     w.step();
     const recruits = w.takeRecruits();
     if (recruits.length > 0) live.hear({ t: "recruits", soldiers: recruits });

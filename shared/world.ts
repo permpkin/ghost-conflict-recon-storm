@@ -1734,8 +1734,8 @@ export class World {
     s.firedAt = this.tick;
     if (quiet === null) s.flashedAt = this.tick;
     this.awareness.heard(s.team, from, quiet ?? ALERT.hearing, undefined, "shot");
-    const push = { at: head, dir, force: forceAt(gun.calibre, 0) };
-    this.damage(prisoner, Math.max(prisoner.hp, gun.damage * ZONE_DAMAGE.head), "head", s, push, { part: "head", joules: energyAt(gun.calibre, 0) });
+    const push = { at: head, dir, force: forceAt(gun.calibre, 0) * (quiet === null ? 1 : SILENCER.damage) };
+    this.damage(prisoner, Math.max(prisoner.hp, gun.damage * ZONE_DAMAGE.head), "head", s, push, { part: "head", joules: quiet === null ? energyAt(gun.calibre, 0) : 0 });
   }
 
   /** How far shots from the gun in this soldier's hands can be heard, or null without a silencer. */
@@ -1848,8 +1848,8 @@ export class World {
     } else if (hit.soldier) {
       const { calibre } = weapon;
       const amount = weapon.damage * (quiet === null ? 1 : SILENCER.damage) * damageLeft(calibre, hit.t) * ZONE_DAMAGE[hit.zone];
-      const push = { at: end, dir, force: forceAt(calibre, hit.t) };
-      this.damage(hit.soldier, amount, hit.zone, s, push, { part: partHit(hit.zone, hit.aside), joules: energyAt(calibre, hit.t) });
+      const push = { at: end, dir, force: forceAt(calibre, hit.t) * (quiet === null ? 1 : SILENCER.damage) };
+      this.damage(hit.soldier, amount, hit.zone, s, push, { part: partHit(hit.zone, hit.aside), joules: quiet === null ? energyAt(calibre, hit.t) : 0 });
     } else if (hit.gun) {
       this.arsenal.hurt(hit.gun, weapon.damage * 0.5);
     } else if (hit.vehicle) {

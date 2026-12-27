@@ -455,6 +455,8 @@ server, so it survives a change of host, and the numbers to tune are in `ALERT` 
   shooter's place, the sooner they fire at someone they see, and the better they aim. Without news they start to doubt again. The difficulty
   changes how fast they think. Waves always know what they came for, and work as before.
 - **On alert, a noise or a glimpse** is enough to hunt ("Over there!") instead of going to check ("What was that?").
+- **Where a noise came from** is hard to tell. A single one 25 m away seems to come from up to 10 m beside its real place. Each time
+  they hear it again from about there they are less far off, and within 5 m there is hardly any doubt (`noiseError` in `ALERT`).
 - **Noises:** running, hard landings, engines, breaking things, gunfire and explosions each carry a set distance. Whoever
   hears one goes to check roughly where it came from, if that is close enough to their post. A shot that lands within
   7 m counts as an attack instead: once they have made sense of it, they hunt the shooter and may radio it in.
@@ -541,8 +543,8 @@ server and the player's light and noise meter all use it.
   hiding player away.
 
 - **Silencers:** K, or "Silencers" in Squad gear, fits them to every gun a soldier carries, for you and the AI you lead,
-  also in the middle of a match. `shared/silencer.ts` has the numbers. Enemies hear a silenced shot within 10 m for a pistol, 14 m
-  for a rifle and 31 m for a .50 cal, or where it lands. It shows no flash or tracer and does 10% less damage. Mounted guns
+  also in the middle of a match. `shared/silencer.ts` has the numbers. Enemies hear a silenced shot within 15 m for a pistol, 18 m
+  for a rifle and 30 m for a .50 cal, or where it lands. It shows no flash or tracer, does half the damage and never tears anything off. Mounted guns
   can't have one.
 
 ### Marking enemies

@@ -123,7 +123,8 @@ describe("kill on command", () => {
       expect(body.buttons & Button.Aim).toBeTruthy();
     });
     w.giveGoCode(1);
-    run(2.5);
+    // Silenced, so one bullet isn't enough.
+    run(4);
     expect(enemies.map((e) => e.life)).toEqual([Life.Dead, Life.Dead, Life.Dead]);
     expect(w.targetRows(1)).toEqual([]);
   });
@@ -177,7 +178,8 @@ describe("silencers", () => {
     return s;
   };
 
-  it("carry a short way, further for bigger rounds", () => {
+  it("carry 15 to 30 m, further for bigger rounds", () => {
+    expect([silencedReach("9mm"), silencedReach("50")]).toEqual([15, 30]);
     expect(silencedReach("9mm")).toBeLessThan(silencedReach("5.56"));
     expect(silencedReach("5.56")).toBeLessThan(silencedReach("50"));
     expect(silencedReach("50")).toBeLessThan(ALERT.hearing);
