@@ -137,7 +137,7 @@ describe("enemies on a route", () => {
     run(12, () => (far = Math.max(far, Math.abs(e.body.z))));
     expect(far).toBeGreaterThan(8);
     const l = log(line, () => e.body, 4);
-    run(80, l.note);
+    run(110, l.note);
     expect(l.seen).toContain(2);
   }, 20_000);
 });
@@ -193,7 +193,7 @@ describe("enemy crews", () => {
     // Nobody is left to keep the fight going.
     for (const s of w.soldiers) if (s.team === 0 && s !== player) s.life = Life.Dead;
     Object.assign(player.body, { x: 0, z: 75 });
-    run(45);
+    run(90);
     expect(car.seats.filter((s) => s !== null)).toHaveLength(3);
     const at = { ...car.state };
     run(4);

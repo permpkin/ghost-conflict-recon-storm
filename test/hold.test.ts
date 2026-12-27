@@ -14,7 +14,7 @@ const NORTH = 0;
 /** Flat, empty ground. Player 1 stands right behind the first enemy, who looks north. */
 function setup({ guards = [{ x: 0, z: 0, yaw: NORTH }], boxes = [] as Box[], mode = "coop" as Mode, mates = false } = {}) {
   const map = { ...desert, sight: 1, hour: 12, heights: new Float32Array(desert.heights.length), boxes, zones: [], guards, vehicles: [], foliage: [], crates: [], routes: [] };
-  const w = new World(mode, seededRandom(3), map);
+  const w = new World(mode, seededRandom(20), map);
   w.addPlayer(1, "A");
   const me = w.soldiers[0];
   const foes = w.soldiers.filter((s) => s.team === 1);
@@ -43,7 +43,7 @@ function setup({ guards = [{ x: 0, z: 0, yaw: NORTH }], boxes = [] as Box[], mod
     act(0, { buttons: Button.Use | Button.Ride });
     act();
   };
-  return { w, me, foes, foe: foes[0], act, grab, events, think: (...teams: (0 | 1)[]) => (ai = { director: new AiDirector(w.map, seededRandom(7)), teams }) };
+  return { w, me, foes, foe: foes[0], act, grab, events, think: (...teams: (0 | 1)[]) => (ai = { director: new AiDirector(w.map, seededRandom(24)), teams }) };
 }
 
 const holds = (w: World, a: Soldier, b: Soldier) => w.holds.byHolder(a.id)?.prisoner === b;

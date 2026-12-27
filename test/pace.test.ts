@@ -141,3 +141,30 @@ describe("going to cover with Space", () => {
     expect(go(stance, Button.Sprint)).toBeLessThan(go(stance, 0) * 0.85);
   });
 });
+
+describe("a patrol", () => {
+  /** Average speed of someone on a route, in metres a second, leaving out the stops. */
+  const pace = (posture: 0 | 1 | 2) => {
+    const map = { ...flat(), guards: [{ x: -60, z: -60, yaw: 0, route: 0 }], routes: [{ end: "return" as const, points: [{ x: -60, z: -60 }, { x: 60, z: -60 }] }] };
+    const w = new World("coop", seededRandom(5), map);
+    w.addPlayer(1, "A");
+    const guard = w.soldiers.find((s) => s.team === 1 && s.route === 0)!;
+    const ai = new AiDirector(w.map, seededRandom(7));
+    const speeds: number[] = [];
+    for (let i = 0; i < 600; i++) {
+      if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), [], [], [], [1], [], [], [], [], [], posture ? [[guard.id, posture]] : []));
+      w.step();
+      const speed = Math.hypot(guard.body.vx, guard.body.vz);
+      if (i > 60 && speed > 0.5) speeds.push(speed);
+    }
+    return speeds.reduce((a, b) => a + b, 0) / speeds.length;
+  };
+
+  it("strolls at ease, and walks about twice as fast once something is up", () => {
+    const [ease, wary, alert] = [pace(0), pace(1), pace(2)];
+    expect(ease).toBeGreaterThan(0.8);
+    expect(ease).toBeLessThan(1.2);
+    expect(wary).toBeGreaterThan(ease * 1.6);
+    expect(alert).toBeGreaterThan(ease * 1.6);
+  });
+});

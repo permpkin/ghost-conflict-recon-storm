@@ -37,7 +37,7 @@ export const jobRow = (map: GameMap, id: number, { kind, stage, x, y, z, other }
 export const ticks = (seconds: number): number => Math.round(seconds * TICK_RATE);
 
 /** Time to walk somewhere with detours. */
-export const walkTicks = (distance: number, pace = 1): number => ticks(15 + distance / pace);
+export const walkTicks = (distance: number, pace = 0.7): number => ticks(15 + distance / pace);
 
 const TURNS = [0, 0.6, -0.6, 1.2, -1.2, 2, -2, 3];
 

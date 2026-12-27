@@ -262,7 +262,7 @@ The squad holds out against wave after wave until everyone is down. The result i
 default. U, or Settings, Game, turns all of it off, and the browser remembers that. Never in versus.
 
 - **Fan:** how far they see someone walking upright in the open, and to which side. The brighter part is how far they would notice
-  you right now. Walls and hills cut it off. Foliage and smoke, which also shorten their sight, don't. None for someone asleep.
+  you right now. The narrow strip in the middle is their focus (`FOCUS` in `shared/ai.ts`), which reaches further. Walls and hills cut it off. Foliage and smoke, which also shorten their sight, don't. None for someone asleep.
 - **Blue circles:** how far they hear someone run, and, brighter, your steps or engine right now. Walls shorten that.
 - **Line from the eyes:** where they look. **Dashes:** where they are going. **Yellow cross on a post:** where they believe someone to be.
 - **Colours:** green at ease, yellow suspicious or on alert, red hunting or looking at you.
@@ -503,6 +503,9 @@ by radio or by a messenger. The level shown is the highest that anyone alive kno
 - **Senses** (`SENSES` in `shared/ai.ts`): at ease guards carry the gun low, see 28% less far, notice things about half as fast and hear footsteps
   only from 60% of the distance. At level 1 they are as sharp as before there were levels. On alert the gun is up, they see and hear further, notice almost twice as fast
   and shoot sooner, and they keep watch from behind something.
+- **Pace:** at ease they stroll at about 1 m/s, except to a body or a missing guard. Once wary or on alert they walk about twice as fast.
+- **Focus:** they only see that well within 13 degrees to each side of where they look. In the rest of their view they see 60% as far, and notice
+  someone half as fast. Once they know you, or within 3 m, that makes no difference to how far they see you.
 - **Keeping low:** with a player about, enemies crouch, lie down in the open when it is far, and search from behind walls and crates.
 
 ### Command and idle life

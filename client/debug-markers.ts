@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { enemySight, FIELD_OF_VIEW } from "../shared/ai";
+import { enemySight, FIELD_OF_VIEW, FOCUS } from "../shared/ai";
 import { ALARM } from "../shared/alarm";
 import { climateOf } from "../shared/conditions";
 import { JOBS } from "../shared/jobs";
@@ -22,8 +22,9 @@ export function setDebug(show: boolean): void {
 
 /** Enemies further from the camera than this get no markers. */
 const SHOWN_WITHIN = 120;
-/** Looks across the fan, places along each of them where the ground is measured, and steps around a circle. */
-const RAYS = 28;
+/** Looks across each side of the fan and across the focus in its middle, places along each of them where the ground is measured, and steps around a circle. */
+const SPREAD = { edge: 11, focus: 6 };
+const RAYS = SPREAD.edge * 2 + SPREAD.focus;
 const RINGS = 5;
 const CIRCLE = 64;
 /** Metres above the ground. */
@@ -69,6 +70,8 @@ interface Reach {
   far: number;
   near: number;
   side: number;
+  /** Share of both that is left outside the focus. */
+  edge: number;
   hears: number;
   heard: number;
 }
@@ -167,6 +170,7 @@ export class DebugMarkers {
     return {
       far: Math.max(sight * this.open, near),
       near,
+      edge: mood === "watching" ? 1 : FOCUS.edge.sight,
       side: mood ? FIELD_OF_VIEW.wary : FIELD_OF_VIEW.usual,
       hears: STEALTH.steps * HURRY[Stance.Stand] ** 2 * ears,
       heard: (you?.noise ?? 0) * ears,
@@ -195,26 +199,26 @@ export class DebugMarkers {
     const rim = new Pen(m.rim);
     const ground = (x: number, z: number, y: number) => ({ x: x - s.x, y: standingHeight(this.map, x, z, y) + LIFT - s.y, z: z - s.z });
     let before: Vec3 | null = null;
-    for (let i = 0; i < RAYS; i++) {
-      const yaw = s.yaw - reach.side + (2 * reach.side * i) / (RAYS - 1);
-      const flat = aimDirection(yaw, 0);
-      const free = reach.far > 0 ? this.clear(eye, flat, reach.far, s.y) : 0;
-      const near = Math.min(free, reach.near);
+    looksAcross(reach.side).forEach(({ turn, focus }, i) => {
+      const flat = aimDirection(s.yaw + turn, 0);
+      const share = focus ? 1 : reach.edge;
+      const free = reach.far > 0 ? this.clear(eye, flat, reach.far * share, s.y) : 0;
+      const near = Math.min(free, reach.near > 0 ? Math.max(STEALTH.reveal, reach.near * share) : 0);
       let y = s.y;
       let edge: Vec3 = { x: 0, y: LIFT, z: 0 };
-      for (const [from, to, alpha] of [[0, near, 0.16], [near, free, 0.05]] as const) {
+      for (const [from, to, alpha] of [[0, near, focus ? 0.34 : 0.12], [near, free, focus ? 0.2 : 0.04]] as const) {
         for (let k = 0; k < RINGS; k++) {
           const d = from + ((to - from) * k) / (RINGS - 1);
           const p = ground(s.x + flat.x * d, s.z + flat.z * d, y);
           y = p.y + s.y;
           fill.put(p, tint, alpha);
-          if (k > 0 && (i === 0 || i === RAYS - 1)) rim.line(edge, p, tint, 0.6);
+          if (k > 0 && BORDERS.includes(i)) rim.line(edge, p, tint, focus ? 0.8 : 0.3);
           edge = p;
         }
       }
-      if (before) rim.line(before, edge, tint, 0.6);
+      if (before) rim.line(before, edge, tint, focus ? 0.8 : 0.3);
       before = edge;
-    }
+    });
     for (const [radius, alpha] of [[reach.hears, 0.45], [reach.heard, 0.95]] as const) {
       let last: Vec3 | null = null;
       for (let i = 0; i <= CIRCLE; i++) {
@@ -272,7 +276,7 @@ export class DebugMarkers {
   private add(id: number, s: SoldierState): Marker {
     const fan = blank(RAYS * RINGS * 2);
     fan.setIndex(FAN_INDEX);
-    const rim = blank(2 * (RAYS - 1 + 4 * (RINGS - 1) + 2 * CIRCLE));
+    const rim = blank(2 * (RAYS - 1 + BORDERS.length * 2 * RINGS + 2 * CIRCLE));
     const group = new THREE.Group();
     group.add(new THREE.Mesh(fan, this.fill), new THREE.LineSegments(rim, this.line));
     // Until its shapes are worked out there is nothing to show.
@@ -294,7 +298,7 @@ export class DebugMarkers {
 
 function isStale(m: Marker, s: SoldierState, reach: Reach, tint: THREE.Color): boolean {
   const was = m.reach;
-  if (!was || m.tint !== tint || m.age > STALE.age || was.side !== reach.side) return true;
+  if (!was || m.tint !== tint || m.age > STALE.age || was.side !== reach.side || was.edge !== reach.edge) return true;
   if (distance2d(m.at, s) > STALE.moved || Math.abs(m.at.y - s.y) > STALE.moved || Math.abs(angleDelta(m.yaw, s.yaw)) > STALE.turned) return true;
   return (["far", "near", "hears", "heard"] as const).some((k) => Math.abs(was[k] - reach[k]) > STALE.reach);
 }
@@ -304,6 +308,17 @@ const blank = (points: number): THREE.BufferGeometry =>
   new THREE.BufferGeometry()
     .setAttribute("position", new THREE.BufferAttribute(new Float32Array(points * 3), 3).setUsage(THREE.DynamicDrawUsage))
     .setAttribute("color", new THREE.BufferAttribute(new Float32Array(points * 4), 4).setUsage(THREE.DynamicDrawUsage));
+
+/** The looks that make up a fan, from one side to the other. Those where the focus begins and ends are there twice, once for each reach. */
+function looksAcross(side: number): { turn: number; focus: boolean }[] {
+  const across = (from: number, to: number, count: number, focus: boolean) =>
+    Array.from({ length: count }, (_, i) => ({ turn: from + ((to - from) * i) / (count - 1), focus }));
+  return [
+    ...across(-side, -FOCUS.side, SPREAD.edge, false), ...across(-FOCUS.side, FOCUS.side, SPREAD.focus, true), ...across(FOCUS.side, side, SPREAD.edge, false),
+  ];
+}
+/** Those drawn as lines: both sides of the fan, and of the focus. */
+const BORDERS = [0, SPREAD.edge, SPREAD.edge + SPREAD.focus - 1, RAYS - 1];
 
 /** Two sheets side by side along each look: as far as the player is noticed, and on from there. */
 const FAN_INDEX = Array.from({ length: RAYS - 1 }, (_, i) =>

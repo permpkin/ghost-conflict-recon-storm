@@ -392,7 +392,7 @@ describe("guards who suspect something", () => {
 describe("guards with time on their hands", () => {
   it("stand together to chat, but not on edge", () => {
     const { foes, run, jobOf, jobs } = field({ guards: [at(0, 0), at(5, 0)] });
-    expect(run(400, () => foes.every((s) => jobOf(s)?.kind === "chat" && jobOf(s)?.stage === 1))).toBeLessThan(Infinity);
+    expect(run(900, () => foes.every((s) => jobOf(s)?.kind === "chat" && jobOf(s)?.stage === 1))).toBeLessThan(Infinity);
     expect(distance2d(foes[0].body, foes[1].body)).toBeLessThan(2);
     expect(run(CHORES.chat[1] + 1, () => !jobs().some((j) => j.kind === "chat"))).toBeLessThan(Infinity);
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AiDirector } from "../shared/ai";
+import { AiDirector, FIELD_OF_VIEW, FOCUS } from "../shared/ai";
 import { ALERT } from "../shared/awareness";
 import type { Box, Foliage, GameMap } from "../shared/map";
 import { createDesertMap } from "../shared/maps";
@@ -16,7 +16,7 @@ const tuft: Foliage = { kind: "grass", x: 0, z: 0, rx: 3, rz: 3, h: 1.3 };
 const still = (seq: number, more: Partial<Input> = {}): Input => ({ seq, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, stance: Stance.Stand, ...more });
 
 /** One enemy at the origin looking north (-Z) at a player `distance` metres away. */
-function watch(map: GameMap, distance: number, stance: StanceId, { yaw = 0, mates = false } = {}) {
+function watch(map: GameMap, distance: number, stance: StanceId, { yaw = 0, mates = false, gazes = false } = {}) {
   const w = new World("coop", seededRandom(4), { ...map, guards: [{ x: 0, z: 0, yaw }] });
   w.addPlayer(1, "A");
   const me = w.soldiers[0];
@@ -35,6 +35,8 @@ function watch(map: GameMap, distance: number, stance: StanceId, { yaw = 0, mate
       w.queueInput(1, still(++seq, { yaw: Math.PI, stance, ...input }), w.tick);
       if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), [], [], undefined, w.awareness.rows(), [], [], [], w.jobRows()));
       w.step();
+      // They would look around by themselves.
+      if (gazes) foe.body.yaw = yaw;
       ai.hear(w.takeEvents());
       if (w.awareness.rows().some((r) => r[4] === 2)) return i / 30;
     }
@@ -62,11 +64,20 @@ describe("light", () => {
 
 describe("what an enemy notices", () => {
   it("is a standing runner far away in the sun, but not someone creeping in the dark", () => {
-    expect(watch(flat(), 28, Stance.Stand).run(6, { mz: -1 })).not.toBeNull();
+    expect(watch(flat(), 28, Stance.Stand, { gazes: true }).run(6, { mz: -1 })).not.toBeNull();
     const night = flat({ hour: 0, sight: 0.55 });
     expect(watch(night, 14, Stance.Crouch).run(6)).toBeNull();
-    expect(watch(night, 9, Stance.Stand).run(6, { mx: 1 })).not.toBeNull();
+    expect(watch(night, 6, Stance.Stand, { gazes: true }).run(6)).not.toBeNull();
     expect(watch(night, 2.5, Stance.Crouch).run(3)).not.toBeNull();
+  });
+
+  it("is less, and later, to the side than in the narrow middle of their view", () => {
+    const seen = (distance: number, off: number) => watch(flat(), distance, Stance.Stand, { yaw: off, gazes: true }).run(6, { mx: 0.1 });
+    const [middle, side] = [seen(12, FOCUS.side - 0.05), seen(12, FOCUS.side + 0.1)];
+    expect(side).toBeGreaterThan(middle! * 2);
+    expect(seen(22, 0)).not.toBeNull();
+    expect(seen(22, 0.6)).toBeNull();
+    expect(seen(8, FIELD_OF_VIEW.usual + 0.1)).toBeNull();
   });
 
   it("takes longer the further away someone is", () => {
@@ -156,7 +167,7 @@ describe("squads", () => {
     expect(foe.hp).toBe(100);
     expect(w.soldiers.slice(1, 4).every((s) => s.body.stance !== Stance.Stand)).toBe(true);
     const { firedAt } = me;
-    for (let i = 0; i < 6 && foe.life === Life.Active; i++) run(1, { buttons: 1 });
+    for (let i = 0; i < 180 && foe.life === Life.Active; i++) run(1 / 30, { buttons: i % 10 === 0 ? 1 : 0 });
     expect(me.firedAt).toBeGreaterThan(firedAt);
     expect(foe.life).toBe(Life.Dead);
   });

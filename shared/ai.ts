@@ -252,10 +252,15 @@ function skillOf(u: Unit, difficulty: Difficulty): Skill {
 }
 /** How far to each side of straight ahead enemies see, in radians: usually, and while they know or suspect that someone is there. */
 export const FIELD_OF_VIEW = { usual: 1.15, wary: 1.9 };
+/**
+ * Enemies only see at their best this many radians to each side of where they look. Further to the side they see this share as far,
+ * and notice someone at this share of the pace. Once they know someone, they see them just as well anywhere.
+ */
+export const FOCUS = { side: 0.22, edge: { sight: 0.6, notice: 0.5 } };
 /** What knowing or suspecting that someone is there adds to how far they see. */
 const LOOKOUT = { unaware: 1, wary: 1.15, known: 1.25 };
-/** Things straight ahead are noticed twice as fast as things further to the side than this. */
-const FOCUS = 0.6;
+/** Squads notice things straight ahead twice as fast as things further to the side than this. */
+const AHEAD = 0.6;
 /** Metres at which an enemy sees someone who stands out fully, in clear air and with nothing in between. */
 export const enemySight = (map: GameMap, { zone, wave }: Pick<RosterEntry, "zone" | "wave">, posture: 0 | 1 | 2, mind: keyof typeof LOOKOUT): number =>
   sightOf({ zone, wave }) * SENSES[wave ? 1 : posture].sight * map.sight * LOOKOUT[mind];
@@ -306,6 +311,10 @@ const SENSES = [
   { sight: 1, notice: 1, reaction: 1 },
   { sight: 1.15, notice: 1.8, reaction: 0.65 },
 ] as const;
+/** Share of the usual walking speed: guards who are at ease, about 1 m/s, and anyone taking it slowly. */
+const PACE = { atEase: 0.25, slow: 0.45 };
+/** What even guards at ease don't dawdle over. */
+const PRESSING: ReadonlySet<JobKind> = new Set(["inspect", "check", "drag", "drive"]);
 /** Out in the open with a player further off than this, some lie down. Closer than `near` they stay on their feet. */
 const LOW = { prone: 20, near: 7 };
 /** Guards on alert keep watch from behind something this close to where they would stand. */
@@ -1238,7 +1247,7 @@ export class AiDirector {
     const inView = (o: Unit) =>
       mates.some((m) =>
         m.human
-          ? distance2d(m, o) < SQUAD.sight * this.map.sight && Math.abs(angleDelta(m.yaw, headingTo(m, o))) < FOCUS && this.sees(m, o, headOf(m), chestOf(o)) && smokeBetween(this.smoke, headOf(m), chestOf(o)) < SMOKE.opaque
+          ? distance2d(m, o) < SQUAD.sight * this.map.sight && Math.abs(angleDelta(m.yaw, headingTo(m, o))) < AHEAD && this.sees(m, o, headOf(m), chestOf(o)) && smokeBetween(this.smoke, headOf(m), chestOf(o)) < SMOKE.opaque
           : this.brains.get(m.id)?.target === o.id,
       );
     let best: Unit | null = null;
@@ -1341,9 +1350,10 @@ export class AiDirector {
       const close = d <= STEALTH.reveal;
       if (look.hidden && !close) continue;
       const wary = known || b.lead !== null || b.confusedSince !== null;
-      let range = Math.max(skill.sight * senses.sight * this.map.sight * Math.max(look.range, underTorch(this.map, u, o)) * LOOKOUT[known ? "known" : wary ? "wary" : "unaware"], STEALTH.reveal + 0.5);
-      if (d > range || d > bestD) continue;
       const off = Math.abs(angleDelta(watch ?? u.yaw, headingTo(u, o)));
+      const edge = u.zone && !known && off > FOCUS.side ? FOCUS.edge : null;
+      let range = Math.max(skill.sight * senses.sight * this.map.sight * Math.max(look.range, underTorch(this.map, u, o)) * LOOKOUT[known ? "known" : wary ? "wary" : "unaware"] * (edge?.sight ?? 1), STEALTH.reveal + 0.5);
+      if (d > range || d > bestD) continue;
       if (off > ((wary || close) && watch === null ? FIELD_OF_VIEW.wary : FIELD_OF_VIEW.usual)) continue;
       if (!this.sees(u, o, eye, headOf(o)) && !this.sees(u, o, eye, chestOf(o))) continue;
       if (!close) {
@@ -1356,7 +1366,7 @@ export class AiDirector {
         bestD = d;
         continue;
       }
-      const rate = (0.35 + 4.5 * (1 - d / range) ** 2) * (off > FOCUS ? 0.5 : 1) * (wary ? lerp(1.4, 2.2, b.sure) : 1) * skill.alertness * heed;
+      const rate = (0.35 + 4.5 * (1 - d / range) ** 2) * (edge?.notice ?? (!u.zone && off > AHEAD ? 0.5 : 1)) * (wary ? lerp(1.4, 2.2, b.sure) : 1) * skill.alertness * heed;
       if (rate <= surer) continue;
       surer = rate;
       glimpse = o;
@@ -1396,6 +1406,12 @@ export class AiDirector {
     if (!isPlaced(u)) return SENSES[1];
     const posture = this.postures.get(u.id) ?? 0;
     return SENSES[posture === 0 && (b.lead || b.confusedSince !== null) ? 1 : posture];
+  }
+
+  /** Whether they walk like someone for whom it is just another day. */
+  private strolls(u: Unit, b: Brain): boolean {
+    const job = this.jobs.get(u.id)?.kind;
+    return isPlaced(u) && !this.postures.has(u.id) && !b.lead && b.target === null && b.confusedSince === null && !(job && PRESSING.has(job));
   }
 
   private isOnAlert(u: Unit): boolean {
@@ -1927,7 +1943,7 @@ export class AiDirector {
       b.path = [];
       b.replanAt = 0;
     }
-    if (b.goal && distance2d(u, b.goal) > 1) return this.lookBack(u, this.advance(u, b, b.goal, { slow: !away, aim: ready }));
+    if (b.goal && distance2d(u, b.goal) > 1) return this.lookBack(u, this.advance(u, b, b.goal, { slow: !away && !ready, aim: ready }));
     return input(STILL, b.lookYaw ?? u.yaw, 0, ready ? Stance.Crouch : Stance.Stand, gun);
   }
 
@@ -2048,12 +2064,13 @@ export class AiDirector {
       b.replanAt = 0;
     }
     if (this.now < leg.pauseUntil) return input(STILL, u.yaw, 0, Stance.Stand, 0);
-    return this.advance(u, b, goal, { slow: true });
+    // With the gun up they are slow enough.
+    return this.advance(u, b, goal, { slow: !this.isOnAlert(u) });
   }
 
-  /** Long enough to walk there with detours. After that the next point is tried. */
+  /** Long enough to stroll there with detours. After that the next point is tried. */
   private giveUpAt(from: Point, to: Point): number {
-    return this.now + 15 + distance2d(from, to);
+    return this.now + 15 + distance2d(from, to) * 1.5;
   }
 
   private support(u: Unit, b: Brain, order: Command): Input {
@@ -2195,7 +2212,7 @@ export class AiDirector {
     const travel = headingTo(u, next);
     const yaw = how.aim && b.lead ? headingTo(u, b.lead) : travel;
     const off = angleDelta(yaw, travel);
-    const pace = how.slow ? 0.45 : 1;
+    const pace = this.strolls(u, b) ? PACE.atEase : how.slow ? PACE.slow : 1;
     const move = { mx: -Math.sin(off) * pace, mz: Math.cos(off) * pace };
     const facing = Math.abs(angleDelta(u.yaw, travel)) < 0.5;
     const buttons = (how.sprint && facing ? Button.Sprint : 0) | (how.aim ? Button.Aim : 0);

@@ -164,6 +164,8 @@ describe("the first shot at someone they see", () => {
     run(10, () => {
       now += 1 / 30;
       if (w.awareness.watching(foe.id)) spottedAt ??= now;
+      // Looking right at them, as they turn up.
+      if (spottedAt === null) foe.body.yaw = 0;
       return shots.length > 0;
     });
     return now - spottedAt!;
