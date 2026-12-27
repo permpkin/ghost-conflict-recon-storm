@@ -67,6 +67,11 @@ export class Driver {
     private readonly arrive: number = STYLE[VEHICLES[kind].type].arrive,
   ) {}
 
+  /** What is left of the way to the next place. */
+  get way(): readonly Point[] {
+    return this.path;
+  }
+
   /** Stop following the route for now. It is joined again at the nearest point. */
   pause(): void {
     this.path = [];

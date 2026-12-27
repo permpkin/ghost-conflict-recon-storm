@@ -26,6 +26,8 @@ export interface Actions {
   nextFireMode(): void;
   /** Change between looking over the shoulder and out of the eyes. */
   switchView(): void;
+  /** Show or hide what enemies see, hear and think. */
+  switchDebug(): void;
   /** Leave to see the mission again, when that is on offer. */
   watchReplay(): void;
 }
@@ -179,6 +181,9 @@ export class Controls {
         break;
       case "KeyY":
         this.actions.switchView();
+        break;
+      case "KeyU":
+        this.actions.switchDebug();
         break;
       case "KeyP":
         this.actions.watchReplay();

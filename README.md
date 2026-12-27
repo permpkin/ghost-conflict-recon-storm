@@ -256,6 +256,20 @@ The squad holds out against wave after wave until everyone is down. The result i
 - **Maps** can mark where the squad starts and where waves arrive, on foot or in vehicles (`stands` and `entries`).
   For anything not marked, `findEntries()` picks places around the squad.
 
+## Debug markers
+
+`client/debug-markers.ts` shows what enemies within 120 m see, hear and are about to do, along with the signs over their heads. On by
+default. U, or Settings, Game, turns all of it off, and the browser remembers that. Never in versus.
+
+- **Fan:** how far they see someone walking upright in the open, and to which side. The brighter part is how far they would notice
+  you right now. Walls and hills cut it off. Foliage and smoke, which also shorten their sight, don't. None for someone asleep.
+- **Blue circles:** how far they hear someone run, and, brighter, your steps or engine right now. Walls shorten that.
+- **Line from the eyes:** where they look. **Dashes:** where they are going. **Yellow cross on a post:** where they believe someone to be.
+- **Colours:** green at ease, yellow suspicious or on alert, red hunting or looking at you.
+
+Paths come from the browser that runs the AI. Other players in the match see a short line in the direction enemies walk instead.
+The reach comes from `enemySight()`, which the AI uses as well.
+
 ## Replays
 
 Missions are recorded as they are played. When your soldier goes down, or the squad loses, P leaves the match and plays it back.
@@ -267,8 +281,9 @@ Missions are recorded as they are played. When your soldier goes down, or the sq
   which plays a recording back. `recorder.ts` writes it in parts of 20 seconds that each begin with the whole state, which is what makes
   jumping quick.
 - **Cameras** are in `client/replay/camera.ts`: follow, orbit, overhead and free.
-- **Enemy thoughts:** T, or the button in the bar, shows or hides the signs over enemies ("Hunting", "Move up!", radio countdowns). The
-  browser remembers the choice. Recordings from before this only have what enemies say about their jobs.
+- **Debug markers** (see below) show in replays too, with T or the button in the bar. Paths are where enemies went over the next
+  6 seconds, looked up in the recording. How well enemies see and hear the player at that moment isn't shown. Recordings from
+  before enemy thoughts were kept only have what enemies say about their jobs.
 - **Files** (`.gcreplay`) hold the map, or only the id of a Ghost Recon level or one from the 3D level editor. Those replays
   need the level to be on the computer that plays them. No models, textures or levels are ever in the file.
 - **Files are untrusted.** `check.ts` checks every value before it is used. A new event or field that playback needs has to be

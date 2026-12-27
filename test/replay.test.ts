@@ -8,7 +8,7 @@ import { Replay } from "../client/replay/replay";
 import { AiDirector } from "../shared/ai";
 import { buildMap } from "../shared/map-build";
 import { BUILT_IN } from "../shared/maps";
-import { seededRandom } from "../shared/math";
+import { distance2d, seededRandom } from "../shared/math";
 import type { MapFile } from "../shared/map-file";
 import type { GameEvent, Mode, ServerMessage } from "../shared/protocol";
 import { Life } from "../shared/soldier";
@@ -122,6 +122,20 @@ describe.each([["coop", "city"], ["waves", "desert"]] as const)("a recorded %s m
       expect(s).toEqual(then.s);
       expect(v).toEqual(then.v);
     }
+    // Where somebody goes next is where they are found a moment later.
+    await replay.jump(30);
+    replay.playing = true;
+    await run(replay, () => replay.time > 30.5);
+    const ways = replay.roster.map(({ id }) => ({ id, way: replay.wayOf(id) })).filter(({ way }) => way.length > 3);
+    expect(ways.length).toBeGreaterThan(0);
+    const { id, way } = ways[0];
+    let nearest = Infinity;
+    await run(replay, () => {
+      const s = replay.sample().soldiers[id];
+      nearest = Math.min(nearest, distance2d(s, way[2]));
+      return replay.time > 37;
+    });
+    expect(nearest).toBeLessThan(1);
     expect(failures).toEqual([]);
   });
 

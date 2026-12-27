@@ -199,7 +199,7 @@ const DEEPEST_STEP = 1.6;
 const VAULT_DROP = 5;
 /** Metres per second by stance, and the same in a hurry. */
 export const SPEED = [4.2, 2.3, 0.8] as const;
-const HURRY = [6.4, 3.5, 1.5] as const;
+export const HURRY = [6.4, 3.5, 1.5] as const;
 const SPREAD_SCALE = [1, 0.7, 0.45] as const;
 
 /** In a hurry: running, or going faster crouched or crawling. */

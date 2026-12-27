@@ -3,6 +3,7 @@ import { type Outfits, packOutfits, type Role, SQUAD_ROLES } from "../shared/loa
 import type { Conditions } from "../shared/conditions";
 import type { MapFile } from "../shared/map-file";
 import type { Vec3 } from "../shared/math";
+import type { Waypoint } from "../shared/nav";
 import { keepsWheel } from "../shared/orders";
 import {
   MAX_ORDERS,
@@ -236,6 +237,11 @@ export class Connection extends MatchFeed {
   protected override happened(events: GameEvent[]): void {
     if (this.hosting.length > 0) this.ai?.hear(events);
     super.happened(events);
+  }
+
+  /** The way an AI soldier is about to go, or null when somebody else's browser decides that. */
+  wayOf(id: number): readonly Waypoint[] | null {
+    return this.ai && this.hosting.includes(this.roster[id]?.team) ? this.ai.wayOf(id) : null;
   }
 
   private runAi(): void {

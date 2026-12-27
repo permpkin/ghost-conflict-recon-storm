@@ -1,6 +1,8 @@
 import type { GameEvent } from "../../shared/protocol";
 import type { GroundRow } from "../../shared/ground";
 import { Scenery, type SceneryRow } from "../../shared/scenery";
+import { distance2d } from "../../shared/math";
+import type { Waypoint } from "../../shared/nav";
 import { TICK_RATE } from "../../shared/soldier";
 import { DELAY_TICKS, type FeedHandlers, MatchFeed } from "../feed";
 import type { ReplayFile } from "./file";
@@ -8,6 +10,9 @@ import type { Part, ReplayMessage } from "./format";
 
 /** After a jump the picture still moves this many frames, so everyone settles into their pose. */
 const SETTLE_FRAMES = 4;
+/** Seconds ahead that someone's way is shown, and metres between two points on it. */
+const AHEAD = 6;
+const APART = 0.5;
 /** Most seconds to animate in one frame, however fast it plays. */
 const LONGEST_STEP = 0.25;
 
@@ -28,6 +33,8 @@ export class Replay extends MatchFeed {
   private jumps = 0;
   private jumping = false;
   private settling = 0;
+  /** Where everyone goes next, looked up once a second. */
+  private ways: { key: string; of: Map<number, (Waypoint & { tick: number })[]> } = { key: "", of: new Map() };
   /** Follows the damage during a jump, so the drawn map changes only once. */
   private readonly shadow: Scenery;
 
@@ -94,6 +101,27 @@ export class Replay extends MatchFeed {
     } finally {
       if (mine === this.jumps) this.jumping = false;
     }
+  }
+
+  /** The way someone went over the next few seconds. */
+  wayOf(id: number): readonly Waypoint[] {
+    const key = `${this.jumps} ${Math.floor(this.now / TICK_RATE)}`;
+    if (this.ways.key !== key) this.ways = { key, of: this.lookAhead() };
+    return this.ways.of.get(id)?.filter((p) => p.tick > this.now) ?? [];
+  }
+
+  private lookAhead(): Map<number, (Waypoint & { tick: number })[]> {
+    const ways = new Map<number, (Waypoint & { tick: number })[]>();
+    for (const [id, x, y, z] of this.timeline.latest?.s ?? []) ways.set(id, [{ x, y, z, tick: 0 }]);
+    for (const m of [...this.queue.slice(this.at), ...(this.loaded.get(this.part + 1)?.messages ?? [])]) {
+      if (m.t !== "snap") continue;
+      if (m.tick > this.now + AHEAD * TICK_RATE) break;
+      for (const [id, x, y, z] of m.s) {
+        const way = ways.get(id);
+        if (way && distance2d(way.at(-1)!, { x, z }) >= APART) way.push({ x, y, z, tick: m.tick });
+      }
+    }
+    return ways;
   }
 
   /** Nothing that is still loading counts any more. */

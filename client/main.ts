@@ -64,6 +64,7 @@ import { GlassShards } from "./glass";
 import { Leaves } from "./leaves";
 import { Lens } from "./blur";
 import { graphicsMenu } from "./graphics";
+import { debugIsOn, DebugMarkers, type Presence, setDebug } from "./debug-markers";
 import { Lights } from "./lights";
 import { WeatherView } from "./weather-view";
 import { BulletHoles } from "./bullet-holes";
@@ -219,6 +220,7 @@ const controls = new Controls(canvas, {
     sound.click();
   },
   switchView: () => chooseView(!eyes.wanted),
+  switchDebug,
 });
 
 /** Silencers on or off for our own guns, and for AI teammates if we lead them. */
@@ -239,9 +241,26 @@ const selectors = new Map<GunId, FireMode>();
 const gunInHand = (): GunId => outfitOf(predictor.soldier!)[controls.sidearm ? "secondary" : "primary"];
 
 const viewField = document.querySelector<HTMLInputElement>("#first-person")!;
+const debugField = document.querySelector<HTMLInputElement>("#debug-markers")!;
 function chooseView(first: boolean): void {
   eyes.choose(first);
   viewField.checked = first;
+}
+
+function switchDebug(): void {
+  setDebug(!debugIsOn());
+  debugField.checked = debugIsOn();
+}
+
+/** What the markers around enemies need to know. Null while they are off, and in versus, where they would give people away. */
+function watchedEnemies(you: Presence | null) {
+  const feed = shown();
+  if (!debugIsOn() || !feed?.latest || feed.mode === "versus" || (net && net.phase !== "playing")) return null;
+  const { a, j, w } = feed.latest;
+  return {
+    states, roster: feed.roster, isFoe: (id: number) => isFoe(id) && !isUnseen(id), alerts: a ?? [], jobs: j ?? [], postures: w ?? [],
+    wayOf: (id: number) => net ? net.wayOf(id) : (replay?.wayOf(id) ?? null), you,
+  };
 }
 
 /** On foot or as a passenger in the open. Driving, manning guns and holding someone need a wider view. */
@@ -340,6 +359,7 @@ interface Stage {
   cover: CoverMove;
   orders: SquadOrders;
   signs: EnemySigns;
+  debug: DebugMarkers;
   targets: TargetMarks;
   eyes: FirstPerson;
 }
@@ -418,6 +438,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
       paths,
     }),
     signs: new EnemySigns(map),
+    debug: new DebugMarkers(scene, map, paths),
     targets: new TargetMarks(map, {
       net: () => net,
       team: myTeam,
@@ -443,7 +464,7 @@ const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const linkedConditions = conditionsIn(query);
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, cargo, arsenal, predictor, driver, paths, cover, orders, signs, targets, eyes } = openStage(
+let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, cargo, arsenal, predictor, driver, paths, cover, orders, signs, debug, targets, eyes } = openStage(
   windIn(buildMap(under(BUILT_IN[firstMap](), linkedConditions))),
 );
 
@@ -474,7 +495,7 @@ function changeMap(next: GameMap, files?: LevelFiles): void {
   weather.dispose();
   disposeScene(scene);
   eyes.dispose();
-  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, cargo, arsenal, predictor, driver, paths, cover, orders, signs, targets, eyes } = openStage(next, files));
+  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, cargo, arsenal, predictor, driver, paths, cover, orders, signs, debug, targets, eyes } = openStage(next, files));
   planner.opened(map);
   commander.opened(map, scene);
   vantage = findVantage(map);
@@ -1048,11 +1069,12 @@ function frame(now: number): void {
   paths.begin(dt, predictor.obstacles.map((o, id) => ({ ...o, id })), predictor.guns);
   orders.update(camera, alive ? sightLine(own) : null, states, cars);
   if (own && mine !== null && cover.run) paths.draw("me", own, [cover.run.spot], { color: cover.run.cover ? COVER_COLOR : mateColor(mine), route: cover.run.path });
+  debug.update(dt, camera.position, watchedEnemies(alive ? meter.you : null));
   paths.end();
   if (commander.open) commander.mark(spotter.spotted);
   if (planner.open) planner.update(states, cars.map((c) => (spotter.misses(c, isFoe) ? undefined : c)), spotter.spotted, targets.list);
   targets.update(camera, states);
-  signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states, net?.latest?.j ?? [], new Set(targets.list.map((t) => t.id)), net?.latest?.w);
+  signs.update(dt, camera, debugIsOn() && net?.phase === "playing" ? net.alerts : null, states, net?.latest?.j ?? [], new Set(targets.list.map((t) => t.id)), net?.latest?.w);
   hideFarAway();
   if (commander.open) cars.forEach((c, i) => carViews[i] && (carViews[i].group.visible &&= !spotter.misses(c, isFoe)));
   if (!scoped || gear.open) scope.hide();
@@ -1162,10 +1184,11 @@ function replayFrame(played: Replay, dt: number, now: number): void {
       views.forEach((v, i) => (v.group.visible = states[i]?.hidden === false));
     }
     paths.begin(dt, [], []);
+    debug.update(step, camera.position, watchedEnemies(null));
     paths.end();
     const { latest } = played;
     // Older recordings only have what enemies do, not what they know.
-    signs.update(step, camera, panel.showsThoughts && latest ? (latest.a ?? []) : null, states, latest?.j ?? [], undefined, latest?.w);
+    signs.update(step, camera, debugIsOn() && latest ? (latest.a ?? []) : null, states, latest?.j ?? [], undefined, latest?.w);
     panel.update();
     hideFarAway();
     lens.draw(dt, scene, camera, () => null);
@@ -1255,7 +1278,7 @@ function mountedPanel(own: Body) {
   return { name: `Mounted ${label}`, ammo: post.rounds ? String(post.rounds) : "Empty", hp: post.row[8], reticle: fires.gun !== undefined, packs: true };
 }
 
-const meter = { sinceShot: Infinity, next: 0, noise: 0 };
+const meter: { sinceShot: number; next: number; noise: number; you: Presence | null } = { sinceShot: Infinity, next: 0, noise: 0, you: null };
 
 /** Shows the player how easy they are to see and hear, by the same rules the enemies go by. */
 function updateMeter(dt: number, own: Body | null, ride: { driving: boolean; speed: number } | null): void {
@@ -1263,7 +1286,10 @@ function updateMeter(dt: number, own: Body | null, ride: { driving: boolean; spe
   meter.next -= dt;
   if (meter.next > 0) return;
   meter.next = 0.1;
-  if (!own) return hud.updateMeter(null);
+  if (!own) {
+    meter.you = null;
+    return hud.updateMeter(null);
+  }
   const speed = Math.hypot(own.vx, own.vz);
   // Silencers hide the flash, except on guns that aren't our own.
   const silenced = isSilenced(outfitOf(predictor.soldier!)) && !predictor.post && !predictor.ride?.duty.turret;
@@ -1271,13 +1297,19 @@ function updateMeter(dt: number, own: Body | null, ride: { driving: boolean; spe
   const torch = controls.torch;
   const dark = isDark(map);
   const engine = ride?.driving ? STEALTH.engine + Math.abs(ride.speed) * STEALTH.engineSpeed : 0;
-  const reach = meter.sinceShot < 0.4 ? (silenced ? silencedReach(gunIn(outfitOf(predictor.soldier!), own.slot).calibre) : ALERT.hearing) : ride ? engine : footNoise(map, own);
+  const steps = ride ? engine : footNoise(map, own);
+  const reach = meter.sinceShot < 0.4 ? (silenced ? silencedReach(gunIn(outfitOf(predictor.soldier!), own.slot).calibre) : ALERT.hearing) : steps;
   // Falls off slowly enough to read.
   meter.noise = Math.max((reach / ALERT.hearing) * climateOf(map).hearing, meter.noise - 0.08);
-  hud.updateMeter({
-    seen: standsOut(map, { x: own.x, y: own.y + eyeHeight(own.stance) * 0.7, z: own.z }, { stance: own.stance, speed: ride ? 0 : speed, flashed, torch }) / STEALTH.sprint,
-    noise: net?.mode === "coop" ? Math.min(1, meter.noise) : null,
+  meter.you = {
+    stands: standsOut(map, { x: own.x, y: own.y + eyeHeight(own.stance) * 0.7, z: own.z }, { stance: own.stance, speed: ride ? 0 : speed, flashed, torch }),
     hidden: !ride && isHidden(map, own, own.stance, speed, flashed || (torch && dark)),
+    noise: steps,
+  };
+  hud.updateMeter({
+    seen: meter.you.stands / STEALTH.sprint,
+    noise: net?.mode === "coop" ? Math.min(1, meter.noise) : null,
+    hidden: meter.you.hidden,
   });
 }
 
@@ -1538,6 +1570,7 @@ const panel = new ReplayPanel({
   camera: replayCamera,
   name: (id) => label(id),
   here: (id) => states[id]?.hidden === false,
+  switchDebug,
   close: () => closeReplay(""),
 });
 const replayList = new ReplayList({ watch, notice: (text) => (notice.textContent = text) });
@@ -1746,6 +1779,9 @@ viewField.addEventListener("change", () => chooseView(viewField.checked));
 const goreField = document.querySelector<HTMLInputElement>("#gore")!;
 goreField.checked = goreIsOn();
 goreField.addEventListener("change", () => setGore(goreField.checked));
+
+debugField.checked = debugIsOn();
+debugField.addEventListener("change", () => setDebug(debugField.checked));
 
 document.getElementById("resolutions")!.replaceChildren(
   ...RESOLUTIONS.map((lines) => {

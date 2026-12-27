@@ -57,8 +57,16 @@ export function lightAt(map: GameMap, at: Vec3): number {
   const toward = (d: Vec3, far: number): Vec3 => ({ x: at.x + d.x * far, y: at.y + d.y * far, z: at.z + d.z * far });
   const shaded = underCrown(map, at, dir) || !hasLineOfSight(map, at, toward(dir, reach));
   const roofed = !hasLineOfSight(map, at, toward({ x: 0, y: 1, z: 0 }, 12));
-  const open = lerp(0.12, 0.5, day) * (roofed ? 0.55 : 1);
-  return clamp(open + (shaded ? 0 : lerp(0.2, 0.5, day) * climateOf(map).sun) + lampLight(map, at) * STEALTH.lamp, 0, 1);
+  return clamp(fromSky(day) * (roofed ? 0.55 : 1) + (shaded ? 0 : fromSun(map, day)) + lampLight(map, at) * STEALTH.lamp, 0, 1);
+}
+
+const fromSky = (day: number) => lerp(0.12, 0.5, day);
+const fromSun = (map: GameMap, day: number) => lerp(0.2, 0.5, day) * climateOf(map).sun;
+
+/** The same out in the open, away from any shade or lamp. */
+export function openLight(map: GameMap): number {
+  const day = daylight(map.hour);
+  return fromSky(day) + fromSun(map, day);
 }
 
 function underCrown(map: GameMap, at: Vec3, dir: Vec3): boolean {

@@ -1,5 +1,6 @@
 import type { RosterEntry } from "../../shared/protocol";
 import { TICK_RATE } from "../../shared/soldier";
+import { debugIsOn } from "../debug-markers";
 import { find, make } from "../dom";
 import { CAMERAS, type CameraKind, type ReplayCamera } from "./camera";
 import { clock, describe, saveFile } from "./list";
@@ -9,7 +10,6 @@ const SPEEDS = [0.25, 0.5, 1, 2, 4];
 const SKIP = 5;
 /** Seconds shown before a death. */
 const RUN_UP = 6;
-const THOUGHTS = "replay-thoughts";
 const KINDS = Object.keys(CAMERAS) as CameraKind[];
 
 export interface PanelLinks {
@@ -18,6 +18,8 @@ export interface PanelLinks {
   name(id: number): string;
   /** Whether this soldier is on the map now and can be seen. */
   here(id: number): boolean;
+  /** Show or hide what enemies see, hear and think. */
+  switchDebug(): void;
   close(): void;
 }
 
@@ -31,10 +33,8 @@ export class ReplayPanel {
   private readonly who = find<HTMLSelectElement>("replay-who");
   private readonly death = find<HTMLButtonElement>("replay-death");
   private readonly cameras = find("replay-cameras");
-  private readonly thoughts = find<HTMLButtonElement>("replay-thoughts");
+  private readonly debug = find<HTMLButtonElement>("replay-debug");
   private dragging = false;
-  /** Whether to show what enemies think and say over their heads. */
-  showsThoughts = localStorage.getItem(THOUGHTS) !== "off";
 
   constructor(private readonly links: PanelLinks) {
     this.speed.append(...SPEEDS.map((n) => new Option(`${n}×`, String(n))));
@@ -55,8 +55,7 @@ export class ReplayPanel {
     });
     this.who.addEventListener("change", () => links.camera.jump());
     this.death.addEventListener("click", () => this.nextDeath());
-    this.thoughts.setAttribute("aria-pressed", String(this.showsThoughts));
-    this.thoughts.addEventListener("click", () => this.toggleThoughts());
+    this.debug.addEventListener("click", () => links.switchDebug());
     find("replay-save").addEventListener("click", () => {
       const replay = links.replay();
       if (replay) saveFile(replay.file.header, replay.file.blob);
@@ -117,6 +116,7 @@ export class ReplayPanel {
     if (!replay) return;
     const text = replay.playing ? "Pause" : "Play";
     if (this.play.textContent !== text) this.play.textContent = text;
+    this.debug.setAttribute("aria-pressed", String(debugIsOn()));
     const at = this.dragging ? Number(this.slider.value) : replay.time;
     if (!this.dragging) this.slider.value = String(at);
     const time = `${clock(at)} / ${clock(replay.length)}`;
@@ -140,12 +140,6 @@ export class ReplayPanel {
     if (!replay) return;
     if (!replay.playing && replay.time >= replay.length) this.jump(0);
     replay.playing = !replay.playing;
-  }
-
-  private toggleThoughts(): void {
-    this.showsThoughts = !this.showsThoughts;
-    localStorage.setItem(THOUGHTS, this.showsThoughts ? "on" : "off");
-    this.thoughts.setAttribute("aria-pressed", String(this.showsThoughts));
   }
 
   private jump(seconds: number): void {
@@ -186,7 +180,7 @@ export class ReplayPanel {
     else if (e.code === "ArrowLeft") this.jump(replay.time - SKIP);
     else if (e.code === "ArrowRight") this.jump(replay.time + SKIP);
     else if (e.code === "KeyN" || e.code === "KeyB") this.stepWho(e.code === "KeyN" ? 1 : -1);
-    else if (e.code === "KeyT" && !e.repeat) this.toggleThoughts();
+    else if (e.code === "KeyT" && !e.repeat) this.links.switchDebug();
     else if (e.code === "KeyH" && !e.repeat) this.root.hidden = !this.root.hidden;
     else return;
     e.preventDefault();

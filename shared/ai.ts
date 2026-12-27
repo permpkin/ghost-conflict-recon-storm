@@ -234,21 +234,31 @@ const STOP_WITHIN = 2.5;
 /** Wave crews drive up to this close to the squad, each vehicle to its own distance. */
 const DROP_OFF = [20, 26, 32] as const;
 
+const usualOf = ({ wave }: Pick<RosterEntry, "wave">, key: keyof Skill): number => (wave ? lerp(RAW[key], ELITE[key], wave.skill) : GARRISON[key]);
+/** The one thing that doesn't depend on the difficulty. */
+const sightOf = (u: Pick<RosterEntry, "zone" | "wave">): number => (u.zone ? usualOf(u, "sight") : SQUAD.sight);
+
 /** Only placed enemies and waves depend on the difficulty. */
 function skillOf(u: Unit, difficulty: Difficulty): Skill {
   if (!u.zone) return SQUAD;
-  const usual = (key: keyof Skill) => (u.wave ? lerp(RAW[key], ELITE[key], u.wave.skill) : GARRISON[key]);
+  const usual = (key: keyof Skill) => usualOf(u, key);
   const { reaction, error, alertness } = HARDNESS[difficulty];
   return {
-    sight: usual("sight"),
+    sight: sightOf(u),
     reaction: usual("reaction") * reaction,
     error: usual("error") * error,
     alertness: usual("alertness") * alertness,
   };
 }
-const FIELD_OF_VIEW = 1.15;
+/** How far to each side of straight ahead enemies see, in radians: usually, and while they know or suspect that someone is there. */
+export const FIELD_OF_VIEW = { usual: 1.15, wary: 1.9 };
+/** What knowing or suspecting that someone is there adds to how far they see. */
+const LOOKOUT = { unaware: 1, wary: 1.15, known: 1.25 };
 /** Things straight ahead are noticed twice as fast as things further to the side than this. */
 const FOCUS = 0.6;
+/** Metres at which an enemy sees someone who stands out fully, in clear air and with nothing in between. */
+export const enemySight = (map: GameMap, { zone, wave }: Pick<RosterEntry, "zone" | "wave">, posture: 0 | 1 | 2, mind: keyof typeof LOOKOUT): number =>
+  sightOf({ zone, wave }) * SENSES[wave ? 1 : posture].sight * map.sight * LOOKOUT[mind];
 /** Someone lost for a moment is recognised again at once. */
 const RECOGNISE = 1.5;
 /** Seconds after the last shots before a squad goes back to holding its fire for a crouching leader. */
@@ -386,6 +396,13 @@ export class AiDirector {
   ) {
     this.nav = navFor(map, undefined, undefined, true);
     this.dark = isDark(map);
+  }
+
+  /** The way someone we steer is about to go, for showing. Empty when they stay where they are. */
+  wayOf(id: number): readonly Point[] {
+    const riding = this.cars.find((c) => c.seats[0] === id);
+    if (riding) return (this.trips.get(riding.id)?.driver ?? this.drivers.get(riding.id))?.way ?? [];
+    return this.brains.get(id)?.path ?? [];
   }
 
   reset(): void {
@@ -1324,10 +1341,10 @@ export class AiDirector {
       const close = d <= STEALTH.reveal;
       if (look.hidden && !close) continue;
       const wary = known || b.lead !== null || b.confusedSince !== null;
-      let range = Math.max(skill.sight * senses.sight * this.map.sight * Math.max(look.range, underTorch(this.map, u, o)) * (known ? 1.25 : wary ? 1.15 : 1), STEALTH.reveal + 0.5);
+      let range = Math.max(skill.sight * senses.sight * this.map.sight * Math.max(look.range, underTorch(this.map, u, o)) * LOOKOUT[known ? "known" : wary ? "wary" : "unaware"], STEALTH.reveal + 0.5);
       if (d > range || d > bestD) continue;
       const off = Math.abs(angleDelta(watch ?? u.yaw, headingTo(u, o)));
-      if (off > ((wary || close) && watch === null ? 1.9 : FIELD_OF_VIEW)) continue;
+      if (off > ((wary || close) && watch === null ? FIELD_OF_VIEW.wary : FIELD_OF_VIEW.usual)) continue;
       if (!this.sees(u, o, eye, headOf(o)) && !this.sees(u, o, eye, chestOf(o))) continue;
       if (!close) {
         if (!o.zone) range *= Math.exp(-0.4 * foliageBetween(this.map, eye, chestOf(o)));
