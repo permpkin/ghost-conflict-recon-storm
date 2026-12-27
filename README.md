@@ -359,22 +359,20 @@ draws it. Work in progress is kept in the browser until you save.
 
 ### Debug map
 
-"Debug map" in the map menu (`shared/maps/debug.ts`, or `?map=debug` in the address) is flat ground with a station for every
-feature. You start in the south facing north, and M shows the plan. Shots and explosions at the stations are out of the enemies' earshot.
+"Debug map" under Testing in the map menu (or `?map=debug` in the address) is an empty, flat map that you command from above.
+You have no soldier, nobody else can join, and nothing ends the mission. A menu on the left puts things on the map.
 
-| Where | What to try |
-| --- | --- |
-| At the start | A machine gun crate on the left and a mortar crate on the right |
-| Left and right of the start | Jeep, UAZ, Humvee, pickup and truck on the left. BMP, Bradley, T-62, T-72, T-80 and M1 on the right. A road runs past them |
-| Straight ahead | Rows of sandbags, brick walls, fences, walls and crates from low to high, for cover and vaulting |
-| Behind those rows | Shooting range: the same targets at 10, 25, 50 and 100 m, with a wall behind them |
-| Ahead on the right | One of each building, walls, fuel drums, every kind of tree and rocks, to break |
-| Ahead on the left | Tall grass and bushes of three heights, then a street light and a floodlight (choose midnight) |
-| Far left | Eight squares of painted ground, then a pool that gets too deep to wade |
-| North, left | Two lone guards beside tall grass, for sneaking up, holds and hiding bodies. Behind them a walled post with buildings |
-| North, middle and right | An open camp with a radio, a patrol on foot and a UAZ with a crew. Both posts have a toilet, a place for bodies and a supply crate |
-
-Wave mode starts in the north, between the camp and the range. Time, weather and wind are in the match setup.
+- **Placing:** pick something, then click the ground. Drag to choose which way it faces, or turn props with R. It stays
+  picked, so you can place more. Right-click or Esc puts it away.
+- **Enemies** guard the spot where you put them, with a radio if you tick it. **Your squads** take four soldiers each, up to
+  four squads, and follow the orders under "Commanders". Dead soldiers make room for new ones.
+- **Vehicles** come with two enemies aboard or empty. **Guns** stand ready to man.
+- **Removing:** press X or "Remove", then click. "Clear all" empties the map.
+- Enemies are always drawn, also those that your squads can't see. Debug markers (U) show what they notice and plan.
+- There are no replays, because a recording doesn't hold what is added later.
+- **In the code:** `shared/sandbox.ts` has what can be placed and the limits. New objects, vehicles and guns appear in the menu
+  by themselves. `World.spawn()` places them, and the server refuses it in other matches. Props travel in `props` messages,
+  and both sides apply them through `Props`, so that the server and browser keep the same map.
 
 ## Light and weather
 
@@ -627,7 +625,7 @@ crashes, damage and explosions.
 - **Armour** turns on the spot. The second seat aims and fires the turret, which never runs out but needs loading.
   R moves the driver to the gun, and Space takes the wheel back.
   Rifle bullets hardly scratch the hull, while grenades, mortars and shells do real damage. The crew inside can't be hit until it blows up.
-- Of the built-in maps only the debug map has armour, and it comes in no wave. Place it in the map editor, with an enemy crew if you like.
+- No built-in map has armour, and it comes in no wave. Place it in the map editor or on the debug map, with an enemy crew if you like.
 - AI squad mates on follow get in with a player and get out with them. They never drive.
 - Vehicles placed for an enemy crew only have one in co-op. The crew stops and gets out when alerted, then drives
   on. In armour the driver and gunner stay in and fight. Once a vehicle is empty, players can take it.

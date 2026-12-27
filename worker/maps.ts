@@ -4,7 +4,7 @@ import { levelProblems } from "../shared/level-edit";
 import type { GameMap } from "../shared/map";
 import { buildMap, mapProblems } from "../shared/map-build";
 import { countEnemies, isLevelEdit, type LevelEdit, LIMITS, type MapFile, parseSaved, type SavedFile } from "../shared/map-file";
-import { BUILT_IN, isBuiltIn, isSavedId } from "../shared/maps";
+import { BUILT_IN, isBuiltIn, isSavedId, SANDBOX_ID, sandboxMap } from "../shared/maps";
 import type { LevelRef, MapInfo, SavedMap } from "../shared/protocol";
 import { type Account, accountOf } from "./accounts";
 import { addressOf, fail, hash, json, newKey, sameText } from "./http";
@@ -19,6 +19,7 @@ const keyFor = (id: string) => `maps/${id}.json`;
 
 /** A built-in or saved map, or null when there is none by that id. */
 async function loadMap(env: Env, id: string): Promise<SavedFile | null> {
+  if (id === SANDBOX_ID) return sandboxMap();
   if (isBuiltIn(id)) return BUILT_IN[id]();
   if (!isSavedId(id)) return null;
   const stored = await env.MAPS.get(keyFor(id));

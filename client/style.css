@@ -265,6 +265,7 @@ body:has(#gear:not([hidden])) #signs { visibility: hidden; }
 body:has(#plan:not([hidden])) :is(#orders, #weapon, #tags, #signs, #targets, #go-code, #prompt, #banner, #reticle) { visibility: hidden; }
 
 /* Lies under the HUD, which lets clicks through except on the squad cards. */
+#menu.sandbox .fighting, #menu:not(.sandbox) .only-sandbox, #menu.sandbox #sides, #menu.sandbox .box > .multi { display: none; }
 #command { position: fixed; inset: 0; cursor: crosshair; touch-action: none; user-select: none; }
 #command-box { position: absolute; border: 1px solid var(--order); background: rgb(116 224 164 / 0.12); pointer-events: none; }
 #command-side { position: absolute; right: 16px; bottom: 16px; width: 250px; padding: 12px 14px; cursor: auto; background: var(--panel); border: 1px solid rgb(111 151 173 / 0.45); font-size: 13px; }
@@ -272,6 +273,17 @@ body:has(#plan:not([hidden])) :is(#orders, #weapon, #tags, #signs, #targets, #go
 #command-side dl { margin: 0 0 10px; }
 #command-side dt { color: var(--glow); }
 #command-side dd { margin: 0 0 4px; }
+#sandbox { position: absolute; left: 16px; top: 64px; bottom: 190px; width: 250px; padding: 0 14px 12px; overflow-y: auto; cursor: auto; background: var(--panel); border: 1px solid rgb(111 151 173 / 0.45); font-size: 13px; }
+#sandbox[hidden] { display: none; }
+#command:has(#sandbox:not([hidden])) [data-key="KeyO"] { display: none; }
+#sandbox h2 { margin: 0 0 4px; font-size: 17px; font-weight: 600; }
+#sandbox header { position: sticky; top: 0; padding: 12px 0 8px; background: #161a1b; }
+#sandbox p { margin: 0 0 8px; min-height: 2.6em; }
+#sandbox summary { padding: 6px 0 4px; color: var(--glow); cursor: pointer; }
+#sandbox label { display: block; margin: 0 0 6px; }
+#sandbox .row, #sandbox .things { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+#sandbox button { padding: 4px 8px; text-align: left; }
+#sandbox button[aria-pressed="true"] { color: var(--warn); border-color: var(--warn); }
 #command-tools { display: grid; gap: 4px; }
 #command-tools button { padding: 4px 8px; text-align: left; }
 #command-tools kbd { display: inline-block; min-width: 44px; font: inherit; color: var(--warn); }

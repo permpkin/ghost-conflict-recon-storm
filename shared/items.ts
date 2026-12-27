@@ -164,7 +164,7 @@ const DOOR = 2;
 const WINDOW = 1.4;
 const SILL = 1.15;
 const HEAD = 2.1;
-const STOREY = 3.2;
+export const STOREY = 3.2;
 const SIDES = ["s", "e", "n", "w"] as const;
 const PANE = 0.03;
 type Put = (offset: number, length: number, from: number, to: number, glass?: boolean) => void;

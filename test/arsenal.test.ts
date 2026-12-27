@@ -93,8 +93,7 @@ describe("supply crates", () => {
     const map = buildMap(BUILT_IN[id]());
     expect(map.crates.length).toBeGreaterThanOrEqual(3);
     for (const c of map.crates) {
-      // The debug map also has one of each by the start, to try them in peace.
-      if (id !== "debug") expect(map.zones.some((z) => distance2d(z, c) < z.radius + 4), JSON.stringify(c)).toBe(true);
+      expect(map.zones.some((z) => distance2d(z, c) < z.radius + 4), JSON.stringify(c)).toBe(true);
       const touching = map.boxes.filter((b) => b.kind !== "supply" && Math.abs(b.x - c.x) < b.hx + 1.2 && Math.abs(b.z - c.z) < b.hz + 1.2);
       expect(touching, JSON.stringify(c)).toEqual([]);
     }

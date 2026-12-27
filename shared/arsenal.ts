@@ -126,6 +126,21 @@ export class Arsenal {
     this.man(s, gun);
   }
 
+  /** Put a gun on the map with nobody at it. */
+  add(kind: KitKind, { x, y, z, yaw }: Omit<Emplacement, "kind">): void {
+    const { hp, rounds } = KITS[kind];
+    this.guns.push({ kind, x, y, z, yaw, id: this.nextId++, hp, rounds, aim: { yaw, pitch: 0 }, gunner: null, team: 0, cooldown: 0, crate: -1 });
+  }
+
+  /** Take a gun off the map. Returns false when there is none by that id. */
+  remove(id: number): boolean {
+    const gun = this.guns.find((g) => g.id === id);
+    if (!gun) return false;
+    if (gun.gunner !== null) this.leave(this.soldiers[gun.gunner]);
+    this.guns = this.guns.filter((g) => g !== gun);
+    return true;
+  }
+
   private man(s: Soldier, gun: Placed): void {
     if (gun.gunner !== null) this.leave(this.soldiers[gun.gunner]);
     gun.gunner = s.id;

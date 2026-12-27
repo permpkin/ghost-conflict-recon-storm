@@ -2,7 +2,7 @@ import { AI_INTERVAL, AiDirector } from "../shared/ai";
 import { type Outfits, packOutfits, type Role, SQUAD_ROLES } from "../shared/loadout";
 import type { Conditions } from "../shared/conditions";
 import type { MapFile } from "../shared/map-file";
-import type { Vec3 } from "../shared/math";
+import { angleDelta, type Vec3 } from "../shared/math";
 import type { Waypoint } from "../shared/nav";
 import { keepsWheel } from "../shared/orders";
 import {
@@ -30,6 +30,7 @@ import {
   type Team,
   type Visit,
 } from "../shared/protocol";
+import type { PropChange, Removable, Spawnable } from "../shared/sandbox";
 import type { Scenery } from "../shared/scenery";
 import type { Difficulty } from "../shared/difficulty";
 import { type Input, TICK_RATE } from "../shared/soldier";
@@ -69,6 +70,8 @@ export interface NetHandlers extends FeedHandlers {
   welcome(): void;
   result(match: MatchSummary): void;
   notice(text: string): void;
+  /** Something was put on the debug map or taken off it. */
+  props(changes: readonly PropChange[]): void;
   closed(reason: string): void;
   /** A mission that is worth another look is over. */
   recorded(recording: Recording): void;
@@ -81,6 +84,8 @@ export class Connection extends MatchFeed {
   difficulty: Difficulty = "normal";
   /** Players may command a squad from above. */
   commanders = true;
+  /** The debug map, where we command from above and put everything on the map ourselves. */
+  sandbox = false;
   /** Strangers can find this match in the public list. */
   open = false;
   /** Lets friends without an account join a public match. */
@@ -177,7 +182,8 @@ export class Connection extends MatchFeed {
     const messages: ServerMessage[] = (this.waiting = []);
     this.scenery = await this.on.map(given);
     if (!this.scenery) return;
-    this.recorder.begin(given);
+    // Replays know nothing of what is put on the map later.
+    if (!this.sandbox) this.recorder.begin(given);
     this.ai = new AiDirector(this.scenery.map, Math.random, this.difficulty);
     this.scenery.listen((area) => this.ai?.mapChanged(area));
     this.waiting = null;
@@ -203,6 +209,7 @@ export class Connection extends MatchFeed {
         this.roles = m.roles;
         this.difficulty = m.difficulty;
         this.commanders = m.commanders;
+        this.sandbox = m.sandbox;
         this.open = m.open;
         this.invite = m.invite;
         this.on.welcome();
@@ -217,6 +224,9 @@ export class Connection extends MatchFeed {
         break;
       case "notice":
         this.on.notice(m.text);
+        break;
+      case "props":
+        this.on.props(m.changes);
         break;
       case "roster":
         this.take(m);
@@ -315,6 +325,19 @@ export class Connection extends MatchFeed {
   /** What we look at as a commander. */
   lookAt(at: { x: number; z: number }): void {
     this.send({ t: "look", x: round(at.x, 1), z: round(at.z, 1) });
+  }
+
+  /** Put something on the debug map. */
+  spawn(what: Spawnable, at: { x: number; z: number }, yaw: number): void {
+    this.send({ t: "spawn", what, x: round(at.x, 2), z: round(at.z, 2), yaw: round(angleDelta(0, yaw), 3) });
+  }
+
+  unspawn(kind: Removable, id: number): void {
+    this.send({ t: "unspawn", kind, id });
+  }
+
+  clearMap(): void {
+    this.send({ t: "clear" });
   }
 
   chooseOutfits(outfits: Outfits): void {

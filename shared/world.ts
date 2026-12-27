@@ -6,7 +6,7 @@ import { Chores } from "./chores";
 import { Vigil } from "./vigil";
 import { type Difficulty, GrenadeIssue, HARDNESS } from "./difficulty";
 import { Dive } from "./dive";
-import { Fleet } from "./fleet";
+import { Fleet, type Vehicle, VehicleStatus } from "./fleet";
 import { type Grenade, GRENADE_BLAST, stepGrenade, throwGrenade } from "./grenade";
 import { canReachBody, Hauls, hidingSpot, isTuckedAway } from "./haul";
 import { Grip, HAUL_SPEED, Holds, HOLD, isBehind, type Pair } from "./hold";
@@ -29,11 +29,13 @@ import {
 } from "./map";
 import { clamp, distance2d, headingTo, pointAlong, turnToward, type Vec3 } from "./math";
 import { jobRow, walkTicks } from "./jobs";
-import type { Gun } from "./kits";
+import { type Gun, spotProblem } from "./kits";
 import { fullLoad, gunIn, type Outfit, type Outfits, type Role, SQUAD_ROLES, STANDARD } from "./loadout";
 import type { Point } from "./nav";
+import { footprint, isFoliage, usualItem } from "./items";
 import { afterOrder, type Command, endOf, followOrder } from "./orders";
 import {
+  MOST_COMMANDED,
   ALONE,
   type AiInput,
   type ArmsState,
@@ -71,6 +73,7 @@ import {
   type WaveRow,
   type WaveTraits,
 } from "./protocol";
+import { covers, type PropChange, Props, type Removable, SANDBOX, type Spawnable } from "./sandbox";
 import { type Break, Scenery } from "./scenery";
 import { Sightings } from "./sight";
 import { isSilenced, SILENCER, silencedReach } from "./silencer";
@@ -109,7 +112,7 @@ import { solidsAround } from "./solids";
 import { isDark } from "./sun";
 import { type Party, TARGET, Targets } from "./targets";
 import { type Temper, temperOf } from "./temper";
-import { dutyOf, type Pose, seatPoint, toWorld, type VehicleState } from "./vehicle";
+import { dutyOf, outline, type Pose, seatPoint, toWorld, VEHICLES, type VehicleState } from "./vehicle";
 import { type Entries, findEntries, mostAlive, WAVE_VEHICLES, WaveDirector, waveStart } from "./waves";
 
 const BLEED_OUT_TICKS = 60 * TICK_RATE;
@@ -156,6 +159,9 @@ const GARRISON_SHARE = 0.5;
 const MOST_ENEMIES = 64;
 /** Those who come with a squad that joins later appear at least this far from players. */
 const REINFORCE_RANGE = 35;
+/** Why nothing more goes on the debug map. */
+const IN_THE_WAY = "Something is in the way";
+const FULL = "The map can't take any more. Clear it to go on";
 /** Squads after the first start this far apart, beside and behind it. */
 const SQUAD_AREA = { x: 9, z: 4 };
 /** How far from their place in the start area someone may be put when it is blocked. */
@@ -290,6 +296,9 @@ export class World {
   private readonly entries: Entries | null;
   /** Soldiers who arrived or changed since clients last heard. */
   private readonly recruits = new Set<number>();
+  /** What was put on the debug map, and what about it clients haven't heard yet. */
+  private readonly props: Props;
+  private propChanges: PropChange[] = [];
   /** Squads on each side this round. Both sides of a versus match have the same number. */
   private squads = 0;
   /** Where each side started this round. */
@@ -346,10 +355,13 @@ export class World {
     readonly roles: readonly Role[] = SQUAD_ROLES,
     /** Squads in single player, all of them the player's. */
     private readonly fielded = 1,
+    /** The debug map: the only player commands from above and puts everything there while it runs. No round ever ends. */
+    readonly sandbox = false,
   ) {
     // Damage belongs to this match, so never share the list of solids.
     this.map = { ...map };
     this.scenery = new Scenery(this.map);
+    this.props = new Props(this.map, this.scenery);
     this.sightings = new Sightings(this.map, (id) => this.isHiding(this.soldiers[id]));
     this.entries = mode === "waves" ? findEntries(this.map) : null;
     this.startRound();
@@ -388,7 +400,7 @@ export class World {
       next: null,
       tally,
       soldier: null,
-      commands: false,
+      commands: this.sandbox,
       look: null,
       outfits,
       home: this.roomySquad(team),
@@ -403,7 +415,7 @@ export class World {
     });
     if (leads) this.chooseSquad(id, null);
     const p = this.players.get(id)!;
-    if (p.soldier === null) this.assignFreeSoldier(p);
+    if (p.soldier === null && !p.commands) this.assignFreeSoldier(p);
     this.dress(p);
     this.assignHosts();
     this.playersChanged = true;
@@ -591,6 +603,7 @@ export class World {
     const p = this.players.get(id);
     if (!p) return false;
     if (p.commands === on) return true;
+    if (this.sandbox) return false;
     if (on) {
       const squads = this.ledBy(p, true);
       const standing = this.soldiers.some((s) => s.team === p.team && s.squad !== undefined && squads.includes(s.squad) && s.life !== Life.Dead);
@@ -720,7 +733,7 @@ export class World {
   switchSoldier(playerId: number, soldierId: number): boolean {
     const p = this.players.get(playerId);
     const s = this.soldiers[soldierId];
-    if (!p || !s || s.team !== p.team || s.controller !== NOBODY || s.life !== Life.Active) return false;
+    if (!p || !s || this.sandbox || s.team !== p.team || s.controller !== NOBODY || s.life !== Life.Active) return false;
     if (p.soldier !== null) this.leaveBehind(this.soldiers[p.soldier], p, s);
     this.release(p);
     s.controller = p.id;
@@ -1228,7 +1241,7 @@ export class World {
     // Sides swap ends every round, because maps aren't symmetrical.
     const end = (team: Team) => this.map.spawns[(team + this.matchRound - 1) % 2];
     this.starts = [this.entries ? waveStart(this.map) : end(0), end(1)];
-    for (let i = 0; i < this.squads; i++) this.addSquad(0, i);
+    if (!this.sandbox) for (let i = 0; i < this.squads; i++) this.addSquad(0, i);
     if (this.mode === "versus") for (let i = 0; i < this.squads; i++) this.addSquad(1, i);
     else {
       this.issue = new GrenadeIssue(HARDNESS[this.difficulty], this.random);
@@ -1383,6 +1396,171 @@ export class World {
       s.route = route;
       s.body.grenades = this.issue.next();
     }
+  }
+
+  // -- Sandbox ---------------------------------------------------------------
+
+  /** Put something on the debug map. Returns what is in the way, or null once it is there. */
+  spawn(by: number, what: Spawnable, { x, z, yaw }: { x: number; z: number; yaw: number }): string | null {
+    const p = this.players.get(by);
+    if (!this.sandbox || !p) return "Only the debug map allows that";
+    const edge = this.map.size / 2 - MARK_MARGIN;
+    const at = { x: round(clamp(x, -edge, edge), 2), z: round(clamp(z, -edge, edge), 2), yaw };
+    switch (what.as) {
+      case "foe":
+        return this.spawnFoes(1) ?? this.post(this.addSoldier(1, what.role, "Hostile", this.roomAt(at)), what.radio);
+      case "mate":
+        return this.spawnMate(p, what.role, at);
+      case "vehicle": {
+        const { kind, crew } = what;
+        if (this.fleet.vehicles.filter((v) => v.status !== VehicleStatus.Gone).length >= SANDBOX.vehicles) return `${SANDBOX.vehicles} vehicles is the most at once`;
+        if (this.fleet.vehicles.length >= SANDBOX.cars) return FULL;
+        const { x: wide, z: long } = VEHICLES[kind].hull.half;
+        if (!this.isFree(at, wide, long)) return IN_THE_WAY;
+        const full = this.spawnFoes(crew);
+        if (full) return full;
+        const { id } = this.fleet.add(kind, at, crew > 0 ? 1 : 0);
+        for (let i = 0; i < crew; i++) {
+          const s = this.addSoldier(1, "assault", "Hostile", at);
+          s.crew = id;
+          this.fleet.man(s);
+          this.post(s, i === 0);
+        }
+        return null;
+      }
+      case "gun": {
+        if (this.arsenal.guns.length >= SANDBOX.guns) return `${SANDBOX.guns} guns is the most at once`;
+        const spot = { ...at, y: standingHeight(this.map, at.x, at.z, terrainHeight(this.map, at.x, at.z)) };
+        const problem = spotProblem(this.map, spot, { ...spot, kind: what.kind }, this.arsenal.guns, this.fleet.vehicles.map((v) => ({ pose: v.state, kind: v.kind })));
+        if (problem) return problem;
+        this.arsenal.add(what.kind, spot);
+        return null;
+      }
+      case "prop": {
+        const item = usualItem(what.kind, at.x, at.z, what.turn);
+        if (this.props.all.size >= SANDBOX.props) return `${SANDBOX.props} props is the most at once`;
+        if (this.scenery.pieces.length >= SANDBOX.pieces) return FULL;
+        if (!isFoliage(item.kind)) {
+          const { w, d } = footprint(item);
+          const near = (v: Vehicle) => outline(v.state, v.kind, item.x, item.z).gap < Math.hypot(w, d) / 2;
+          if (this.props.collides(item) || this.fleet.vehicles.some(near) || this.arsenal.guns.some((g) => covers(item, g, 0.5))) return IN_THE_WAY;
+          if (this.soldiers.some((s) => !s.gone && covers(item, s.body, 0.5))) return "Someone is standing there";
+        }
+        this.props.add(item);
+        this.propChanges.push({ add: item });
+        return null;
+      }
+    }
+  }
+
+  /** Take something off the debug map again. */
+  unspawn(kind: Removable, id: number): void {
+    if (!this.sandbox) return;
+    if (kind === "prop") {
+      if (this.props.remove(id)) this.propChanges.push({ remove: id });
+    } else if (kind === "gun") {
+      this.arsenal.remove(id);
+    } else if (kind === "soldier") {
+      if (this.soldiers[id] && !this.soldiers[id].gone) this.takeAway(this.soldiers[id]);
+    } else {
+      const v = this.fleet.vehicles[id];
+      if (!v || v.status === VehicleStatus.Gone) return;
+      for (const s of this.soldiers) {
+        if (v.seats.includes(s.id)) this.fleet.eject(s);
+        if (s.crew !== id) continue;
+        s.crew = undefined;
+        this.recruits.add(s.id);
+      }
+      this.fleet.retire(v);
+    }
+  }
+
+  /** Empty the debug map and start again. */
+  clearSandbox(): void {
+    if (!this.sandbox) return;
+    this.props.clear();
+    this.propChanges = ["clear"];
+    this.squads = 0;
+    this.startRound();
+  }
+
+  takePropChanges(): PropChange[] {
+    const changes = this.propChanges;
+    this.propChanges = [];
+    return changes;
+  }
+
+  /** What keeps this many more enemies from being added, or null. */
+  private spawnFoes(count: number): string | null {
+    if (count === 0) return null;
+    if (this.soldiers.length + count > SANDBOX.soldiers) return FULL;
+    const alive = this.soldiers.filter((s) => s.team === 1 && s.life !== Life.Dead).length;
+    return alive + count > SANDBOX.foes ? `${SANDBOX.foes} enemies is the most at once` : null;
+  }
+
+  /** Have a new enemy guard the spot they stand on. */
+  private post(s: Soldier, radio: boolean): null {
+    const { x, z } = s.body;
+    s.temper = temperOf(s.id, this.random());
+    s.zone = { x, z, radius: GUARD_RADIUS };
+    s.radio = radio;
+    s.body.grenades = this.issue.next();
+    this.recruits.add(s.id);
+    return null;
+  }
+
+  /** A new soldier joins the first squad with room. The dead make way. */
+  private spawnMate(p: Player, role: Role, at: Spawn): string | null {
+    if (this.soldiers.length >= SANDBOX.soldiers) return FULL;
+    const members = (squad: number) => this.soldiers.filter((s) => s.team === p.team && s.squad === squad);
+    const squad = Array.from({ length: MOST_COMMANDED }, (_, i) => i).find((i) => members(i).filter((s) => s.life !== Life.Dead).length < SQUAD_SIZE);
+    if (squad === undefined) return `${MOST_COMMANDED * SQUAD_SIZE} squad mates is the most at once`;
+    const fallen = members(squad).filter((s) => s.life === Life.Dead);
+    if (members(squad).length >= SQUAD_SIZE) this.takeAway(fallen[0]);
+    const taken = members(squad).map((s) => s.name);
+    const name = SQUAD_NAMES[p.team].map((n) => n + (squad === 0 ? "" : ` ${squad + 1}`)).find((n) => !taken.includes(n))!;
+    const s = this.addSoldier(p.team, role, name, this.roomAt(at));
+    s.squad = squad;
+    this.squads = Math.max(this.squads, squad + 1);
+    this.recruits.add(s.id);
+    this.dress(p);
+    this.playersChanged = true;
+    return null;
+  }
+
+  private takeAway(s: Soldier): void {
+    this.fleet.eject(s);
+    this.arsenal.leave(s);
+    this.holds.drop(s.id);
+    this.awareness.drop(s.id);
+    s.life = Life.Dead;
+    s.gone = true;
+    s.squad = undefined;
+    this.recruits.add(s.id);
+  }
+
+  /** The place itself when someone can stand there, or else one close by. */
+  private roomAt(at: Spawn): Spawn {
+    const free = ({ x, z }: Point) => this.isOpen(x, z) && !this.soldiers.some((s) => !s.gone && distance2d(s.body, { x, z }) < 0.7);
+    if (free(at)) return at;
+    for (let i = 0; i < 30; i++) {
+      const spot = this.openSpot(at, 3);
+      if (free(spot)) return { ...spot, yaw: at.yaw };
+    }
+    return at;
+  }
+
+  /** Whether a vehicle this wide and long to each side of its middle has room here. */
+  private isFree({ x, z, yaw }: Spawn, wide: number, long: number): boolean {
+    const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
+    for (let a = -wide; a <= wide + 0.01; a += wide / 2) {
+      for (let b = -long; b <= long + 0.01; b += long / 4) {
+        const at = { x: x + a * cos + b * sin, z: z - a * sin + b * cos };
+        if (!this.isOpen(at.x, at.z) || this.soldiers.some((s) => !s.gone && distance2d(s.body, at) < 0.7)) return false;
+        if (this.fleet.vehicles.some((v) => outline(v.state, v.kind, at.x, at.z).gap < 0.4) || this.arsenal.guns.some((g) => distance2d(g, at) < 0.9)) return false;
+      }
+    }
+    return true;
   }
 
   // -- Waves -----------------------------------------------------------------
@@ -2082,7 +2260,8 @@ export class World {
     const at = (tick: number) => this.history[clamp(Math.round(tick) - this.history[0].tick, 0, this.history.length - 1)];
     const feeds = this.players.get(shooter)?.feeds;
     if (!feeds) return at(wanted);
-    const vehicles = now.vehicles.map((_, id) => at(wanted - feeds.vehicles.lagOf(id, wanted)).vehicles[id]);
+    // Whatever was only just put on the map is where it is now.
+    const vehicles = now.vehicles.map((v, id) => at(wanted - feeds.vehicles.lagOf(id, wanted)).vehicles[id] ?? v);
     const targets = new Map<number, Target>();
     for (const { id } of this.soldiers) {
       // Riders are drawn where their vehicle is.
@@ -2095,6 +2274,7 @@ export class World {
   }
 
   private checkRoundEnd(): void {
+    if (this.sandbox) return;
     const standing = (t: Team) => this.soldiers.filter((s) => s.team === t && s.life === Life.Active).length;
     const [a, b] = [standing(0), standing(1)];
     // Waves go on until the squad falls.
@@ -2153,6 +2333,8 @@ export class World {
   /** Where a player's view is from: their soldier, what they look at as a commander, or the teammate they watch without either. */
   viewpoint(playerId: number): Viewpoint {
     const p = this.players.get(playerId);
+    // There may be nobody at all. The view goes anywhere, and the browser runs the AI of whoever is there.
+    if (p && this.sandbox) return { ...(p.look ?? { x: 0, z: 0 }), yaw: 0, team: p.team, aiming: false, hosting: true };
     const mates = this.soldiers.filter((s) => s.team === p?.team && (!p?.commands || this.inSquad(p, s)) && s.life !== Life.Dead);
     const s = p && p.soldier !== null ? this.soldiers[p.soldier] : (mates[0] ?? this.soldiers[0]);
     const { x, z, yaw, buttons } = s.body;

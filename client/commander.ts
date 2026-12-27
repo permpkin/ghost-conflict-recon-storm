@@ -8,6 +8,7 @@ import type { GroundPaths } from "./ground-paths";
 import { hasArrived, RING_FROM_ABOVE, type SquadOrders } from "./orders";
 import type { SoldierState } from "./soldier-view";
 import { markPaint, SpotRing } from "./spot-ring";
+import type { Sandbox } from "./sandbox";
 import { bySquad, underKey } from "./squads";
 
 const ENEMY = "#ff4a35";
@@ -48,6 +49,8 @@ interface Links {
   silencers(): void;
   /** Go back to the ground, as this soldier if there is one. */
   leave(as: number | null): void;
+  /** The menu that puts things on the debug map. */
+  sandbox(): Sandbox;
   /** Something else has the keyboard. */
   busy(): boolean;
 }
@@ -60,7 +63,7 @@ interface Action {
   run(): void;
 }
 
-interface Sight {
+export interface Sight {
   from: Vec3;
   dir: Vec3;
 }
@@ -120,8 +123,9 @@ export class Commander {
     private readonly camera: THREE.PerspectiveCamera,
     private readonly links: Links,
   ) {
-    for (const { shown, label, run } of this.actions) {
+    for (const { key, shown, label, run } of this.actions) {
       const b = makeButton("", run);
+      b.dataset.key = key;
       b.append(make("kbd", "", shown), label);
       // Keys go to the view, not to the last button.
       b.addEventListener("pointerdown", (e) => e.preventDefault());
@@ -159,6 +163,7 @@ export class Commander {
   opened(map: GameMap, scene: THREE.Scene): void {
     this.close();
     [this.map, this.scene] = [map, scene];
+    Object.assign(this.focus, { x: 0, y: 0, z: 0 });
     this.rings.clear();
   }
 
@@ -213,6 +218,7 @@ export class Commander {
   }
 
   private leave(): void {
+    if (this.links.sandbox().open) return;
     const [one, ...others] = this.chosen();
     this.links.leave(one !== undefined && others.length === 0 && this.states[one]?.life === Life.Active ? one : null);
   }
@@ -300,9 +306,10 @@ export class Commander {
   private press(e: PointerEvent): void {
     if (this.drag || this.paused || e.target !== this.root) return;
     e.preventDefault();
+    if (e.button === 2 && this.links.sandbox().cancel()) return;
     this.pointer = e;
     this.root.setPointerCapture(e.pointerId);
-    this.drag = { button: e.button, at: e, moved: false, spot: e.button === 2 ? this.ground(this.sight(e)) : null };
+    this.drag = { button: e.button, at: e, moved: false, spot: e.button === 2 || this.links.sandbox().armed ? this.ground(this.sight(e)) : null };
   }
 
   private move(e: PointerEvent): void {
@@ -314,7 +321,7 @@ export class Commander {
     if (drag.button === 1 && pointer) {
       const [from, to] = [this.ground(this.sight(pointer)), this.ground(this.sight(e))];
       if (from && to) this.slide(from.x - to.x, from.z - to.z);
-    } else if (drag.button === 0) {
+    } else if (drag.button === 0 && !this.links.sandbox().armed) {
       const [x, y] = [Math.min(drag.at.clientX, e.clientX), Math.min(drag.at.clientY, e.clientY)];
       this.box.hidden = false;
       this.box.style.cssText = `left:${x}px;top:${y}px;width:${Math.abs(e.clientX - drag.at.clientX)}px;height:${Math.abs(e.clientY - drag.at.clientY)}px`;
@@ -325,7 +332,10 @@ export class Commander {
     const { drag } = this;
     if (!drag || e.button !== drag.button) return;
     this.drop();
-    if (drag.button === 0) {
+    const sandbox = this.links.sandbox();
+    if (drag.button === 0 && sandbox.armed) {
+      sandbox.click(this.sight(drag.at), drag.spot, drag.moved ? this.ground(this.sight(e)) : null, this.yaw);
+    } else if (drag.button === 0) {
       if (drag.moved) this.pickInside(drag.at, e);
       else {
         const mate = this.mateAt(e);
@@ -441,6 +451,7 @@ export class Commander {
   get prompt(): string {
     if (this.paused) return "";
     if (performance.now() < this.notice.until) return this.notice.text;
+    if (this.links.sandbox().open && (this.links.sandbox().armed || this.mates().length === 0)) return "";
     if (this.mates().length === 0) return "Nobody is left to command. O to take a soldier in another squad";
     if (!this.pointer || this.drag || this.chosen().length === 0) return "";
     const station = this.links.orders().stationAt(this.sight(this.pointer));
@@ -452,11 +463,16 @@ export class Commander {
   private readonly key = (e: KeyboardEvent): void => {
     if (e.ctrlKey || e.metaKey || e.altKey || this.links.busy()) return;
     if (e.code === "Escape") {
+      if (!this.paused && this.links.sandbox().cancel()) return;
       this.paused = !this.paused;
       this.letGo();
       return;
     }
     if (this.paused) return;
+    if (this.links.sandbox().key(e.code)) {
+      e.preventDefault();
+      return;
+    }
     const slot = /^Digit([1-4])$/.exec(e.code);
     const action = this.actions.find((a) => a.key === e.code);
     if (HELD.has(e.code)) this.keys.add(e.code);
@@ -499,6 +515,8 @@ export class Commander {
     this.states = states;
     const { focus, camera } = this;
     for (const id of this.picked) if (!this.mates().includes(id)) this.picked.delete(id);
+    // On the debug map the view stays where it is when the first soldiers arrive.
+    if (this.links.sandbox().open) this.arriving = false;
     if (this.arriving && this.centre()) {
       this.arriving = false;
       this.pickAll();
@@ -529,6 +547,10 @@ export class Commander {
     for (const id of this.chosen()) this.circle(`mate${id}`, this.states[id], this.links.color(id), this.states[id]?.yaw ?? null);
     for (const id of spotted) this.circle(`foe${id}`, this.states[id], ENEMY, this.states[id]?.yaw ?? null);
     const { drag, pointer } = this;
+    const sight = drag?.button === 0 ? this.sight(drag.at) : this.pointing;
+    const over = sight && this.links.sandbox().armed ? this.ground(sight) : null;
+    const facing = drag?.button === 0 && drag.moved && pointer ? this.ground(this.sight(pointer)) : null;
+    this.links.sandbox().update(sight, over, facing, this.yaw, this.camera.position);
     if (drag?.button === 2 && drag.moved && drag.spot && pointer) {
       const toward = this.ground(this.sight(pointer));
       if (toward && distance2d(toward, drag.spot) > 0.3) {

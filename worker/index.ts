@@ -1,8 +1,8 @@
 import { difficultyOf } from "../shared/difficulty";
 import { isLevelId } from "../shared/level";
-import { BUILT_IN_IDS, isBuiltIn, isSavedId } from "../shared/maps";
+import { BUILT_IN_IDS, isBuiltIn, isSavedId, SANDBOX_ID } from "../shared/maps";
 import { packOutfits, parseOutfits } from "../shared/loadout";
-import { cleanName, isRoomCode, matchSize, MODES, type Mode, squadCount, squadRoles, VISITS, type Visit } from "../shared/protocol";
+import { ALONE, cleanName, isRoomCode, matchSize, MODES, type Mode, squadCount, squadRoles, VISITS, type Visit } from "../shared/protocol";
 import { conditionsIn } from "../shared/conditions";
 import { windChoice } from "../shared/wind";
 import { accountOf, handleAuth, handleMe, handleSignOut } from "./accounts";
@@ -28,15 +28,21 @@ export interface Env extends SignInSettings {
   TEST_ACCOUNTS?: string;
 }
 
+function sandboxed(asked: URLSearchParams): URLSearchParams {
+  const kept = [...asked].filter(([key]) => ["name", "difficulty", "outfits", "wind", "windway", "time", "weather"].includes(key));
+  return new URLSearchParams([...kept, ["mode", "coop"], ["size", String(ALONE)]]);
+}
+
 async function joinMatch(request: Request, env: Env, url: URL, room: string): Promise<Response> {
   if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
     return new Response("Expected a WebSocket upgrade", { status: 426 });
   }
   if (!isRoomCode(room)) return new Response("Bad room code", { status: 400 });
   const map = url.searchParams.get("map") || BUILT_IN_IDS[0];
-  if (!isBuiltIn(map) && !isSavedId(map) && !isLevelId(map)) return new Response("Bad map", { status: 400 });
+  if (map !== SANDBOX_ID && !isBuiltIn(map) && !isSavedId(map) && !isLevelId(map)) return new Response("Bad map", { status: 400 });
 
-  const asked = url.searchParams;
+  // The debug map is for one player in one mode, whatever else the link says.
+  const asked = map === SANDBOX_ID ? sandboxed(url.searchParams) : url.searchParams;
   const visit = VISITS.find((v) => v === asked.get("visit")) ?? ("private" satisfies Visit);
   const team = asked.get("team");
   const mode = MODES.find((m) => m === asked.get("mode")) ?? ("coop" satisfies Mode);

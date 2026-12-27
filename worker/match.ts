@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { difficultyOf } from "../shared/difficulty";
 import { parseOutfits } from "../shared/loadout";
 import type { MapFile } from "../shared/map-file";
+import { SANDBOX_ID } from "../shared/maps";
 import { concerns } from "../shared/interest";
 import {
   type LevelRef,
@@ -128,7 +129,7 @@ export class Match extends DurableObject<Env> {
     const mode = (params.get("mode") ?? "coop") as Mode;
     const size = matchSize(mode, params.get("size"));
     const roles = squadRoles(size, params.get("roles"));
-    this.world = new World(mode, Math.random, { ...map, wind }, this.open, size, difficultyOf(params.get("difficulty")), params.get("commanders") !== "off", roles, squadCount(size, params.get("squads")));
+    this.world = new World(mode, Math.random, { ...map, wind }, this.open, size, difficultyOf(params.get("difficulty")), params.get("commanders") !== "off", roles, squadCount(size, params.get("squads")), params.get("map") === SANDBOX_ID);
     this.invite = newKey(12);
     this.accounts.clear();
     this.removed.clear();
@@ -170,6 +171,7 @@ export class Match extends DurableObject<Env> {
       roles: world.roles,
       difficulty: world.difficulty,
       commanders: world.commanders,
+      sandbox: world.sandbox,
       open: this.open,
       invite: this.invite,
       tick: world.tick,
@@ -252,6 +254,17 @@ export class Match extends DurableObject<Env> {
       case "outfits":
         if (!this.world.chooseOutfits(c.id, m.outfits)) this.send(ws, { t: "notice", text: `Soldiers who are already fighting change ${LATER[this.world.mode]}` });
         break;
+      case "spawn": {
+        const problem = this.world.spawn(c.id, m.what, m);
+        if (problem) this.send(ws, { t: "notice", text: problem });
+        break;
+      }
+      case "unspawn":
+        this.world.unspawn(m.kind, m.id);
+        break;
+      case "clear":
+        this.world.clearSandbox();
+        break;
       case "remove":
         if (this.world.voteRemove(c.id, m.id)) this.remove(m.id);
         break;
@@ -315,6 +328,8 @@ export class Match extends DurableObject<Env> {
     while (this.owed >= 1) {
       this.owed--;
       world.step();
+      const props = world.takePropChanges();
+      if (props.length > 0) this.broadcast({ t: "props", changes: props });
       if (world.round !== this.sentRound) {
         this.sentRound = world.round;
         for (const c of this.connections.values()) c.told.clear();

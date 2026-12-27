@@ -172,7 +172,7 @@ export class Vigil {
       const { x, y, z } = by.body;
       this.jobs.set(by.id, { kind: "call", stage: 0, x, y, z, other: null, until: this.tick + ticks(VIGIL.call) });
       const silent = this.soldiers.find((s) =>
-        s.zone && s.temper && s.life === Life.Dead && !this.known.has(s.id) && !this.missed.has(s.id)
+        s.zone && s.temper && s.life === Life.Dead && !s.gone && !this.known.has(s.id) && !this.missed.has(s.id)
         && this.tick - this.fellAt.get(s.id)! > ticks(VIGIL.silent) && distance2d(s.zone, by.body) < ALERT.radioRange);
       if (!silent) continue;
       this.missed.add(silent.id);

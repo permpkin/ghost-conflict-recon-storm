@@ -105,7 +105,7 @@ export class Lights {
   private readonly glows: THREE.Sprite[] = [];
   private readonly glowing = new THREE.SpriteMaterial({ map: glowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   private readonly dark: boolean;
-  private readonly lamps: Source[];
+  private lamps: Source[] = [];
   private lit: Source[] = [];
   private check = 0;
 
@@ -117,13 +117,19 @@ export class Lights {
     this.dark = isDark(map);
     const shape = new THREE.ConeGeometry(1, 1, 24, 1, true).translate(0, -0.5, 0).rotateX(Math.PI / 2);
     this.slots = Array.from({ length: Number(graphics.lights) }, (_, i) => new Slot(scene, shape, i === 0 && graphics.lightShadows === "on"));
-    this.lamps = (this.dark ? map.lamps : []).map((l, i) => {
+    this.lampsChanged();
+  }
+
+  /** Lamps were put on the map or taken off it. */
+  lampsChanged(): void {
+    this.lamps = (this.dark ? this.map.lamps : []).map((l, i) => {
       const at = new THREE.Vector3(l.x, l.y, l.z);
       const { angle, reach } = LAMPS[l.kind];
       const toward = new THREE.Vector3().copy(beamOf(l));
       const street = l.kind === "street";
       return { key: `lamp${i}`, at, toward, angle, reach, color: street ? WARM : COLD, power: street ? 22 : 60, clear: 0.9, rank: 0, glows: [at], glow: street ? 1.5 : 2.2 };
     });
+    this.check = 0;
   }
 
   update(dt: number, camera: THREE.Camera, states: readonly SoldierState[], views: readonly SoldierView[], cars: readonly CarState[], mine: number | null, aim: Aim): void {

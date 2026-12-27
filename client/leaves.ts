@@ -56,6 +56,8 @@ interface Plant {
   shed: Shed;
   /** The tree, whose crown is gone once it is cut. */
   tree?: Piece;
+  /** The bush or grass it is otherwise. */
+  low?: Foliage;
 }
 
 interface Bit {
@@ -91,7 +93,8 @@ export function crossing(middle: Vec3, reach: Vec3, from: Vec3, to: Vec3): [numb
 
 /** Leaves, blades and small branches that bullets knock loose. Visual only, so every browser drops its own. */
 export class Leaves {
-  private readonly plants: Plant[];
+  private plants: Plant[] = [];
+  private readonly sheds: Record<Foliage["kind"], Shed>;
   private readonly kinds: Record<"leaf" | "twig", { mesh: THREE.InstancedMesh; bits: Bit[] }>;
   private readonly matrix = new THREE.Matrix4();
   private readonly scale = new THREE.Vector3();
@@ -100,7 +103,23 @@ export class Leaves {
 
   constructor(scene: THREE.Scene, scenery: Scenery) {
     const map = (this.map = scenery.map);
-    const trees = scenery.pieces.filter((p) => p.whole.kind === "trunk").map((tree): Plant => {
+    this.sheds = { grass: shedFrom("grass", map.biome), bush: shedFrom("bush", map.biome) };
+    this.grow(map.foliage, scenery.pieces);
+
+    const make = (geometry: THREE.BufferGeometry, most: number) => {
+      const mesh = new THREE.InstancedMesh(geometry, litFromAbove(), most);
+      mesh.setColorAt(0, new THREE.Color());
+      mesh.count = 0;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      return { mesh, bits: [] };
+    };
+    this.kinds = { leaf: make(leafShape(), MAX.leaf), twig: make(twigShape(), MAX.twig) };
+  }
+
+  /** Have bullets shake these too from now on. */
+  grow(foliage: readonly Foliage[], pieces: readonly Piece[]): void {
+    const trees = pieces.filter((p) => p.whole.kind === "trunk").map((tree): Plant => {
       const { x, y, z, hy, look } = tree.whole;
       const kind = (look ?? "palm") as TreeKind;
       const { up, wide, tall } = CROWN[kind];
@@ -112,23 +131,17 @@ export class Leaves {
         tree,
       };
     });
-    const sheds = { grass: shedFrom("grass", map.biome), bush: shedFrom("bush", map.biome) };
-    const low = map.foliage.map((f): Plant => ({
-      middle: { x: f.x, y: (f.y ?? terrainHeight(map, f.x, f.z)), z: f.z },
+    const low = foliage.map((f): Plant => ({
+      middle: { x: f.x, y: (f.y ?? terrainHeight(this.map, f.x, f.z)), z: f.z },
       reach: { x: f.rx, y: f.h * 1.1, z: f.rz },
-      shed: sheds[f.kind],
+      shed: this.sheds[f.kind],
+      low: f,
     }));
-    this.plants = [...low, ...trees];
+    this.plants.push(...low, ...trees);
+  }
 
-    const make = (geometry: THREE.BufferGeometry, most: number) => {
-      const mesh = new THREE.InstancedMesh(geometry, litFromAbove(), most);
-      mesh.setColorAt(0, new THREE.Color());
-      mesh.count = 0;
-      mesh.frustumCulled = false;
-      scene.add(mesh);
-      return { mesh, bits: [] };
-    };
-    this.kinds = { leaf: make(leafShape(), MAX.leaf), twig: make(twigShape(), MAX.twig) };
+  forget(foliage: readonly Foliage[], pieces: readonly Piece[]): void {
+    this.plants = this.plants.filter(({ low, tree }) => !(low && foliage.includes(low)) && !(tree && pieces.includes(tree)));
   }
 
   /**

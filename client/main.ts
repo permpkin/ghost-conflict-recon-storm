@@ -13,7 +13,7 @@ import { isLevelEdit, type MapFile } from "../shared/map-file";
 import { type GameMap, raycastWorld, terrainHeight } from "../shared/map";
 import { buildMap, isTooMuch, TOO_MUCH } from "../shared/map-build";
 import { daylight, isDark } from "../shared/sun";
-import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
+import { BUILT_IN, BUILT_IN_IDS, isBuiltIn, SANDBOX_ID } from "../shared/maps";
 import { type FireMode, gunIn, type GunId, type Outfit, SQUAD_ROLES, STANDARD } from "../shared/loadout";
 import { aimDirection, angleDelta, clamp, damp, lerp, pointAlong } from "../shared/math";
 import {
@@ -102,6 +102,8 @@ import { dressFor, landscape, loadOriginals } from "./originals";
 import { chooseLines, chosenLines, describe, drawnRatio, RESOLUTIONS } from "./resolution";
 import { buildScene, disposeScene, moveSun } from "./scene";
 import { NOT_IN_SCOPE, Scope } from "./scope";
+import { PropsView } from "./props-view";
+import { Sandbox } from "./sandbox";
 import { SceneryView } from "./scenery-view";
 import { type SoldierState, SoldierView } from "./soldier-view";
 import { Spotter } from "./spotter";
@@ -289,7 +291,7 @@ function resumePlay(): void {
 const spotter = new Spotter();
 const isFoe = (id: number): boolean => roster(id)?.team !== myTeam();
 /** An enemy the commander isn't shown, because nobody on the squad sees them. */
-const isUnseen = (id: number): boolean => commander.open && isFoe(id) && !spotter.has(id);
+const isUnseen = (id: number): boolean => commander.open && !net?.sandbox && isFoe(id) && !spotter.has(id);
 
 const commander = new Commander(camera, {
   orders: () => orders,
@@ -303,9 +305,13 @@ const commander = new Commander(camera, {
   markKey: (state) => targets.key(state),
   goCode: () => targets.go(),
   silencers: switchSilencers,
+  sandbox: () => sandbox,
   leave: (as) => (as === null ? net?.command(false) : net?.switchTo(as)),
   busy: () => planner.open || gear.open,
 });
+
+/** What goes on the debug map, picked from a menu. */
+const sandbox: Sandbox = new Sandbox({ net: () => net, map: () => map, props: () => props.all, states: () => states, cars: () => cars });
 
 /** The server decides who commands. Follow what it says. */
 function followCommand(): void {
@@ -313,10 +319,12 @@ function followCommand(): void {
   if (commands === commander.open) return;
   if (commands) {
     controls.suspend();
+    if (net?.sandbox) sandbox.show(scene);
     commander.show(controls.yaw);
     return;
   }
   commander.close();
+  sandbox.hide();
   if (!planner.open && !gear.open) resumePlay();
 }
 
@@ -362,12 +370,13 @@ interface Stage {
   debug: DebugMarkers;
   targets: TargetMarks;
   eyes: FirstPerson;
+  props: PropsView;
 }
 
 function openStage(map: GameMap, files?: LevelFiles): Stage {
   dressFor(map);
   sound.dress(landscape().theme);
-  const { scene, sun, zones, reshape } = buildScene(map, files);
+  const { scene, sun, zones, reshape, grow } = buildScene(map, files);
   const scenery = new Scenery(map);
   scenery.listen((area, change) => {
     if (typeof change !== "string") return;
@@ -399,6 +408,8 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
     paths.mapChanged(area);
     cover.mapChanged(area);
   });
+  const leaves = new Leaves(scene, scenery);
+  const lights = new Lights(scene, map, (scene.fog as THREE.Fog).far);
   return {
     map,
     scene,
@@ -408,8 +419,9 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
     sceneryView,
     effects,
     glass: new GlassShards(scene, (x, z, y) => terrainHeight(map, x, z, y)),
-    leaves: new Leaves(scene, scenery),
-    lights: new Lights(scene, map, (scene.fog as THREE.Fog).far),
+    leaves,
+    lights,
+    props: new PropsView(map, scenery, grow, leaves, lights),
     weather: new WeatherView(scene, map),
     holes,
     gore,
@@ -464,7 +476,7 @@ const query = new URLSearchParams(location.search);
 const linkedMap = query.get("map");
 const linkedConditions = conditionsIn(query);
 const firstMap = linkedMap !== null && isBuiltIn(linkedMap) ? linkedMap : BUILT_IN_IDS[0];
-let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, cargo, arsenal, predictor, driver, paths, cover, orders, signs, debug, targets, eyes } = openStage(
+let { map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, cargo, arsenal, predictor, driver, paths, cover, orders, signs, debug, targets, eyes, props } = openStage(
   windIn(buildMap(under(BUILT_IN[firstMap](), linkedConditions))),
 );
 
@@ -486,6 +498,7 @@ async function openLevel(id: string, { edit, stamp, wind, hour, weather }: Omit<
 
 function changeMap(next: GameMap, files?: LevelFiles): void {
   commander.close();
+  sandbox.hide();
   clearViews();
   orders.reset();
   paths.dispose();
@@ -495,7 +508,7 @@ function changeMap(next: GameMap, files?: LevelFiles): void {
   weather.dispose();
   disposeScene(scene);
   eyes.dispose();
-  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, cargo, arsenal, predictor, driver, paths, cover, orders, signs, debug, targets, eyes } = openStage(next, files));
+  ({ map, scene, sun, zones, scenery, sceneryView, effects, glass, leaves, lights, weather, holes, gore, foley, grenades, cargo, arsenal, predictor, driver, paths, cover, orders, signs, debug, targets, eyes, props } = openStage(next, files));
   planner.opened(map);
   commander.opened(map, scene);
   vantage = findVantage(map);
@@ -544,7 +557,7 @@ function followPost(post: ReturnType<typeof currentPost>): void {
 function onRoster(soldiers: RosterEntry[]): void {
   clearViews();
   views = soldiers.map((r) => new SoldierView(r, map, sceneryView.physics, shown()?.mode === "versus"));
-  scene.add(...views.map((v) => v.group));
+  for (const v of views) scene.add(v.group);
   foley.reset();
   spotter.reset();
   predictor.reconcile(null);
@@ -997,7 +1010,9 @@ function frame(now: number): void {
   const foes = net.phase === "playing" ? net.roster.filter((r) => r.team !== myTeam()).map((r) => r.id) : [];
   const fromAbove = commander.open || planner.open;
   if (fromAbove) spotter.update(dt, map, mySquad().map((r) => r.id), foes, states, net.puffs());
-  if (commander.open) for (const id of foes) if (states[id]?.life === Life.Active && !spotter.has(id)) states[id] = { ...states[id], hidden: true };
+  /** Enemies to point out from above. On the debug map that is everyone. */
+  const spotted = net.sandbox ? foes.filter((id) => states[id]?.life === Life.Active) : spotter.spotted;
+  if (commander.open) for (const id of foes) if (states[id]?.life === Life.Active && isUnseen(id)) states[id] = { ...states[id], hidden: true };
   placePrisoners(own);
   drawCars(dt);
   const ride = own && currentRide(mine ?? undefined);
@@ -1071,12 +1086,12 @@ function frame(now: number): void {
   if (own && mine !== null && cover.run) paths.draw("me", own, [cover.run.spot], { color: cover.run.cover ? COVER_COLOR : mateColor(mine), route: cover.run.path });
   debug.update(dt, camera.position, watchedEnemies(alive ? meter.you : null));
   paths.end();
-  if (commander.open) commander.mark(spotter.spotted);
-  if (planner.open) planner.update(states, cars.map((c) => (spotter.misses(c, isFoe) ? undefined : c)), spotter.spotted, targets.list);
+  if (commander.open) commander.mark(spotted);
+  if (planner.open) planner.update(states, cars.map((c) => (!net?.sandbox && spotter.misses(c, isFoe) ? undefined : c)), spotted, targets.list);
   targets.update(camera, states);
   signs.update(dt, camera, debugIsOn() && net?.phase === "playing" ? net.alerts : null, states, net?.latest?.j ?? [], new Set(targets.list.map((t) => t.id)), net?.latest?.w);
   hideFarAway();
-  if (commander.open) cars.forEach((c, i) => carViews[i] && (carViews[i].group.visible &&= !spotter.misses(c, isFoe)));
+  if (commander.open && !net.sandbox) cars.forEach((c, i) => carViews[i] && (carViews[i].group.visible &&= !spotter.misses(c, isFoe)));
   if (!scoped || gear.open) scope.hide();
   if (gear.open) return gear.draw(renderer, dt);
   renderer.clippingPlanes = commander.cuts;
@@ -1256,7 +1271,7 @@ function updateHud(own: Body | null, thrown: GrenadeRow[], scoped: boolean): voi
   const heard = own ? net.heard.map(([turn, d]) => heardSpot(own, turn, d)) : [];
   hud.drawThreat(own && { ...own, yaw: controls.yaw }, [...foes, ...heard]);
   hud.setAlarm(net.latest?.alarm ?? null);
-  hud.setStatus(waveLine() ?? `Enemies left: ${enemies}${enemyMood()}`, scoreLine(), net.size === ALONE ? "" : `Room ${net.room}, ${net.players.length} online`);
+  hud.setStatus(waveLine() ?? sandboxLine(enemies) ?? `Enemies left: ${enemies}${enemyMood()}`, scoreLine(), net.size === ALONE ? "" : `Room ${net.room}, ${net.players.length} online`);
   hud.setBanner(phase !== "playing" ? roundBanner(team) : own || commander.open ? waveBanner() : "");
   hud.setDeath(phase === "playing" && isDown() ? deathNotes() : null);
   hud.offerReplay(replayOffered());
@@ -1317,6 +1332,10 @@ function updateMeter(dt: number, own: Body | null, ride: { driving: boolean; spe
 function heardSpot(own: Body, turn: number, d: number) {
   const a = (turn * Math.PI) / 4;
   return { x: own.x - Math.sin(a) * d, z: own.z - Math.cos(a) * d, life: Life.Active };
+}
+
+function sandboxLine(enemies: number): string | null {
+  return net?.sandbox ? `Debug map. Enemies: ${enemies}${enemyMood()}` : null;
 }
 
 function waveLine(): string | null {
@@ -1581,6 +1600,7 @@ function showMenu(message: string): void {
   sound.hush();
   planner.close(false);
   commander.close();
+  sandbox.hide();
   seeFrom(0);
   gear.close();
   menu.hidden = false;
@@ -1637,6 +1657,7 @@ function join(choice: Omit<JoinOptions, "name" | "team" | "invite" | "outfits"> 
         show();
         return scenery;
       },
+      props: (changes) => props.apply(changes),
       roster: onRoster,
       recruits: onRecruits,
       own: onOwn,
@@ -1738,6 +1759,9 @@ function chosen(): Omit<JoinOptions, "room" | "name" | "invite" | "outfits"> {
   const team = data.get("team");
   const mode = MODES.find((m) => m === data.get("mode")) ?? "coop";
   const both = { mode, difficulty: difficultyOf(difficultyField.value), map: mapField.value, conditions: chosenConditions(), wind: chosenWind() };
+  if (both.map === SANDBOX_ID) {
+    return { ...both, mode: "coop", size: ALONE, roles: SQUAD_ROLES, squads: 1, visit: "private", ownSquad: true, command: true, commanders: true, team: null };
+  }
   if (menuPanel.screen === "solo") {
     const command = data.get("place") === "command";
     const squads = command ? Number(data.get("squads")) : 1;
@@ -1847,17 +1871,22 @@ reportButton.addEventListener("click", () => {
   );
 });
 mapField.addEventListener("change", showReport);
+/** The debug map has one way to play it, so the choices about that go. */
+const followMap = () => menu.classList.toggle("sandbox", mapField.value === SANDBOX_ID);
+mapField.addEventListener("change", followMap);
 menuPanel.loadAccount().then(showReport, (error: unknown) => console.error("Couldn't load the account", error));
 
 document.getElementById("level-editor")!.hidden = !AT_HOME;
 fillMapMenu(mapField, linkedMap).then((maps) => {
   savedMaps = maps;
   showReport();
+  followMap();
   if (!shown() && mapField.value !== firstMap) void previewMap();
 }, (error: unknown) => {
   console.error("Couldn't list saved maps", error);
   notice.textContent = "Saved maps couldn't be loaded. The built-in maps still work.";
 });
+followMap();
 const mapNote = document.querySelector<HTMLElement>("#menu-map")!;
 mapNote.textContent = mapField.selectedOptions[0]?.text ?? "";
 /** Counts the pictures asked for, so that a slow one never replaces a newer one. */

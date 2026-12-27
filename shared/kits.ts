@@ -127,8 +127,9 @@ export function setupSpot(
   return { ...spot, problem: spotProblem(map, b, spot, others, vehicles) };
 }
 
-function spotProblem(
-  map: GameMap, b: Body, spot: Emplacement, others: readonly Vec3[], vehicles: readonly { pose: Pose; kind: VehicleKind }[],
+/** What keeps a gun from being set up here by someone whose feet are at the height of `b`, or null. */
+export function spotProblem(
+  map: GameMap, b: { y: number }, spot: Emplacement, others: readonly Vec3[], vehicles: readonly { pose: Pose; kind: VehicleKind }[],
 ): string | null {
   const kit = KITS[spot.kind];
   if (Math.abs(spot.y - b.y) > 0.5) return "The ground is too steep here";

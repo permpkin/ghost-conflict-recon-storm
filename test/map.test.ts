@@ -1,18 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { STANDARD } from "../shared/loadout";
 import { ITEM_KINDS, isBuilding, ITEMS, type MapItem, usualItem } from "../shared/items";
-import { SITE_USES, terrainHeight, waterDepth } from "../shared/map";
+import { terrainHeight, waterDepth } from "../shared/map";
 import { buildMap, mapProblems } from "../shared/map-build";
 import { type MapFile, MAX_ITEMS, parseMapFile, WHITE } from "../shared/map-file";
 import { dab, reframe, reframeLevels } from "../client/editor/brush";
 import { BUILT_IN, BUILT_IN_IDS } from "../shared/maps";
 import { sketch } from "../shared/maps/sketch";
-import { distance2d, seededRandom } from "../shared/math";
-import { ALERT } from "../shared/awareness";
-import { KIT_KINDS } from "../shared/kits";
-import { STEALTH } from "../shared/stealth";
-import { splitMix, SURFACES } from "../shared/surface";
-import { VEHICLE_KINDS } from "../shared/vehicle";
+import { seededRandom } from "../shared/math";
 import { AiDirector } from "../shared/ai";
 import { Scenery } from "../shared/scenery";
 import { createBody, type Input, Stance, stepBody } from "../shared/soldier";
@@ -67,27 +62,6 @@ describe("built-in maps", () => {
       }
       expect(hits, mode).toBeGreaterThanOrEqual(5);
     }
-  });
-});
-
-describe("the debug map", () => {
-  const file = BUILT_IN.debug();
-  it("has one of everything that can be placed", () => {
-    expect(new Set(file.items.map((i) => i.kind))).toEqual(new Set(ITEM_KINDS));
-    expect(new Set(file.items.flatMap((i) => i.kit ?? []))).toEqual(new Set(KIT_KINDS));
-    expect(new Set(file.vehicles.map((v) => v.kind))).toEqual(new Set(VEHICLE_KINDS));
-    expect(new Set(file.sites.map((s) => s.use))).toEqual(new Set(SITE_USES));
-    const map = buildMap(file);
-    const painted = new Set(Array.from(map.ground!, (v) => splitMix(v).over));
-    expect(painted.size - 1).toBe(SURFACES.length);
-  });
-
-  it("keeps every enemy out of earshot of its stations", () => {
-    const enemies = [...file.zones, ...file.guards, ...file.vehicles.filter((v) => v.crew), ...file.routes.flatMap((r) => r.points)];
-    const near = (o: { x: number; z: number }) => Math.min(...enemies.map((e) => distance2d(e, o) - ("radius" in e ? e.radius : 0)));
-    for (const drum of file.items.filter((i) => i.kind === "barrel" && i.z > 0)) expect(near(drum), JSON.stringify(drum)).toBeGreaterThan(STEALTH.explosion);
-    // From behind the sandbags of the shooting range.
-    expect(near({ x: 0, z: 97 })).toBeGreaterThan(ALERT.hearing);
   });
 });
 

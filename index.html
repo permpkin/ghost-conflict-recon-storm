@@ -11,6 +11,18 @@
     <canvas id="view"></canvas>
     <div id="command" hidden>
       <div id="command-box" hidden></div>
+      <aside id="sandbox" aria-label="Put things on the map" hidden>
+        <header>
+          <h2>Put on the map</h2>
+          <p id="sandbox-hint" role="status"></p>
+          <div class="row"><button type="button" id="sandbox-remove">Remove (X)</button><button type="button" id="sandbox-clear">Clear all</button></div>
+        </header>
+        <details open><summary>Enemies</summary><label><input type="checkbox" id="sandbox-radio" /> With a radio</label><div class="things" id="sandbox-foes"></div></details>
+        <details open><summary>Your squads</summary><div class="things" id="sandbox-mates"></div></details>
+        <details><summary>Vehicles</summary><label><input type="checkbox" id="sandbox-crew" checked /> With two enemies aboard</label><div class="things" id="sandbox-vehicles"></div></details>
+        <details><summary>Guns</summary><div class="things" id="sandbox-guns"></div></details>
+        <details open><summary>Props</summary><div class="things" id="sandbox-props"></div></details>
+      </aside>
       <aside id="command-side" aria-label="Commander">
         <h2>Commander</h2>
         <dl>
@@ -146,7 +158,8 @@
         </div>
         <div class="box">
           <h3>Mission</h3>
-          <fieldset>
+          <p class="only-sandbox">An empty map that you command from above. A menu puts enemies, squad mates, vehicles and props on it. The mission never ends.</p>
+          <fieldset class="fighting">
             <legend>Mode</legend>
             <label class="pick"><input type="radio" name="mode" value="coop" checked /><span><b class="multi">Co-op</b><b class="solo">Mission</b><small>Clear the map of enemies</small></span></label>
             <label class="pick"><input type="radio" name="mode" value="waves" /><span>Waves<small>Hold out as long as you can</small></span></label>
@@ -166,7 +179,7 @@
           <label class="multi">Players, with AI in every free place <select id="size"></select></label>
           <label class="pick multi"><input type="checkbox" id="commanders" checked /><span>Commanders, one per squad</span></label>
         </div>
-        <div class="box">
+        <div class="box fighting">
           <h3>Squad</h3>
           <fieldset class="solo">
             <legend>Your place</legend>

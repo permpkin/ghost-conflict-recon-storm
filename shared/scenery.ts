@@ -58,6 +58,8 @@ export interface Piece {
   readonly footed: boolean;
   /** Solid boxes covering the cells that remain. */
   boxes: Box[];
+  /** Taken off the map for good, not broken. */
+  removed: boolean;
 }
 
 /** Cells of one piece that broke together. */
@@ -76,8 +78,8 @@ export interface Break {
 /** [piece, broken cells as hex, last push x, last push z] */
 export type SceneryRow = [number, string, number, number];
 
-/** What changed: one break, the shape of the ground, or everything at once. */
-export type SceneryChange = Break | "ground" | "reload";
+/** What changed: one break, objects put on the map or taken off it, the shape of the ground, or everything at once. */
+export type SceneryChange = Break | { added: readonly Piece[] } | { removed: readonly Piece[] } | "ground" | "reload";
 export type SceneryListener = (area: Area, change: SceneryChange) => void;
 
 interface Link {
@@ -104,19 +106,69 @@ export class Scenery {
 
   constructor(readonly map: GameMap) {
     this.ground = new Ground(map);
-    this.pieces = map.boxes.map((box, id) => {
-      const whole = { ...box, piece: id };
-      const [nx, ny, nz] = gridOf(box);
-      const grounded = onGround(map, box);
-      const footed = grounded && !map.level && !RESTING.has(box.kind);
-      return { id, whole, nx, ny, nz, broken: new Uint8Array(nx * ny * nz), grounded, footed, boxes: [] };
-    });
+    this.pieces = map.boxes.map((box, id) => this.pieceFrom(box, id));
     this.health = this.pieces.map((p) => new Float32Array(p.broken.length));
     this.pushes = this.pieces.map(() => ({ x: 0, y: 0, z: 0 }));
     this.links = this.pieces.map(() => new Map());
     this.groups = this.pieces.map((p) => p.id);
-    this.linkPieces();
+    this.linkPieces(this.pieces);
     this.reset();
+  }
+
+  private pieceFrom(box: Box, id: number): Piece {
+    const { map } = this;
+    const [nx, ny, nz] = gridOf(box);
+    const grounded = onGround(map, box);
+    const footed = grounded && !map.level && !RESTING.has(box.kind);
+    return { id, whole: { ...box, piece: id }, nx, ny, nz, broken: new Uint8Array(nx * ny * nz), grounded, footed, boxes: [], removed: false };
+  }
+
+  // -- Putting things on the map and taking them off ---------------------------
+
+  /** Put one more object on the map, made of these solids. They only hold each other up. */
+  add(boxes: readonly Box[]): readonly Piece[] {
+    const added = boxes.map((box, i) => this.pieceFrom(box, this.pieces.length + i));
+    if (added.length === 0) return added;
+    for (const p of added) {
+      this.pieces.push(p);
+      this.health.push(new Float32Array(p.broken.length).fill(MATERIALS[p.whole.kind]?.hp ?? Infinity));
+      this.pushes.push({ x: 0, y: 0, z: 0 });
+      this.links.push(new Map());
+      this.groups.push(p.id);
+      p.boxes = remainingBoxes(p);
+    }
+    this.linkPieces(added);
+    this.rebuild();
+    this.tell(added, { added });
+    return added;
+  }
+
+  /** Take objects off the map without breaking them. */
+  remove(pieces: readonly Piece[]): void {
+    if (pieces.length === 0) return;
+    for (const p of pieces) {
+      p.removed = true;
+      p.broken.fill(1);
+      p.boxes = [];
+    }
+    this.rebuild();
+    this.tell(pieces, { removed: pieces });
+  }
+
+  /** Give the numbers of removed objects free again, once nothing else is left. */
+  forgetRemoved(): void {
+    if (!this.pieces.every((p) => p.removed)) return;
+    for (const list of [this.pieces, this.health, this.pushes, this.links, this.groups]) list.length = 0;
+  }
+
+  private tell(pieces: readonly Piece[], change: SceneryChange): void {
+    const area = {
+      minX: Math.min(...pieces.map(({ whole: b }) => b.x - b.hx)),
+      maxX: Math.max(...pieces.map(({ whole: b }) => b.x + b.hx)),
+      minZ: Math.min(...pieces.map(({ whole: b }) => b.z - b.hz)),
+      maxZ: Math.max(...pieces.map(({ whole: b }) => b.z + b.hz)),
+    };
+    for (const fn of this.listeners) fn(area, change);
   }
 
   /** Calls back after every change. Returns an unsubscribe function. */
@@ -244,7 +296,7 @@ export class Scenery {
   state(): SceneryRow[] {
     const rows: SceneryRow[] = [];
     for (const p of this.pieces) {
-      if (!p.broken.includes(1)) continue;
+      if (p.removed || !p.broken.includes(1)) continue;
       let mask = "";
       for (let i = 0; i < p.broken.length; i += 4) {
         const bit = (k: number) => (p.broken[i + k] ? 1 << k : 0);
@@ -260,14 +312,14 @@ export class Scenery {
   load(rows: readonly SceneryRow[], ground: readonly GroundRow[]): void {
     this.ground.load(ground);
     for (const p of this.pieces) {
-      p.broken.fill(0);
+      p.broken.fill(p.removed ? 1 : 0);
       p.boxes = remainingBoxes(p);
       this.health[p.id].fill(MATERIALS[p.whole.kind]?.hp ?? Infinity);
       this.pushes[p.id] = { x: 0, y: 0, z: 0 };
     }
     for (const [id, mask, x, z] of rows) {
       const p = this.pieces[id];
-      if (!p) continue;
+      if (!p || p.removed) continue;
       for (let i = 0; i < p.broken.length; i++) p.broken[i] = (parseInt(mask[i >> 2] ?? "0", 16) >> (i & 3)) & 1;
       p.boxes = remainingBoxes(p);
       this.pushes[id] = { x, y: 0, z };
@@ -312,8 +364,7 @@ export class Scenery {
     p.boxes = remainingBoxes(p);
     this.pushes[p.id] = b.push;
     this.rebuild();
-    const { x, z, hx, hz } = p.whole;
-    for (const fn of this.listeners) fn({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz }, b);
+    this.tell([p], b);
   }
 
   private rebuild(): void {
@@ -390,8 +441,8 @@ export class Scenery {
     return out;
   }
 
-  private linkPieces(): void {
-    const structural = this.pieces.filter((p) => STRUCTURAL.has(p.whole.kind));
+  private linkPieces(pieces: readonly Piece[]): void {
+    const structural = pieces.filter((p) => STRUCTURAL.has(p.whole.kind));
     for (const [n, a] of structural.entries()) {
       for (const b of structural.slice(n + 1)) {
         if (!joined(a.whole, b.whole)) continue;

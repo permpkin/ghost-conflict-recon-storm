@@ -126,6 +126,8 @@ export class Board {
       this.title.textContent = `${over ? "Final score: " : ""}${TEAM_NAMES[0]} ${score[0]}, ${TEAM_NAMES[1]} ${score[1]}`;
     } else if (net.mode === "waves") {
       this.title.textContent = over ? `You reached wave ${score[0]}` : score[0] === 0 ? "Get ready for the first wave" : `Wave ${score[0]}`;
+    } else if (net.sandbox) {
+      this.title.textContent = "Debug map";
     } else {
       this.title.textContent = over ? (phase === "won0" ? "Mission complete" : "Mission failed") : net.size === ALONE ? "Mission" : "Co-op mission";
     }
@@ -137,7 +139,8 @@ export class Board {
       const you = players.findIndex((p) => p.id === net.you);
       this.table.replaceChildren(tallies(players, net.mode, you, free ? (i) => this.playerActions(net, players[i]) : undefined));
     }
-    this.command.hidden = !net.commanders;
+    this.command.hidden = !net.commanders || net.sandbox;
+    this.table.hidden = net.sandbox;
     this.command.textContent = net.commanded === null ? "Command my squad from above (O)" : "Fight as a soldier (O)";
     this.side.hidden = net.mode !== "versus" || !me;
     if (!me) return;

@@ -149,6 +149,13 @@ export class Fleet {
     };
   }
 
+  /** Put one more on the map while the round runs. */
+  add(kind: VehicleKind, at: Spawn, team: Team): Vehicle {
+    const v = this.build(this.vehicles.length, kind, at, team);
+    this.vehicles.push(v);
+    return v;
+  }
+
   /** Bring an enemy vehicle in, using a place that is gone. */
   deploy(id: number, kind: VehicleKind, at: Spawn): void {
     this.vehicles[id] = { ...this.build(id, kind, at, 1), brought: true };

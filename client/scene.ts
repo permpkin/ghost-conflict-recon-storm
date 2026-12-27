@@ -25,6 +25,8 @@ export function buildScene(map: GameMap, files?: LevelFiles): {
   zones: Zones;
   /** Redraw the ground in an area where its height changed. */
   reshape: (area: Area) => void;
+  /** Add bushes and tall grass. Returns what takes them away again. */
+  grow: (list: readonly Foliage[]) => () => void;
 } {
   const air = airOf(map);
   setGroundWeather(climateOf(map), paintedLight(map));
@@ -32,7 +34,8 @@ export function buildScene(map: GameMap, files?: LevelFiles): {
   scene.background = air.haze;
   scene.fog = new THREE.Fog(air.haze, air.near, air.far);
   const zones = new Zones(scene, map.size, air.far, Boolean(files));
-  const reshape = files ? () => {} : landscape(map, zones);
+  const coverings = new Set<Covering>();
+  const reshape = files ? () => {} : landscape(map, zones, coverings);
   // The sky of a converted level is a picture of one hour in one weather.
   const original = files !== undefined && files.sky.length > 0 && map.hour === files.level.info.hour && !map.weather;
   if (files) showLevel(original ? files : { ...files, sky: [] }, scene, zones);
@@ -51,13 +54,26 @@ export function buildScene(map: GameMap, files?: LevelFiles): {
   c.right = c.top = 32;
   c.far = 140;
   scene.add(sun, sun.target);
-  return { scene, sun, zones, reshape };
+  let coats: FoliageCoats | null = null;
+  const grow = (list: readonly Foliage[]) => {
+    const grown = foliage(map, zones, list, (coats ??= foliageCoats(map)));
+    for (const c of grown) coverings.add(c);
+    return () => {
+      for (const c of grown) {
+        coverings.delete(c);
+        c.mesh.removeFromParent();
+        c.mesh.geometry.dispose();
+      }
+    };
+  };
+  if (!files) grow(map.foliage);
+  return { scene, sun, zones, reshape, grow };
 }
 
 /** Adds the ground and what grows and lies on it. Returns a function that redraws an area where the height changed. */
-function landscape(map: GameMap, zones: Zones): (area: Area) => void {
+function landscape(map: GameMap, zones: Zones, coverings: Set<Covering>): (area: Area) => void {
   const reshapeGround = terrain(map, zones);
-  const coverings = [...roads(map, zones), ...plants(map, zones), ...foliage(map, zones)];
+  for (const c of [...roads(map, zones), ...plants(map, zones)]) coverings.add(c);
   treeLine(map, zones);
   return (area) => {
     reshapeGround(area);
@@ -478,11 +494,21 @@ function plants(map: GameMap, zones: Zones): Covering[] {
 /** Cards per square metre. */
 const DENSITY = { grass: 1.5, bush: 2.6 } as const;
 
+type FoliageCoats = Record<Foliage["kind"], THREE.Material>;
+function foliageCoats(map: GameMap): FoliageCoats {
+  const material = {
+    grass: seeThrough(plantMaterial(originalCard("tallGrass"), () => tallGrassTexture(map.biome), GRASS[map.biome][0])),
+    bush: seeThrough(plantMaterial(originalCard("bush"), () => leafTexture("oak"), LEAF[map.biome], BUSH[map.biome])),
+  };
+  for (const m of Object.values(material)) weathering(m, 0.55);
+  return material;
+}
+
 /** The bushes and tall grass that people hide in. */
-function foliage(map: GameMap, zones: Zones): Covering[] {
+function foliage(map: GameMap, zones: Zones, list: readonly Foliage[], material: FoliageCoats): Covering[] {
   const random = seededRandom(31);
   const plots = new Map<string, Patch & { kind: Foliage["kind"]; zone: number }>();
-  for (const f of map.foliage) {
+  for (const f of list) {
     const zone = zones.indexAt(f.x, f.z);
     const key = `${f.kind},${zone}`;
     const plot = plots.get(key) ?? { kind: f.kind, zone, cards: [], roots: [] };
@@ -508,11 +534,6 @@ function foliage(map: GameMap, zones: Zones): Covering[] {
       plot.roots.push([x, z]);
     }
   }
-  const material = {
-    grass: seeThrough(plantMaterial(originalCard("tallGrass"), () => tallGrassTexture(map.biome), GRASS[map.biome][0])),
-    bush: seeThrough(plantMaterial(originalCard("bush"), () => leafTexture("oak"), LEAF[map.biome], BUSH[map.biome])),
-  };
-  for (const m of Object.values(material)) weathering(m, 0.55);
   return [...plots.values()].filter((p) => p.cards.length > 0).map((p) => growIn(zones, p.zone, p, material[p.kind], map));
 }
 

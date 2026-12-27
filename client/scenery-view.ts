@@ -136,12 +136,16 @@ export class SceneryView {
     this.physics = new Physics(scenery.map);
     this.debris = new Debris(scene, this.physics, { brick, fence, metal, sandbag, barrel, trunk, rock, flesh: new THREE.MeshLambertMaterial({ color: FLESH }) });
 
-    this.buildStatic();
-    for (const p of scenery.pieces) if (LOOSE.has(p.whole.kind)) this.addLoose(p);
+    this.build(scenery.pieces);
     this.refreshAll();
     scenery.listen((_area, change) => {
-      if (typeof change === "object") this.onBreak(change);
-      else this.physics.groundMoved();
+      if (typeof change === "object") {
+        if ("added" in change) {
+          this.build(change.added);
+          for (const p of change.added) this.refresh(p);
+        } else if ("removed" in change) this.forget(change.removed);
+        else this.onBreak(change);
+      } else this.physics.groundMoved();
       if (change === "reload") this.refreshAll();
     });
   }
@@ -153,11 +157,33 @@ export class SceneryView {
     return this.materials[kind as Drawn];
   }
 
-  private buildStatic(): void {
+  private build(pieces: readonly Piece[]): void {
+    this.buildStatic(pieces);
+    for (const p of pieces) if (LOOSE.has(p.whole.kind)) this.addLoose(p);
+  }
+
+  /** Stop drawing objects that were taken off the map. They came together, so nothing else is in their meshes. */
+  private forget(pieces: readonly Piece[]): void {
+    const meshes = new Set<THREE.Mesh>();
+    for (const p of pieces) {
+      this.refresh(p);
+      this.loose.get(p.id)?.root.removeFromParent();
+      this.loose.delete(p.id);
+      const slice = this.slices.get(p.id);
+      if (slice) meshes.add(slice.mesh);
+      this.slices.delete(p.id);
+    }
+    for (const mesh of meshes) {
+      dispose(mesh);
+      this.intact.delete(mesh);
+    }
+  }
+
+  private buildStatic(pieces: readonly Piece[]): void {
     type Part = { piece: Piece; geometry: THREE.BufferGeometry };
     const parts = new Map<string, { material: THREE.Material; zone: number; list: Part[] }>();
     const random = seededRandom(4);
-    for (const piece of this.scenery.pieces) {
+    for (const piece of pieces) {
       const { whole } = piece;
       if (LOOSE.has(whole.kind) || whole.kind === "supply") continue;
       const geometry = whole.kind === "rock" ? boulder(whole, random) : boxGeometry(piece.footed ? withFooting(whole) : whole, whole);
@@ -196,7 +222,7 @@ export class SceneryView {
     this.debris.clear();
     for (const p of this.scenery.pieces) {
       this.refresh(p);
-      if (p.whole.kind === "trunk" && p.broken.includes(1)) this.layLog(p);
+      if (p.whole.kind === "trunk" && !p.removed && p.broken.includes(1)) this.layLog(p);
     }
   }
 

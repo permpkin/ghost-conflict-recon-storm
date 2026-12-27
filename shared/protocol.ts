@@ -7,6 +7,7 @@ import type { Biome } from "./map";
 import type { LevelEdit, MapFile } from "./map-file";
 import type { Vec3 } from "./math";
 import type { GroundRow } from "./ground";
+import { parseSpawnable, type PropChange, REMOVABLE, type Removable, type Spawnable } from "./sandbox";
 import type { Break, SceneryRow } from "./scenery";
 import {
   ALL_BUTTONS,
@@ -405,13 +406,15 @@ export interface LevelRef {
 }
 
 export type ServerMessage =
-  | { t: "welcome"; you: number; room: string; mode: Mode; size: MatchSize; roles: readonly Role[]; difficulty: Difficulty; commanders: boolean; open: boolean; invite: string; tick: number; map: MapFile | LevelRef }
+  | { t: "welcome"; you: number; room: string; mode: Mode; size: MatchSize; roles: readonly Role[]; difficulty: Difficulty; commanders: boolean; sandbox: boolean; open: boolean; invite: string; tick: number; map: MapFile | LevelRef }
   /** Starts a round. The snapshot after it is complete. */
   | { t: "roster"; round: number; soldiers: RosterEntry[] }
   /** New people, who may take the places of some who are gone, or soldiers whose outfit changed. */
   | { t: "recruits"; soldiers: RosterEntry[] }
   /** All damage so far. Follows every roster. */
   | { t: "scenery"; rows: SceneryRow[]; ground: GroundRow[] }
+  /** What was put on the debug map or taken off it, in order. */
+  | { t: "props"; changes: PropChange[] }
   | { t: "players"; players: PlayerInfo[] }
   | { t: "result"; match: MatchSummary }
   | { t: "notice"; text: string }
@@ -459,6 +462,11 @@ export type ClientMessage =
   | { t: "look"; x: number; z: number }
   /** What the player picked for their squad, packed. */
   | { t: "outfits"; outfits: Outfits }
+  /** Put something on the debug map, facing this way. */
+  | { t: "spawn"; what: Spawnable; x: number; z: number; yaw: number }
+  | { t: "unspawn"; kind: Removable; id: number }
+  /** Take everything off the debug map. */
+  | { t: "clear" }
   /** Vote to remove a player. */
   | { t: "remove"; id: number }
   | { t: "report"; id: number };
@@ -629,6 +637,16 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       const outfits = parseOutfits(m.outfits);
       return outfits ? { t: "outfits", outfits } : null;
     }
+    case "spawn": {
+      const what = parseSpawnable(m.what);
+      return what && isPosition(m.x) && isPosition(m.z) && inRange(m.yaw, -7, 7) ? { t: "spawn", what, x: m.x, z: m.z, yaw: m.yaw } : null;
+    }
+    case "unspawn": {
+      const kind = REMOVABLE.find((k) => k === m.kind);
+      return kind && isId(m.id) ? { t: "unspawn", kind, id: m.id } : null;
+    }
+    case "clear":
+      return { t: "clear" };
     case "remove":
     case "report":
       return isId(m.id) ? { t: m.t, id: m.id } : null;

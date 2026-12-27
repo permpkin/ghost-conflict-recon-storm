@@ -1,5 +1,5 @@
 import type { SavedFile } from "../shared/map-file";
-import { BUILT_IN, BUILT_IN_IDS, isBuiltIn } from "../shared/maps";
+import { BUILT_IN, BUILT_IN_IDS, isBuiltIn, SANDBOX_ID, sandboxMap } from "../shared/maps";
 import type { MapInfo, SavedMap } from "../shared/protocol";
 import { ApiError, call } from "./api";
 import { listLevels } from "./local-files";
@@ -16,7 +16,7 @@ export async function listMaps(): Promise<MapInfo[]> {
 }
 
 export const fetchMap = async (id: string): Promise<SavedFile> =>
-  isBuiltIn(id) ? BUILT_IN[id]() : call<SavedFile>(`/maps/${id}`);
+  id === SANDBOX_ID ? sandboxMap() : isBuiltIn(id) ? BUILT_IN[id]() : call<SavedFile>(`/maps/${id}`);
 
 /** Save a new map, or a new version of `id`. */
 export async function saveMap(file: SavedFile, id: string | null): Promise<SavedMap> {
@@ -54,13 +54,14 @@ export async function fillMapMenu(select: HTMLSelectElement, chosen: string | nu
     return g;
   };
   const builtIn = group("Built in", BUILT_IN_IDS.map((id) => ({ id, name: BUILT_IN[id]().name })));
-  select.replaceChildren(builtIn);
+  const testing = group("Testing", [{ id: SANDBOX_ID, name: sandboxMap().name }]);
+  select.replaceChildren(builtIn, testing);
   if (chosen !== null) select.value = chosen;
   if (select.selectedIndex < 0) select.selectedIndex = 0;
   const [saved, levels] = await Promise.all([listMaps(), listLevels()]);
   const current = select.value;
   const games = [...Map.groupBy(levels, (l) => l.game ?? "Ghost Recon")].map(([game, list]) => group(game, list));
-  const groups = [...games, group("My maps", saved.filter((m) => m.mine)), group("Player maps", saved.filter((m) => !m.mine))];
+  const groups = [testing, ...games, group("My maps", saved.filter((m) => m.mine)), group("Player maps", saved.filter((m) => !m.mine))];
   select.replaceChildren(builtIn, ...groups.filter((g) => g.children.length > 0));
   select.value = chosen ?? current;
   // A linked map may be unlisted, or older than the ones listed.
