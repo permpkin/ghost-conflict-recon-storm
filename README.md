@@ -381,6 +381,7 @@ and `weather`, so everyone and every replay has the same. Weather brings at leas
   leg or head. Push, damage and lost limbs follow from the energy left at that distance, with no chance involved.
   Bullets slow down over a third of the real distance. Only those who can't be revived lose limbs
   or die from a single .50 cal to the chest.
+- **Headshots** kill anyone at once, with any gun, silenced or not. Squad members and players shot in the head can't be revived.
 - **Injured limbs:** a bullet in an arm or leg also puts that out of use for up to 30 seconds, longer for bigger rounds
   (`injure()` in `shared/impact.ts`). `ONE_ARM` and `LIMP` hold what it costs. The time only runs while on their feet.
   Being healed to full health ends it. `client/dangle.ts` swings the limb from the body, and it drips blood meanwhile.
@@ -549,7 +550,7 @@ server and the player's light and noise meter all use it.
 
 - **Silencers:** K, or "Silencers" in Squad gear, fits them to every gun a soldier carries, for you and the AI you lead,
   also in the middle of a match. `shared/silencer.ts` has the numbers. Enemies hear a silenced shot within 15 m for a pistol, 18 m
-  for a rifle and 30 m for a .50 cal, or where it lands. It shows no flash or tracer, does half the damage and never tears anything off. Mounted guns
+  for a rifle and 30 m for a .50 cal, or where it lands. It shows no flash or tracer, does half the damage except to the head, and never tears anything off. Mounted guns
   can't have one.
 
 ### Marking enemies

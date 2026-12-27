@@ -1,6 +1,6 @@
 import { PRIMARIES, type PrimaryId, SECONDARIES, STANDARD } from "../shared/loadout";
 import { Dive } from "../shared/dive";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AiDirector } from "../shared/ai";
 import { forceAt } from "../shared/ballistics";
 import { applyImpact, injure, injuries, stepImpact } from "../shared/impact";
@@ -195,7 +195,9 @@ describe("powerful hits", () => {
         w.step();
         const hit = w.takeEvents().find((e) => e.k === "hit" && e.id === foe.id);
         if (hit?.k !== "hit") continue;
-        expect(hit.zone).toBe(lower > 0.5 ? "legs" : "body");
+        // Aimed high, some shots stray into a shoulder.
+        if (lower < 0 && hit.zone !== "head") break;
+        expect(hit.zone).toBe(lower > 0.5 ? "legs" : lower < 0 ? "head" : "body");
         ends.push({ dmg: hit.dmg, force: hit.force, torn: hit.torn, life: foe.life, injured: w.rows()[foe.id][26] });
         break;
       }
@@ -218,6 +220,12 @@ describe("powerful hits", () => {
   it("kill with a .50 cal to the chest, but not those who can be revived", () => {
     for (const { life } of shoot("coop", "sniper", 100, 0)) expect(life).toBe(Life.Dead);
     for (const { life } of shoot("versus", "sniper", 100, 0)) expect(life).toBe(Life.Active);
+  });
+
+  it.each(["coop", "versus"] as const)("kill anyone shot in the head in %s, whatever the gun and with a silencer too", (mode) => {
+    for (const gun of ["smg", "rifle", "sniper"] as const) {
+      for (const silencer of ["on", "off"] as const) for (const { life } of shoot(mode, gun, 100, -0.45, silencer)) expect(life).toBe(Life.Dead);
+    }
   });
 
   it("do half as much through a silencer, without killing outright or tearing anything off", () => {
@@ -855,11 +863,12 @@ describe("AI", () => {
     Object.assign(me.body, { x: 0, y: 0, z: 25 });
     Object.assign(bot.body, { x: 1.6, y: 0, z: -1.5, yaw: Math.PI });
     const ai = new AiDirector(open, seededRandom(4));
+    vi.spyOn(w as unknown as { checkRoundEnd(): void }, "checkRoundEnd").mockReturnValue();
     let leaned = 0;
     let ducked = 0;
     for (let i = 0; i < 900; i++) {
       // Not even a hit to the head ends this.
-      me.hp = 1000;
+      Object.assign(me, { hp: 1000, life: Life.Active });
       if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1)));
       w.step();
       const fired = w.takeEvents().some((e) => e.k === "shot" && e.id === bot.id);

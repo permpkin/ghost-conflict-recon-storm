@@ -123,8 +123,8 @@ describe("kill on command", () => {
       expect(body.buttons & Button.Aim).toBeTruthy();
     });
     w.giveGoCode(1);
-    // Silenced, so one bullet isn't enough.
-    run(4);
+    // Silenced, and still one shot to the head is enough.
+    run(2.5);
     expect(enemies.map((e) => e.life)).toEqual([Life.Dead, Life.Dead, Life.Dead]);
     expect(w.targetRows(1)).toEqual([]);
   });

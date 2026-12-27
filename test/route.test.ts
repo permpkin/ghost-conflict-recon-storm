@@ -185,8 +185,8 @@ describe("enemy crews", () => {
     Object.assign(player.body, { x: car.state.x + 20, z: car.state.z, y: 4 });
     let out = 0;
     run(8, () => {
-      // More than any one shot takes, so a lucky headshot can't end the round.
-      player.hp = 1000;
+      // The others keep the round going, and not even a hit to the head ends this.
+      Object.assign(player, { hp: 1000, life: Life.Active });
       out = Math.max(out, enemies.filter((e) => !car.seats.includes(e.id)).length);
     });
     expect(out).toBe(3);

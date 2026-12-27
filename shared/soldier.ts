@@ -216,7 +216,7 @@ export function isSprinting(input: Pick<Input, "buttons" | "mz">): boolean {
 const LEAN_REACH = [0.44, 0.4, 0.2] as const;
 const LEAN_DROP = 0.08;
 
-const rightOf = (yaw: number) => ({ x: Math.cos(yaw), y: 0, z: -Math.sin(yaw) });
+export const rightOf = (yaw: number) => ({ x: Math.cos(yaw), y: 0, z: -Math.sin(yaw) });
 
 /** Eye position including lean and being knocked down. */
 export function eyePosition(b: Pick<Body, "x" | "y" | "z" | "yaw" | "stance" | "lean" | "rise" | "knock">): Vec3 {
@@ -633,10 +633,13 @@ export function applyKick(b: Body, guns: Guns): void {
 
 export const sideOf = (buttons: number) => (has(buttons, Button.LeftShoulder) ? -1 : 1);
 
+/** How far beside the eye the gun is held. */
+export const GUN_SIDE = 0.16;
+
 export function muzzlePosition(b: Body): Vec3 {
   const eye = eyePosition(b);
   const right = rightOf(b.yaw);
-  const side = sideOf(b.buttons) * 0.16;
+  const side = sideOf(b.buttons) * GUN_SIDE;
   return { x: eye.x + right.x * side, y: eye.y - 0.12, z: eye.z + right.z * side };
 }
 

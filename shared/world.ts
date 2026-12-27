@@ -2009,12 +2009,14 @@ export class World {
 
   private damage(s: Soldier, amount: number, zone: HitZone, by: Soldier, push: Push, bullet?: { part: Torn | null; joules: number }): void {
     if (this.phase !== "playing") return;
-    // Those who can be revived keep their limbs, and are hurt no more than by any other hit there.
     const { part, joules } = bullet ?? { part: null, joules: 0 };
-    const outright = s.zone !== undefined;
+    // A bullet to the head kills anyone, whatever fired it. Otherwise those who can be revived keep their limbs, and are hurt no
+    // more than by any other hit there.
+    const headshot = part === "head";
+    const outright = headshot || s.zone !== undefined;
     const hurt = Math.round(amount);
-    const torn = outright && part !== null && tearsOff(part, joules, hurt >= s.hp) ? part : undefined;
-    const dmg = outright && joules >= DEADLY ? Math.max(hurt, s.hp) : hurt;
+    const torn = outright && part !== null && tearsOff(part, joules, headshot || hurt >= s.hp) ? part : undefined;
+    const dmg = headshot || (outright && joules >= DEADLY) ? Math.max(hurt, s.hp) : hurt;
     const { at, dir, force } = push;
     s.hp = Math.max(0, s.hp - dmg);
     this.events.push({
@@ -2033,14 +2035,12 @@ export class World {
     applyImpact(s.body, zone === "legs" && riding ? "body" : zone, push, gunIn(s.outfit, s.body.slot).maxSpread);
     if (part === "arm" || (part === "leg" && !riding)) injure(s.body, part, push);
     if (s.hp > 0) return;
-    this.fall(s, by, zone);
+    this.fall(s, by, zone, outright);
   }
 
-  /** Someone has lost their last health. */
-  private fall(s: Soldier, by: Soldier, zone: HitZone): void {
+  /** Someone has lost their last health. Squad members can be revived unless they were shot in the head. Garrison enemies can't. */
+  private fall(s: Soldier, by: Soldier, zone: HitZone, dead = s.zone !== undefined): void {
     s.hp = 0;
-    // Squad members can be revived. Garrison enemies can't.
-    const dead = s.zone !== undefined;
     s.life = dead ? Life.Dead : Life.Downed;
     s.bleedOut = BLEED_OUT_TICKS;
     s.useProgress = 0;

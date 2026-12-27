@@ -40,7 +40,7 @@ import type { Area } from "./scenery";
 import { isSilenced } from "./silencer";
 import { type Puff, SMOKE, smokeBetween } from "./smoke";
 import { foliageBetween, isHidden, standsOut, STEALTH, underTorch } from "./stealth";
-import { bodyPoints, Button, eyeHeight, eyePosition, type Input, Life, moveDirection, rayCapsule, slotOf, SPEED, Stance, type StanceId } from "./soldier";
+import { bodyPoints, Button, eyeHeight, eyePosition, GUN_SIDE, type Input, Life, moveDirection, rayCapsule, rightOf, slotOf, SPEED, Stance, type StanceId } from "./soldier";
 import { dutyOf, isOverturned, outline, type Pose, rayVehicle, roomFor, toWorld, type Turret, VEHICLE_KINDS, vehicleCover, type VehicleKind, VEHICLES } from "./vehicle";
 
 /** The AI thinks ten times a second. The server repeats the last input in between. */
@@ -322,7 +322,7 @@ const HEADSHOT_RANGE = 28;
 /** Silenced rounds take several hits to the chest, so with those they go for the head from further away. */
 const SILENCED_HEADSHOT_RANGE = 45;
 /** Share of the usual wobble that is left when they have had time to aim. */
-const STEADY = 0.2;
+const STEADY = 0.1;
 /** Seconds they keep aiming on command after losing their shot. */
 const PATIENCE = 1.5;
 /** How far a teammate with a target lets the leader walk ahead before catching up. */
@@ -891,7 +891,9 @@ export class AiDirector {
     b.target = b.lastTarget = b.contractOn = on;
     b.seenAt = b.laidAt = this.now;
     this.setLead(b, { x: enemy.x, z: enemy.z });
-    const aim = aimAngles(shot.from, shot.at);
+    // From where the gun is, because a head is no wider than its distance from the eye.
+    const side = rightOf(headingTo(u, shot.at));
+    const aim = aimAngles({ x: shot.from.x + side.x * GUN_SIDE, y: shot.from.y, z: shot.from.z + side.z * GUN_SIDE }, shot.at);
     const wobble = skill.error * STEADY;
     const yaw = aim.yaw + Math.sin(this.now * 2.3 + b.wobble) * wobble;
     const pitch = aim.pitch + Math.sin(this.now * 3.1 + b.wobble * 2) * wobble;
