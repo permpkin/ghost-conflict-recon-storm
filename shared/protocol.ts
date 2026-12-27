@@ -224,11 +224,12 @@ export type VehicleRow = [
 
 /**
  * [soldier, index into ORDERS, player who gave it, x, z, yaw to watch or null, id of the gun, vehicle or enemy, seat, y or null,
- * places to go to after that]. Soldiers on plain follow are left out.
+ * places to go to after that, 1 to hurry]. Soldiers on plain follow are left out.
  */
 export type OrderRow = [
   number, number, number, number, number, number | null, number | null, number | null, number | null,
   [x: number, y: number, z: number][],
+  0 | 1,
 ];
 /** Most places one soldier can be sent to in a row. */
 export const MAX_STOPS = 12;
@@ -297,6 +298,8 @@ export interface Mark {
   yaw: number | null;
   /** The gun, vehicle or enemy it is on, or null for a place on the ground. */
   station: Station | null;
+  /** Go there in a hurry. */
+  fast: boolean;
 }
 
 export type GameEvent =
@@ -426,9 +429,9 @@ export interface AiInput {
 /** What soldiers are told. */
 export type OrderMessage =
   | { t: "order"; order: "follow" | "hold"; to: number | null }
-  | { t: "mark"; x: number; y: number; z: number; to: number | null; yaw: number | null; station: Station | null }
+  | { t: "mark"; x: number; y: number; z: number; to: number | null; yaw: number | null; station: Station | null; fast: boolean }
   /** Send one AI teammate from place to place. */
-  | { t: "path"; to: number; stops: Vec3[] }
+  | { t: "path"; to: number; stops: Vec3[]; fast: boolean }
   /** Which way soldiers sent somewhere should watch from there: toward this point. */
   | { t: "face"; x: number; z: number; to: number | null }
   /** Mark an enemy, or unmark them with null. Of the teammates in `among`, or of all with null, one is told to kill them. */
@@ -547,7 +550,7 @@ function parseOrder(m: unknown): OrderMessage | null {
       const station = parseStation(m.station);
       return station !== undefined && isPosition(m.x) && isPosition(m.y) && isPosition(m.z) && isRecipient(m.to) &&
         (m.yaw === null || inRange(m.yaw, -7, 7))
-        ? { t: "mark", x: m.x, y: m.y, z: m.z, to: m.to, yaw: m.yaw, station }
+        ? { t: "mark", x: m.x, y: m.y, z: m.z, to: m.to, yaw: m.yaw, station, fast: m.fast === true }
         : null;
     }
     case "path": {
@@ -557,7 +560,7 @@ function parseOrder(m: unknown): OrderMessage | null {
         if (!isObject(p) || !isPosition(p.x) || !isPosition(p.y) || !isPosition(p.z)) return null;
         stops.push({ x: p.x, y: p.y, z: p.z });
       }
-      return { t: "path", to: m.to, stops };
+      return { t: "path", to: m.to, stops, fast: m.fast === true };
     }
     case "face":
       return isPosition(m.x) && isPosition(m.z) && isRecipient(m.to) ? { t: "face", x: m.x, z: m.z, to: m.to } : null;

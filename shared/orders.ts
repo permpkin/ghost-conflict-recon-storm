@@ -16,6 +16,8 @@ export interface Command {
   seat: number | null;
   /** Where to go after that, in order. Only `go` has any. */
   later: Vec3[];
+  /** Go there in a hurry. */
+  fast?: boolean;
   /** What to do once it is done, if not to follow. */
   then?: Command;
 }

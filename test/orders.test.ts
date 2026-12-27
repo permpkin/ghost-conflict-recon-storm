@@ -63,6 +63,23 @@ function setup({ kits = [] as KitKind[], items = [] as ReturnType<typeof wall>[]
   return { w, me, guns, jeep, run, send, press, act, events };
 }
 
+describe("orders to a teammate who is lying down", () => {
+  it("has them crawl to a gun or a vehicle, and still man it or get in", () => {
+    for (const kind of ["man", "ride"] as const) {
+      const { w, guns, jeep, run, send } = setup({ kits: ["turret"] });
+      const { body } = w.soldiers[2];
+      const at = kind === "man" ? guns[0] : jeep.state;
+      Object.assign(body, { x: at.x - 7, z: at.z + 1, stance: Stance.Prone });
+      send(kind === "man" ? { kind, on: guns[0].id } : { kind, on: jeep.id, seat: 1 }, 2);
+      const there = () => (kind === "man" ? guns[0].gunner === 2 : jeep.seats[1] === 2);
+      const stances = new Set<number>();
+      run(20, () => !there() && stances.add(body.stance).size > 9);
+      expect(there()).toBe(true);
+      expect([...stances]).toEqual([Stance.Prone]);
+    }
+  });
+});
+
 describe("orders to man a gun", () => {
   it("sends the picked teammate, who stays on it until told to follow", () => {
     const { w, me, guns, run, send } = setup({ kits: ["turret"] });

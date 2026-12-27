@@ -256,7 +256,7 @@ interface Player {
   heardAt: number;
 }
 
-interface PlacedMark extends Omit<Mark, "via"> {
+interface PlacedMark extends Omit<Mark, "via" | "fast"> {
   team: Team;
   squad: number;
   /** The order it gave. Whoever still has this very order is still sent there. */
@@ -789,19 +789,21 @@ export class World {
   }
 
   /** Send AI teammates to a spot, a gun, a vehicle or an enemy to grab. People only see the marker. */
-  placeMark(playerId: number, at: Vec3, to: number | null, yaw: number | null = null, station: Station | null = null): void {
+  placeMark(playerId: number, at: Vec3, to: number | null, yaw: number | null = null, station: Station | null = null, fast = false): void {
     const p = this.players.get(playerId);
     if (!p || (to !== null && !this.inSquad(p, this.soldiers[to]))) return;
     if (station) {
+      const first = this.nextMark;
       if (station.kind === "man") this.sendToGuns(p, to, yaw, station.on);
       else if (station.kind === "grab") this.sendToGrab(p, to, station.on);
       else if (station.kind === "hide") this.sendToHide(p, to, station.on);
       else if (station.kind === "ride") this.sendToVehicle(p, to, station.on, station.seat);
+      for (const m of this.marks) if (m.id >= first) m.order.fast = fast;
       this.dropFinishedMarks();
       return;
     }
     const { x, y, z } = this.placeFor(at);
-    const order: Command = { ...followOrder(p.id), kind: "go", x, y, z, yaw };
+    const order: Command = { ...followOrder(p.id), kind: "go", x, y, z, yaw, fast };
     let sent = this.recipients(p, to);
     const person = to !== null && sent.length === 0 ? to : null;
     if (to === null) {
@@ -822,7 +824,7 @@ export class World {
   }
 
   /** Send one AI teammate to several places in a row. The marker goes on the last one. */
-  setPath(playerId: number, to: number, places: readonly Vec3[]): void {
+  setPath(playerId: number, to: number, places: readonly Vec3[], fast = false): void {
     const p = this.players.get(playerId);
     const [s] = p ? this.recipients(p, to) : [];
     if (!p || !s || places.length === 0) return;
@@ -830,7 +832,7 @@ export class World {
     const end = later.at(-1) ?? first;
     // Changing the way there doesn't change what to watch once there.
     const yaw = s.order.kind === "go" && distance2d(endOf(s.order), end) < 0.05 ? s.order.yaw : null;
-    s.order = { ...followOrder(p.id), kind: "go", ...first, yaw, later };
+    s.order = { ...followOrder(p.id), kind: "go", ...first, yaw, later, fast };
     s.held = { x: s.body.x, z: s.body.z, tick: this.tick };
     this.addMark(p, { to: [s.id], ...end, yaw, station: null, order: s.order, person: null, all: false });
     this.dropFinishedMarks();
@@ -2270,9 +2272,9 @@ export class World {
     const p = this.players.get(playerId);
     const out: OrderRow[] = [];
     for (const s of this.soldiers) {
-      const { kind, by, x, y, z, yaw, on, seat, later } = s.order;
+      const { kind, by, x, y, z, yaw, on, seat, later, fast } = s.order;
       if (kind === "follow" && by === NOBODY) continue;
-      if ((p && this.inSquad(p, s)) || playerId === this.hosts[s.team]) out.push([s.id, ORDERS.indexOf(kind), by, x, z, yaw, on, seat, y ?? null, later.map((l) => [l.x, l.y, l.z])]);
+      if ((p && this.inSquad(p, s)) || playerId === this.hosts[s.team]) out.push([s.id, ORDERS.indexOf(kind), by, x, z, yaw, on, seat, y ?? null, later.map((l) => [l.x, l.y, l.z]), fast ? 1 : 0]);
     }
     return out;
   }
@@ -2290,7 +2292,7 @@ export class World {
     return this.marks
       .filter((m) => (m.by === playerId && (m.to.length === 0 || m.to.some(waiting))) || (p !== undefined && isFor(m, p) && this.showsPeople(m) && (m.all || m.person === p.soldier)))
       .map(({ id, by, to, person, x, y, z, yaw, station, order }) => ({
-        id, by, to: person === null ? to.filter(waiting) : [person], x, y, z, via: viaOf(order), yaw, station,
+        id, by, to: person === null ? to.filter(waiting) : [person], x, y, z, via: viaOf(order), yaw, station, fast: order.fast === true,
       }));
   }
 

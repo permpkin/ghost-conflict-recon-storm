@@ -336,8 +336,8 @@ export class Commander {
       const sight = this.sight(e);
       const station = drag.moved ? null : this.links.orders().stationAt(sight);
       if (this.chosen().length === 0) this.say("Pick soldiers first: click them, or drag a box around them");
-      else if (station) this.links.orders().sendTo(this.chosen(), station);
-      else if (drag.spot) this.send(drag.spot, drag.moved ? this.ground(sight) : null, e.shiftKey);
+      else if (station) this.links.orders().sendTo(this.chosen(), station, e.altKey);
+      else if (drag.spot) this.send(drag.spot, drag.moved ? this.ground(sight) : null, e.shiftKey, e.altKey);
     }
   }
 
@@ -397,21 +397,21 @@ export class Commander {
     });
   }
 
-  /** Send those picked to a spot, after where they are going already with `more`. */
-  private send(at: Vec3, toward: Vec3 | null, more: boolean): void {
+  /** Send those picked to a spot, after where they are going already with `more`, and in a hurry with `fast`. */
+  private send(at: Vec3, toward: Vec3 | null, more: boolean, fast: boolean): void {
     const orders = this.links.orders();
     for (const { id, spot } of this.lineUp(at, toward)) {
       if (!spot) {
         this.say(`${this.links.name(id)} can't get there`);
         continue;
       }
-      const { stops, station, drive } = orders.planOf(id);
+      const { stops, station, drive, fast: hurried } = orders.planOf(id);
       const before = more && !station && !hasArrived(this.states[id], stops, drive) ? stops : [];
       if (before.length >= MAX_STOPS) {
         this.say(`${MAX_STOPS} waypoints is the most ${this.links.name(id)} can remember`);
         continue;
       }
-      orders.setPath(id, [...before, spot]);
+      orders.setPath(id, [...before, spot], fast || (before.length > 0 && hurried));
       if (toward) orders.tell(id, { x: spot.x + toward.x - at.x, z: spot.z + toward.z - at.z });
     }
   }

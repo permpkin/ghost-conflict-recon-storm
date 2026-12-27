@@ -13,7 +13,7 @@ import { type GameMap, hasLineOfSight, type Route, standingHeight } from "./map"
 import { isDark } from "./sun";
 import { aimAngles, angleDelta, clamp, distance2d, headingTo, lerp, type Vec3 } from "./math";
 import { dropPassed, type Nav, navFor, type Point, type Waypoint } from "./nav";
-import { type Command, followOrder } from "./orders";
+import { type Command, endOf, followOrder } from "./orders";
 import {
   type AiInput,
   type AlertRow,
@@ -40,7 +40,7 @@ import type { Area } from "./scenery";
 import { isSilenced } from "./silencer";
 import { type Puff, SMOKE, smokeBetween } from "./smoke";
 import { foliageBetween, isHidden, standsOut, STEALTH, underTorch } from "./stealth";
-import { bodyPoints, Button, eyeHeight, eyePosition, type Input, Life, moveDirection, rayCapsule, slotOf, Stance, type StanceId } from "./soldier";
+import { bodyPoints, Button, eyeHeight, eyePosition, type Input, Life, moveDirection, rayCapsule, slotOf, SPEED, Stance, type StanceId } from "./soldier";
 import { dutyOf, isOverturned, outline, type Pose, rayVehicle, roomFor, toWorld, type Turret, VEHICLE_KINDS, vehicleCover, type VehicleKind, VEHICLES } from "./vehicle";
 
 /** The AI thinks ten times a second. The server repeats the last input in between. */
@@ -169,6 +169,8 @@ interface Brain {
   coverCheckAt: number;
   /** Cover to wait in while under orders, and what it was picked for. */
   rest: { key: string; until: number; nook: Nook | null } | null;
+  /** The stance they had when they got the order they are under, which they keep on the way. */
+  bearing: { key: string; stance: StanceId } | null;
   duckUntil: number;
   /** Closing the distance until this time. */
   pushUntil: number;
@@ -267,8 +269,12 @@ const SPARE = 0.34;
 /** Go round to someone's back at this distance, and creep up over the last few metres. */
 const ROUND = { least: 7, most: 12 };
 const CREEP_UP = 6;
+/** Within this distance hurrying would give them away. */
+const EARSHOT = 12;
 /** Stoop on the way to an enemy to grab from here on. */
 const STOOP = 30;
+/** This close to a marker nobody hurries any more. */
+const SLOW_DOWN = 3;
 /** Close enough to a place in cover to lock on to it, and how far from a marker to look for one. */
 const NOOK_REACH = 0.5;
 const NOOK_SEARCH = 1.5;
@@ -508,8 +514,8 @@ export class AiDirector {
     this.trackCars(vehicles);
     this.carCovers = null;
     this.grenades = grenades;
-    this.given = new Map(orders.map(([id, kind, by, x, z, yaw, on, seat, y, later]) => [id, {
-      kind: ORDERS[kind], by, x, y: y ?? undefined, z, on, seat,
+    this.given = new Map(orders.map(([id, kind, by, x, z, yaw, on, seat, y, later, fast]) => [id, {
+      kind: ORDERS[kind], by, x, y: y ?? undefined, z, on, seat, fast: fast === 1,
       // What to watch is for the last place. The ones before are only passed.
       yaw: later.length > 0 ? null : yaw,
       later: later.map(([lx, ly, lz]) => ({ x: lx, y: ly, z: lz })),
@@ -525,7 +531,9 @@ export class AiDirector {
       const b = this.brainOf(u);
       if (u.zone) this.recall(b, known.get(u.id), u.wave !== undefined);
       if (b.cover && !this.stillStands(u, b.cover)) this.dropCover(b);
-      const input = this.control(u, this.given.get(u.id) ?? NO_ORDER);
+      const order = this.given.get(u.id) ?? NO_ORDER;
+      this.noteBearing(u, b, order);
+      const input = this.control(u, order);
       if (goesOver(u, b, input)) input.buttons |= Button.Vault;
       this.pickGun(u, b);
       // Putting it away would let the prisoner go.
@@ -629,6 +637,7 @@ export class AiDirector {
         settled: false,
         coverCheckAt: 0,
         rest: null,
+        bearing: null,
         duckUntil: 0,
         pushUntil: 0,
         wanderAt: this.now + this.random() * 6,
@@ -693,6 +702,29 @@ export class AiDirector {
     }
   }
 
+  /** Remember the stance someone is in when an order comes. Fighting on the way may change it for a while. */
+  private noteBearing(u: Unit, b: Brain, order: Command): void {
+    const end = order.kind === "hold" ? null : endOf(order);
+    const key = order.kind === "follow" ? null : `${order.kind} ${order.on} ${end?.x} ${end?.z}`;
+    if (key === null) b.bearing = null;
+    else if (b.bearing?.key !== key) {
+      // Seats and mounted guns decide how people sit at them, which says nothing about how to walk away.
+      const seated = this.cars.some((c) => c.seats.includes(u.id)) || this.posts.some((p) => p.gunner === u.id);
+      b.bearing = { key, stance: seated ? Stance.Stand : u.stance };
+    }
+  }
+
+  /** The stance to keep under orders, or lower than standing when there is reason to be careful. */
+  private bearingOf(b: Brain, careful: boolean): StanceId {
+    const stance = b.bearing?.stance ?? Stance.Stand;
+    return careful && stance === Stance.Stand ? Stance.Crouch : stance;
+  }
+
+  /** How to go where an order leads: in the same stance as before, and faster only when told to hurry. */
+  private march(u: Unit, b: Brain, order: Command, gap: number): { sprint: boolean; stance: StanceId } {
+    return { sprint: order.fast === true && (gap > SLOW_DOWN || order.later.length > 0), stance: this.bearingOf(b, this.isQuiet(u, order)) };
+  }
+
   private control(u: Unit, order: Command): Input {
     const b = this.brainOf(u);
     const skill = skillOf(u, this.difficulty);
@@ -732,16 +764,16 @@ export class AiDirector {
     const act = contract && this.carryOut(u, b, contract, skill, order);
     if (act) return act;
     const prey = order.kind === "grab" ? this.units[order.on!] : undefined;
-    if (prey?.seen && prey.life === Life.Active) return this.stalk(u, b, prey);
+    if (prey?.seen && prey.life === Life.Active) return this.stalk(u, b, prey, order);
     const lift = order.kind === "ride" ? this.cars.find((c) => c.id === order.on && c.usable) : order.kind === "follow" ? this.findLift(u) : null;
-    if (lift) return this.climbIn(u, b, lift);
+    if (lift) return this.climbIn(u, b, lift, order.kind === "ride" ? this.march(u, b, order, distance2d(u, lift.pose)) : { sprint: true });
     const station = order.kind === "man" ? this.posts.find((p) => p.id === order.on && p.gunner === null) : undefined;
-    if (station) return this.goToPost(u, b, station);
+    if (station) return this.goToPost(u, b, station, order);
     const low = this.isQuiet(u, order);
     const post = order.kind === "go" && order.yaw !== null ? this.postOf(u, order) : null;
     if (post && distance2d(u, post) < 3) {
       const gun = low ? null : this.findPost(u, b, null, order);
-      return gun ? this.goToPost(u, b, gun) : this.watch(u, b, skill, order, post);
+      return gun ? this.goToPost(u, b, gun, order) : this.watch(u, b, skill, order, post);
     }
     const enemy = this.spot(u, b, skill);
     const task = this.jobs.get(u.id);
@@ -753,7 +785,7 @@ export class AiDirector {
     const mark = enemy ?? b.lead;
     const quiet = low || (enemy !== null && this.waitsForLeader(u, enemy, order));
     const gun = low || order.kind === "hide" || b.confusedSince !== null ? null : this.findPost(u, b, enemy, order);
-    if (gun) return this.goToPost(u, b, gun);
+    if (gun) return this.goToPost(u, b, gun, order);
     if (mark && !quiet && (enemy || b.sure >= FIRM) && b.nextThrowAt < this.now && this.windUp(u, b, mark)) {
       return input(STILL, b.throwing!.yaw, b.throwing!.pitch, Stance.Stand, 0);
     }
@@ -795,7 +827,10 @@ export class AiDirector {
     // Look over low cover rather than at it.
     const seesPast = (y: number) =>
       hasLineOfSight(this.map, { x: u.x, y: u.y + y, z: u.z }, { x: u.x - Math.sin(yaw) * 4, y: u.y + y, z: u.z - Math.cos(yaw) * 4 });
-    const stance = closing || (!seesPast(1.05) && seesPast(1.6)) ? Stance.Stand : Stance.Crouch;
+    const careful = alarmed || b.lead !== null || this.isQuiet(u, order);
+    const kept = this.bearingOf(b, !closing && (careful || nook !== null));
+    const over = kept === Stance.Prone && (nook || !seesPast(0.36)) ? Stance.Crouch : kept;
+    const stance = closing ? kept : over === Stance.Crouch && !seesPast(1.05) && seesPast(1.6) ? Stance.Stand : over;
     const enemy = this.spot(u, b, skill, yaw);
     if (enemy && !this.isQuiet(u, order)) {
       if (alarmed) b.alarmUntil = Math.max(b.alarmUntil, this.now + 2);
@@ -890,7 +925,7 @@ export class AiDirector {
   // -- Holds -----------------------------------------------------------------
 
   /** Creep up on an enemy from behind, going round them first when they look this way. */
-  private stalk(u: Unit, b: Brain, prey: Unit): Input {
+  private stalk(u: Unit, b: Brain, prey: Unit, order: Command): Input {
     this.dropCover(b);
     if (isBehind(this.map, u, prey)) return input(STILL, headingTo(u, prey), 0, Stance.Stand, this.pressRide(b));
     const d = distance2d(u, prey);
@@ -900,8 +935,7 @@ export class AiDirector {
     const behind = Math.abs(off) > HOLD.behind + 0.15;
     if (behind && d < 3) return input(this.moveTo(u, b, from(prey.yaw + Math.PI, 0.6), headingTo(u, prey)), headingTo(u, prey), 0, Stance.Crouch, 0);
     const goal = behind ? from(prey.yaw + Math.PI, 1) : from(bearing + (off < 0 ? -0.9 : 0.9), clamp(d, ROUND.least, ROUND.most));
-    const stance = d < STOOP ? Stance.Crouch : Stance.Stand;
-    return this.advance(u, b, this.nav.nearestOpen(goal, 3) ?? goal, { slow: behind && d < CREEP_UP && prey.speed < 0.5, stance });
+    return this.advance(u, b, this.nav.nearestOpen(goal, 3) ?? goal, { slow: behind && d < CREEP_UP && prey.speed < 0.5, sprint: order.fast === true && d > EARSHOT, stance: d < STOOP ? Stance.Crouch : this.bearingOf(b, false) });
   }
 
   /** With a prisoner: go where told, and shoot past them at whoever turns up. */
@@ -972,11 +1006,11 @@ export class AiDirector {
     return best;
   }
 
-  private climbIn(u: Unit, b: Brain, car: Car, slow = false): Input {
+  private climbIn(u: Unit, b: Brain, car: Car, how: { sprint?: boolean; stance?: StanceId }): Input {
     if (outline(car.pose, car.kind, u.x, u.z).gap < BOARD_RANGE - 0.2) {
-      return input(STILL, headingTo(u, car.pose), 0, Stance.Stand, this.pressRide(b));
+      return input(STILL, headingTo(u, car.pose), 0, how.stance ?? Stance.Stand, this.pressRide(b));
     }
-    return this.advance(u, b, car.pose, { sprint: !slow });
+    return this.advance(u, b, car.pose, how);
   }
 
   private pressRide(b: Brain, button: number = Button.Ride): number {
@@ -1197,11 +1231,13 @@ export class AiDirector {
     return best;
   }
 
-  private goToPost(u: Unit, b: Brain, p: Post): Input {
+  private goToPost(u: Unit, b: Brain, p: Post, order: Command): Input {
     b.cover = null;
     b.gunBusyAt = this.now;
-    if (distance2d(u, p) < REACH - 0.2) return input(STILL, headingTo(u, p), 0, Stance.Stand, this.pressRide(b));
-    return this.advance(u, b, p, { sprint: true });
+    const gap = distance2d(u, p);
+    const how = order.kind === "follow" ? { sprint: true, stance: Stance.Stand } : this.march(u, b, order, gap);
+    if (gap < REACH - 0.2) return input(STILL, headingTo(u, p), 0, how.stance, this.pressRide(b));
+    return this.advance(u, b, p, how);
   }
 
   private quitGun(u: Unit, b: Brain, p: Post): Input {
@@ -1514,7 +1550,7 @@ export class AiDirector {
     if (post && distance2d(u, post) > 2) {
       // Keep moving to the marker, shooting on the way.
       move = this.moveTo(u, b, post, aim.yaw);
-      stance = Stance.Stand;
+      stance = this.bearingOf(b, false);
       b.cover = null;
     } else if (this.now < b.pushUntil) {
       move = this.moveTo(u, b, enemy, aim.yaw);
@@ -1848,7 +1884,7 @@ export class AiDirector {
       b.wanderAt = this.now + 1;
     }
     const car = this.ownCar(u);
-    if (car) return this.climbIn(u, b, car, true);
+    if (car) return this.climbIn(u, b, car, {});
     const route = this.routeOf(u);
     // On alert the gun stays up.
     const ready = this.isOnAlert(u);
@@ -1938,7 +1974,7 @@ export class AiDirector {
     this.dropCover(b);
     if (this.jobs.get(u.id)?.kind === "drag") return this.pullTo(u, b, order, 1);
     if (distance2d(u, dead) < HAUL_FROM) return input(STILL, headingTo(u, dead), -0.6, Stance.Crouch, this.pressRide(b));
-    return this.advance(u, b, dead, { stance: this.isQuiet(u, order) ? Stance.Crouch : Stance.Stand });
+    return this.advance(u, b, dead, this.march(u, b, order, distance2d(u, dead)));
   }
 
   /** Go to where a player was last known to be, then check places around it until the server says to give up. */
@@ -2020,15 +2056,14 @@ export class AiDirector {
         return input(this.moveTo(u, b, nook, yaw), yaw, 0, Stance.Crouch, 0);
       }
       if (post && gap > (nook ? NOOK_REACH : b.goal ? 0.8 : 1.6)) {
-        const quiet = this.isQuiet(u, order);
-        const stance = quiet ? Stance.Crouch : Stance.Stand;
-        return this.advance(u, b, post, { sprint: gap > 8 && !b.lead && !quiet, aim: b.lead !== null, stance });
+        const how = this.march(u, b, order, gap);
+        return this.advance(u, b, post, { ...how, aim: b.lead !== null && !how.sprint });
       }
       b.goal = null;
       b.path = [];
       if (nook) return this.restIn(u, b, nook);
       const yaw = b.lead ? headingTo(u, b.lead) : u.yaw;
-      return input(STILL, yaw, 0, Stance.Crouch, b.lead ? Button.Aim : 0);
+      return input(STILL, yaw, 0, this.bearingOf(b, b.lead !== null || this.isQuiet(u, order)), b.lead ? Button.Aim : 0);
     }
     if (!leader) return this.hunt(u, b);
 
@@ -2054,7 +2089,10 @@ export class AiDirector {
       // Creep along with a leader who is creeping.
       const quiet = this.isQuiet(u, order);
       const slow = gap < 2 || (quiet && gap < 9 && leader.speed <= STEALTH.creep);
-      return this.advance(u, b, spot, { sprint: gap > 9 && !quiet, slow, stance: leader.stance });
+      const behind = gap > 9 && !quiet;
+      // Someone who hurries along low has them do the same.
+      const hurried = quiet && gap > SLOW_DOWN && leader.speed > SPEED[leader.stance] * 1.15;
+      return this.advance(u, b, spot, { sprint: behind || hurried, slow, stance: behind ? Stance.Stand : leader.stance });
     }
     b.goal = null;
     b.path = [];
@@ -2142,7 +2180,9 @@ export class AiDirector {
     const move = { mx: -Math.sin(off) * pace, mz: Math.cos(off) * pace };
     const facing = Math.abs(angleDelta(u.yaw, travel)) < 0.5;
     const buttons = (how.sprint && facing ? Button.Sprint : 0) | (how.aim ? Button.Aim : 0);
-    return input(move, yaw, 0, how.sprint ? Stance.Stand : (how.stance ?? Stance.Stand), buttons);
+    // Nobody gets over anything lying down.
+    const stance = how.stance === Stance.Prone && next.over ? Stance.Crouch : (how.stance ?? Stance.Stand);
+    return input(move, yaw, 0, stance, buttons);
   }
 
   /** Strafe toward a point while facing `yaw`. */

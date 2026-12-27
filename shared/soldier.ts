@@ -197,16 +197,18 @@ const SHALLOW = 0.3;
 const DEEPEST_STEP = 1.6;
 /** How fast they come down from a vault, in metres per second. */
 const VAULT_DROP = 5;
-const SPEED = [4.2, 2.3, 0.8] as const;
+/** Metres per second by stance, and the same in a hurry. */
+export const SPEED = [4.2, 2.3, 0.8] as const;
+const HURRY = [6.4, 3.5, 1.5] as const;
 const SPREAD_SCALE = [1, 0.7, 0.45] as const;
 
-export function isSprinting(input: Pick<Input, "buttons" | "mz" | "stance">): boolean {
+/** In a hurry: running, or going faster crouched or crawling. */
+export function isSprinting(input: Pick<Input, "buttons" | "mz">): boolean {
   return (
     has(input.buttons, Button.Sprint) &&
     !has(input.buttons, Button.Aim) &&
     !has(input.buttons, Button.Fire) &&
-    input.mz > 0.5 &&
-    input.stance === Stance.Stand
+    input.mz > 0.5
   );
 }
 
@@ -390,7 +392,7 @@ export function stepBody(map: GameMap, b: Body, guns: Guns, raw: Input, vehicles
   const mx = input.mx / len;
   const mz = input.mz / len;
   let speed: number = SPEED[b.stance];
-  if (isSprinting(input)) speed = 6.4;
+  if (isSprinting(input)) speed = HURRY[b.stance];
   else if (has(input.buttons, Button.Aim)) speed *= 0.5;
   if (has(input.buttons, Button.Lean)) speed *= 0.6;
   if (b.stagger > 0) speed *= 0.45;

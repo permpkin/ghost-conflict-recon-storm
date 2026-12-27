@@ -121,6 +121,11 @@ export class Controls {
     return this.keys.has("KeyV");
   }
 
+  /** Moving faster, and having those who get an order do so. */
+  get hurrying(): boolean {
+    return this.keys.has("ShiftLeft");
+  }
+
   get captured(): boolean {
     return document.pointerLockElement === this.canvas;
   }
@@ -192,9 +197,6 @@ export class Controls {
         break;
       case "Tab":
         this.actions.nextSoldier();
-        break;
-      case "ShiftLeft":
-        this.stance = Stance.Stand;
         break;
       default: {
         const slot = /^Digit([1-4])$/.exec(e.code);

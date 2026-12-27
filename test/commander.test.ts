@@ -132,12 +132,12 @@ describe("commanding from above", () => {
   });
 
   it("takes many orders at once, and none if one of them is bad", () => {
-    const list = [{ t: "path", to: 1, stops: [{ x: 1, y: 2, z: 3 }] }, { t: "face", x: 1, z: 2, to: 1 }, { t: "order", order: "hold", to: 2 }];
+    const list = [{ t: "path", to: 1, stops: [{ x: 1, y: 2, z: 3 }], fast: true }, { t: "face", x: 1, z: 2, to: 1 }, { t: "order", order: "hold", to: 2 }];
     const parse = (list: unknown) => parseClientMessage(JSON.stringify({ t: "orders", list }));
     expect(parse(list)).toEqual({ t: "orders", list });
     for (const bad of [[], {}, [...list, { t: "switch", id: 1 }], [{ t: "orders", list }], Array(MAX_ORDERS + 1).fill(list[1])]) expect(parse(bad)).toBeNull();
     const stops = Array(12).fill({ x: -239.99, y: 100.01, z: -239.99 });
-    expect(JSON.stringify({ t: "orders", list: Array(MAX_ORDERS / 2).fill([{ t: "path", to: 115, stops }, list[1]]).flat() }).length).toBeLessThan(MAX_MESSAGE_BYTES);
+    expect(JSON.stringify({ t: "orders", list: Array(MAX_ORDERS / 2).fill([{ t: "path", to: 115, stops, fast: false }, list[1]]).flat() }).length).toBeLessThan(MAX_MESSAGE_BYTES);
   });
 
   it("checks what clients send", () => {

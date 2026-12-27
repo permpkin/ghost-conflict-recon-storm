@@ -210,14 +210,15 @@ export class Planner {
   }
 
   /** Change someone's path by putting a place under the pointer into it. */
-  private put(id: number, e: PointerEvent, change: (stops: Vec3[], spot: Vec3) => void): void {
+  private put(id: number, e: PointerEvent, change: (stops: Vec3[], spot: Vec3) => void, fast = false): void {
     const spot = this.spotFor(id, e);
     if (!spot) return this.say(`${this.links.name(id)} can't get there`);
     const plan = this.planOf(id);
     const stops = plan.station ? [] : [...plan.stops];
+    const hurried = stops.length > 0 && plan.fast;
     change(stops, spot);
     if (stops.length > MAX_STOPS) return this.say(`${MAX_STOPS} waypoints is the most ${this.links.name(id)} can remember`);
-    this.links.orders().setPath(id, stops);
+    this.links.orders().setPath(id, stops, fast || hurried);
   }
 
   private remove(stops: readonly Stop[]): void {
@@ -361,7 +362,7 @@ export class Planner {
     } else if (!drag.moved) {
       const to = this.chosen();
       if (to.length === 0) this.say("Pick a teammate first");
-      for (const id of to) this.put(id, e, (stops, spot) => stops.push(spot));
+      for (const id of to) this.put(id, e, (stops, spot) => stops.push(spot), e.shiftKey);
     }
   }
 

@@ -484,9 +484,9 @@ function obey(world: World, by: number, m: OrderMessage): void {
     case "order":
       return world.setOrder(by, m.order, m.to);
     case "mark":
-      return world.placeMark(by, m, m.to, m.yaw, m.station);
+      return world.placeMark(by, m, m.to, m.yaw, m.station, m.fast);
     case "path":
-      return world.setPath(by, m.to, m.stops);
+      return world.setPath(by, m.to, m.stops, m.fast);
     case "face":
       return world.setFacing(by, m, m.to);
     case "target":

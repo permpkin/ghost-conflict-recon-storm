@@ -245,7 +245,7 @@ export function coverFor(map: GameMap, b: Body, vehicles: readonly CoverSolid[])
   const settled = Math.hypot(b.coverX, b.coverZ);
   const held = b.cover !== Cover.None && settled > 0 ? { x: b.coverX / settled, z: b.coverZ / settled } : null;
   // While still sliding in, it may be as far off as it was when they caught hold.
-  const face = findFace(solids, b, held && settled > 0.8 ? HOLD : GRAB, held);
+  const face = findFace(solids, b, held && settled > 0.9 ? HOLD : GRAB, held);
   return face && { face, solids };
 }
 

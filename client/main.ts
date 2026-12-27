@@ -413,6 +413,7 @@ function openStage(map: GameMap, files?: LevelFiles): Stage {
       name: (id) => label(id),
       color: colorOf,
       alert: () => sound.ping(),
+      hurrying: () => controls.hurrying,
       ordered: (ids) => ids.length > 0 && foley.radio(ids[Math.floor(Math.random() * ids.length)], "order", performance.now() / 1000),
       paths,
     }),
@@ -559,7 +560,7 @@ function onOwn(state: OwnState | null): void {
   if (!switched && state?.hold === Grip.Holding && before === Grip.None) [controls.sidearm, controls.stance] = [true, Stance.Stand];
   if (switched) {
     const mark = state && net?.marks.find((m) => m.by === net!.you && m.station === null && m.to.includes(state.id));
-    cover.reset(state, mark ? [...mark.via, mark] : []);
+    cover.reset(state, mark ? [...mark.via, mark] : [], mark?.fast);
   }
   if (!switched) followPost(post);
   if (!switched || !state) return;

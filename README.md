@@ -397,6 +397,8 @@ and `weather`, so everyone and every replay has the same. Weather brings at leas
 - **First person:** Y or Settings, Game switches, and the browser remembers it. `client/first-person.ts` draws the gun and
   arms. `Button.FirstPerson` tells the server, because bullets then follow the line from the eyes. Vehicles, mounted guns,
   holds, the commander's view and being down stay in third person.
+- **Pace:** Shift is faster in any stance: `SPEED` and `HURRY` in `shared/soldier.ts`. Going faster low down is louder and too fast
+  for foliage to hide anyone. It never makes anyone stand up.
 - **Dives:** going down while sprinting starts a slide into prone or a roll into a crouch. `shared/dive.ts` gives
   the body's shape at each moment, which both the hit areas and the drawn soldier follow.
 - **Falling bodies:** anyone who is hit, blown up, run over, killed or drops more than about 2 m becomes
@@ -427,6 +429,9 @@ and `weather`, so everyone and every replay has the same. Weather brings at leas
   Pointed at a mounted gun or a vehicle, it sends them to man it or to take a seat (`client/stations.ts` finds what is
   under the reticle, `shared/world.ts` decides who goes). "Go here!" makes a teammate at the wheel drive there, with
   everyone aboard. Mortar crews shell enemies that anyone on the squad can see.
+  Teammates go in the stance they were in when the order came (`Brain.bearing`), and hurry only if Shift was held for it (`Command.fast`).
+  On the planning map that is Shift and a click, and for commanders Alt and a right-click, because Shift adds waypoints there.
+  A standing teammate still crouches while the player is crouched or lying and all is quiet. Space takes the player to cover the same way.
 - **Planning map:** `client/planner.ts` is the map on M. It draws the ground with the map editor's `Topo`, or `FloorPlan` on
   levels, where "Show up to" takes storeys off. The match goes on while it is open. Teammates can be given up to
   `MAX_STOPS` waypoints, which are sent as one list whenever it changes (`path`). `Command.later` holds those still to

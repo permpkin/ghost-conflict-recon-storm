@@ -277,7 +277,7 @@ describe("ordering a teammate to grab an enemy", () => {
     w.placeMark(1, w.soldiers[2].body, null, null, { kind: "grab", on: 2 });
     w.placeMark(1, w.soldiers[2].body, null, null, { kind: "grab", on: 999 });
     expect(w.soldiers.some((s) => s.order.on === 2 || s.order.on === 999)).toBe(false);
-    const mark = { t: "mark", x: 1, y: 0, z: 1, to: null, yaw: null, station: { kind: "grab", on: 5 } };
+    const mark = { t: "mark", x: 1, y: 0, z: 1, to: null, yaw: null, station: { kind: "grab", on: 5 }, fast: false };
     expect(parseClientMessage(JSON.stringify(mark))).toEqual(mark);
     expect(parseClientMessage(JSON.stringify({ ...mark, station: { kind: "grab", on: "5" } }))).toBeNull();
   });

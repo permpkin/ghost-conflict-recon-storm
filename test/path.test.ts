@@ -147,7 +147,7 @@ describe("path messages", () => {
   const send = (stops: unknown, to: unknown = 2) => parseClientMessage(JSON.stringify({ t: "path", to, stops }));
 
   it("takes a list of places, and nothing malformed", () => {
-    expect(send([at(1, 2), at(3, 4)])).toEqual({ t: "path", to: 2, stops: [at(1, 2), at(3, 4)] });
+    expect(send([at(1, 2), at(3, 4)])).toEqual({ t: "path", to: 2, stops: [at(1, 2), at(3, 4)], fast: false });
     for (const bad of [[], "x", null, [at(1, 2), null], [{ x: 1, z: 2 }], [{ x: 1e9, y: 0, z: 0 }], Array(MAX_STOPS + 1).fill(at(0, 0))]) {
       expect(send(bad)).toBeNull();
     }

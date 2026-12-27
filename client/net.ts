@@ -276,12 +276,12 @@ export class Connection extends MatchFeed {
   }
 
   /** Send an AI teammate from place to place. */
-  setPath(to: number, stops: readonly Vec3[]): void {
-    this.order({ t: "path", to, stops: stops.map((p) => ({ x: round(p.x, 2), y: round(p.y, 2), z: round(p.z, 2) })) });
+  setPath(to: number, stops: readonly Vec3[], fast: boolean): void {
+    this.order({ t: "path", to, stops: stops.map((p) => ({ x: round(p.x, 2), y: round(p.y, 2), z: round(p.z, 2) })), fast });
   }
 
-  placeMark(at: { x: number; y: number; z: number }, to: number | null, yaw: number | null, station: Station | null): void {
-    this.order({ t: "mark", x: round(at.x, 2), y: round(at.y, 2), z: round(at.z, 2), to, yaw: yaw && round(yaw, 2), station });
+  placeMark(at: { x: number; y: number; z: number }, to: number | null, yaw: number | null, station: Station | null, fast: boolean): void {
+    this.order({ t: "mark", x: round(at.x, 2), y: round(at.y, 2), z: round(at.z, 2), to, yaw: yaw && round(yaw, 2), station, fast });
   }
 
   /** Mark an enemy, or unmark them with null. Teammates in `among`, or anyone with null, can be told to kill them. */

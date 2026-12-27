@@ -38,6 +38,8 @@ export interface Plan {
   station: Station | null;
   /** Which way to watch at the end. */
   yaw: number | null;
+  /** In a hurry. */
+  fast: boolean;
   /** The vehicle this teammate drives. */
   drive?: number;
 }
@@ -57,6 +59,8 @@ interface Links {
   name(id: number): string;
   color(id: number): string;
   alert(): void;
+  /** Whether those who get an order now should hurry. */
+  hurrying(): boolean;
   /** These AI teammates just got an order. */
   ordered(ids: number[]): void;
   paths: GroundPaths;
@@ -67,6 +71,8 @@ export class SquadOrders {
   /** One soldier, or null for the whole squad. */
   private pick: number | null = null;
   private pressedAt: number | null = null;
+  /** Whether Shift was down when the key was pressed. */
+  private hurry = false;
   private pickedAt = -Infinity;
   /** The gun or vehicle under the reticle, and the spot on the ground when there is neither. */
   private offer: Offer | null = null;
@@ -75,7 +81,7 @@ export class SquadOrders {
   private sentAt = -Infinity;
   private around: Surroundings;
   /** Paths changed on the planning map that the server hasn't confirmed yet. */
-  private readonly drafts = new Map<number, { stops: readonly Vec3[]; until: number }>();
+  private readonly drafts = new Map<number, { stops: readonly Vec3[]; fast: boolean; until: number }>();
   /** Show everybody's paths, for the planning map, rather than only those this player gave. */
   showAll = false;
   /** Those a commander has picked, or null while the player fights on the ground. */
@@ -132,6 +138,7 @@ export class SquadOrders {
   key(state: "down" | "up" | "cancel"): void {
     if (state === "down") {
       this.pressedAt = performance.now();
+      this.hurry = this.links.hurrying();
       return;
     }
     if (state === "up" && this.pressedAt !== null && !this.toggleIfHeld()) this.send();
@@ -168,7 +175,7 @@ export class SquadOrders {
     if (!at) return;
     const net = this.links.net();
     if (!net) return;
-    net.placeMark(at, this.pickFor(station), null, station);
+    net.placeMark(at, this.pickFor(station), null, station, this.hurry);
     this.links.ordered(this.targets(net));
     this.pickedAt = this.sentAt = performance.now();
   }
@@ -185,7 +192,7 @@ export class SquadOrders {
         const station: Station = { kind: "ride", on, seat: next };
         const at = placeOf(station, this.around);
         if (next === undefined || next === seat || !at) return;
-        net.placeMark(at, this.pick, null, station);
+        net.placeMark(at, this.pick, null, station, net.orderRow(this.pick)?.[10] === 1);
         this.links.ordered(this.targets(net));
         this.sentAt = performance.now();
         return;
@@ -348,22 +355,23 @@ export class SquadOrders {
     const stops = goal ? [goal, ...(row?.[9] ?? []).map(([x, y, z]) => ({ x, y, z }))] : [];
     // From the body on to where they will leave it.
     if (goal && row && order === "hide") stops.push({ x: row[3], y: row[8] ?? goal.y, z: row[4] });
+    const fast = row?.[10] === 1;
     const draft = this.drafts.get(id);
     if (draft && !isRestOf(stops, draft.stops) && performance.now() < draft.until) {
-      return { order: draft.stops.length > 0 ? "go" : "hold", stops: draft.stops, station: null, yaw: row?.[5] ?? null, drive };
+      return { order: draft.stops.length > 0 ? "go" : "hold", stops: draft.stops, station: null, yaw: row?.[5] ?? null, fast: draft.fast, drive };
     }
     this.drafts.delete(id);
     const station = goal && row ? stationOf(order, row[6], row[7]) : null;
-    return { order, stops, station, yaw: row?.[5] ?? null, drive };
+    return { order, stops, station, yaw: row?.[5] ?? null, fast, drive };
   }
 
-  /** Send an AI teammate through these places. Without any, they stay where they are. */
-  setPath(id: number, stops: readonly Vec3[]): void {
+  /** Send an AI teammate through these places. Without any, they stay where they are. A changed path keeps its pace. */
+  setPath(id: number, stops: readonly Vec3[], fast = this.planOf(id).fast): void {
     const net = this.links.net();
     if (!net) return;
-    if (stops.length > 0) net.setPath(id, stops);
+    if (stops.length > 0) net.setPath(id, stops, fast);
     else net.setOrder("hold", id);
-    this.drafts.set(id, { stops, until: performance.now() + DRAFT_MS });
+    this.drafts.set(id, { stops, fast, until: performance.now() + DRAFT_MS });
     this.links.ordered([id]);
   }
 
@@ -379,7 +387,7 @@ export class SquadOrders {
   }
 
   /** Send these teammates to a gun, a vehicle or an enemy. Everyone together means that each finds something to do there. */
-  sendTo(ids: readonly number[], station: Station): void {
+  sendTo(ids: readonly number[], station: Station, fast: boolean): void {
     const net = this.links.net();
     const at = placeOf(station, this.around);
     if (!net || !at || ids.length === 0) return;
@@ -393,7 +401,7 @@ export class SquadOrders {
     const aboard = near.filter((id) => seats.includes(id));
     const riders = [...aboard, ...near.filter((id) => !aboard.includes(id)).slice(0, seats.filter((id) => id === null).length)];
     const to = all || finish ? [null] : station.kind === "ride" ? riders : near.slice(0, 1);
-    for (const id of to) net.placeMark(at, id, null, station);
+    for (const id of to) net.placeMark(at, id, null, station, fast);
     this.links.ordered([...ids]);
   }
 

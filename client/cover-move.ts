@@ -37,6 +37,9 @@ interface Offer {
 
 interface Run {
   spot: Point;
+  fast: boolean;
+  /** Crawling when it started. Going prone later on ends it. Null until the first input. */
+  prone: boolean | null;
   /** The cover to lock to at the end, or null when just walking to a marker. */
   cover: CoverSpot | null;
   path: Waypoint[];
@@ -55,6 +58,7 @@ export class CoverMove {
   run: Run | null = null;
   /** The places that the soldier just taken over was being sent to. */
   private goals: readonly Point[] = [];
+  private hurried = false;
   /** Whether pressing the key would vault over something ahead. */
   vault = false;
   /** Seconds left to get close enough for a vault that was asked for. */
@@ -73,10 +77,10 @@ export class CoverMove {
   constructor(
     scene: THREE.Scene,
     private readonly map: GameMap,
-    /** Told when cover is left behind, with the stance that suits the moment. */
     /** Where the camera is. */
     private readonly eye: THREE.Vector3,
-    private readonly onLeave: (low: boolean) => void,
+    /** Crouch or stand from now on. Told when cover is left behind, and when the way there needs it. */
+    private readonly setLow: (low: boolean) => void,
   ) {
     this.nav = navFor(map, undefined, undefined, true);
     this.marker = new Marker(map);
@@ -88,8 +92,9 @@ export class CoverMove {
   }
 
   /** Start over for another soldier, who may be in cover already, or on their way through `goals`. */
-  reset(body: Body | null, goals: readonly Point[]): void {
+  reset(body: Body | null, goals: readonly Point[], fast = false): void {
     this.goals = goals;
+    this.hurried = fast;
     this.offer = this.run = null;
     this.locked = this.wanted = body !== null && body.cover !== Cover.None;
     this.pulling = this.turn = this.hop = 0;
@@ -125,7 +130,7 @@ export class CoverMove {
       spot = goal;
     }
     if (!spot) return;
-    this.run = { spot, cover: null, path, checkAt: this.clock + CHECK_EVERY, held: INTERRUPTS, keys: null, still: 0, last: { x: Infinity, z: 0 } };
+    this.run = { spot, fast: this.hurried, prone: null, cover: null, path, checkAt: this.clock + CHECK_EVERY, held: INTERRUPTS, keys: null, still: 0, last: { x: Infinity, z: 0 } };
     this.wanted = false;
   }
 
@@ -157,11 +162,13 @@ export class CoverMove {
     } else if (this.offer) {
       const { spot, path } = this.offer;
       this.run = {
-        spot, cover: spot, path: [...path], checkAt: this.clock + CHECK_EVERY, held: input.buttons & INTERRUPTS,
+        spot, fast: has(input.buttons, Button.Sprint), prone: null, cover: spot, path: [...path], checkAt: this.clock + CHECK_EVERY, held: input.buttons & INTERRUPTS,
         keys: `${input.mx},${input.mz}`, still: 0, last: { x: Infinity, z: 0 },
       };
       this.offer = null;
       this.wanted = false;
+      // Low cover had them crouch, whatever they were doing before.
+      if (this.locked && this.low) this.setLow(true);
     } else if (this.locked) {
       this.wanted = false;
     }
@@ -211,11 +218,11 @@ export class CoverMove {
       const facing = -sin * body.coverX - cos * body.coverZ;
       const back = into < -0.85 || (raw.mz < 0 && raw.mx === 0 && facing > 0.5);
       this.pulling = back ? this.pulling + DT : 0;
-      if (raw.stance === Stance.Prone || isSprinting({ ...raw, stance: Stance.Stand }) || this.pulling > PULL_AWAY) this.wanted = false;
+      if (raw.stance === Stance.Prone || isSprinting(raw) || this.pulling > PULL_AWAY) this.wanted = false;
     }
     if (this.locked && !this.run && (!held || !this.wanted)) {
-      // The cover broke, drove off or was left. Stay as low as it kept us, unless we ran.
-      if (raw.stance !== Stance.Prone && !has(raw.buttons, Button.Sprint)) this.onLeave(this.low && this.hop === 0 && body.dive !== Dive.Vault);
+      // The cover broke, drove off or was left. Stay as low as it kept us.
+      if (raw.stance !== Stance.Prone) this.setLow(this.low && this.hop === 0 && body.dive !== Dive.Vault);
       this.wanted = false;
     }
     this.locked = held && this.wanted;
@@ -232,7 +239,8 @@ export class CoverMove {
     if (pressed & ~run.held) return true;
     run.held &= pressed;
     if (body.dive === Dive.Vault) return false;
-    if (raw.stance === Stance.Prone) return true;
+    run.prone ??= raw.stance === Stance.Prone;
+    if (raw.stance === Stance.Prone && !run.prone) return true;
     // Someone knocked over on the way to a marker gets up and walks on.
     if (body.knock > 0) return run.cover !== null;
     run.still = distance2d(body, run.last) > 0.25 ? 0 : run.still + DT;
@@ -256,10 +264,13 @@ export class CoverMove {
     // Don't grab something else that is closer on the way.
     const close = run.cover !== null && run.path.length <= 1 && gap < GRAB && !next.over && catches(this.map, body, run.cover, covers);
     if (close) this.wanted = true;
+    // Nobody locks to cover or gets over anything lying down.
+    const rises = raw.stance === Stance.Prone && (close || next.over === true);
+    if (rises && close) this.setLow(true);
     const kept = raw.buttons & (Button.LeftShoulder | Button.Sidearm | Button.Reload);
     return {
-      ...raw, yaw, pitch: 0, mx: 0, mz: close ? clamp(gap / 0.4, 0.2, 1) : 1, stance: run.cover ? Stance.Stand : raw.stance,
-      buttons: kept | (close ? Button.Cover : Button.Sprint) | (next.over ? Button.Vault : 0),
+      ...raw, yaw, pitch: 0, mx: 0, mz: close ? clamp(gap / 0.4, 0.2, 1) : 1, stance: rises ? Stance.Crouch : raw.stance,
+      buttons: kept | (close ? Button.Cover : run.fast ? Button.Sprint : raw.buttons & Button.Sprint) | (next.over ? Button.Vault : 0),
     };
   }
 }
