@@ -2,12 +2,13 @@ import type { GameMap } from "../map";
 import { buildMap } from "../map-build";
 import type { MapFile } from "../map-file";
 import { city } from "./city";
+import { debug } from "./debug";
 import { desert } from "./desert";
 import { forest } from "./forest";
 import { swamp } from "./swamp";
 
 /** Maps that ship with the game. They use the same format as player maps, so the editor can open them. */
-export const BUILT_IN = { desert, forest, swamp, city } satisfies Record<string, () => MapFile>;
+export const BUILT_IN = { desert, forest, swamp, city, debug } satisfies Record<string, () => MapFile>;
 export type BuiltInId = keyof typeof BUILT_IN;
 export const BUILT_IN_IDS = Object.keys(BUILT_IN) as BuiltInId[];
 export const isBuiltIn = (id: string): id is BuiltInId => Object.hasOwn(BUILT_IN, id);

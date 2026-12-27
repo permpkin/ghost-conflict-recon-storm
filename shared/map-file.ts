@@ -72,7 +72,7 @@ export const LIMITS = {
   bytes: 640 * 1024,
   name: 32,
   zones: 16,
-  vehicles: 8,
+  vehicles: 12,
   crates: 8,
   routes: 12,
   stands: 1,

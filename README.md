@@ -341,7 +341,7 @@ draws it. Work in progress is kept in the browser until you save.
   `map.boxes`, so that large maps cost no more per tick.
 - **Toilets and places for bodies** ("Between fights" in the editor, `sites` in the file, up to 8) are where co-op enemies go
   when nothing is happening, and where they take the dead after a search. Maps work without them.
-- **Built-in maps** are in `shared/maps/`, in the same format, so the editor can open them.
+- **Built-in maps** are in `shared/maps/`, in the same format, so the editor can open them. The debug map is described below.
 - **Storage:** `worker/maps.ts` keeps files in R2 and the list in D1. A map saved while signed in
   belongs to that account and is listed for everyone. A guest's map is unlisted, and only the browser that saved
   it can change it. Saving it again while signed in claims it for the account.
@@ -356,6 +356,25 @@ draws it. Work in progress is kept in the browser until you save.
 - **Wind** has one speed and direction for the whole map and match (`shared/wind.ts`). The map editor sets a map's own, and
   "Wind" in the match setup can replace it. The server sends the result with the map, so everyone and every replay has the same.
 - **Water** slows soldiers and vehicles. Soldiers can't go deeper than 1.2 m.
+
+### Debug map
+
+"Debug map" in the map menu (`shared/maps/debug.ts`, or `?map=debug` in the address) is flat ground with a station for every
+feature. You start in the south facing north, and M shows the plan. Shots and explosions at the stations are out of the enemies' earshot.
+
+| Where | What to try |
+| --- | --- |
+| At the start | A machine gun crate on the left and a mortar crate on the right |
+| Left and right of the start | Jeep, UAZ, Humvee, pickup and truck on the left. BMP, Bradley, T-62, T-72, T-80 and M1 on the right. A road runs past them |
+| Straight ahead | Rows of sandbags, brick walls, fences, walls and crates from low to high, for cover and vaulting |
+| Behind those rows | Shooting range: the same targets at 10, 25, 50 and 100 m, with a wall behind them |
+| Ahead on the right | One of each building, walls, fuel drums, every kind of tree and rocks, to break |
+| Ahead on the left | Tall grass and bushes of three heights, then a street light and a floodlight (choose midnight) |
+| Far left | Eight squares of painted ground, then a pool that gets too deep to wade |
+| North, left | Two lone guards beside tall grass, for sneaking up, holds and hiding bodies. Behind them a walled post with buildings |
+| North, middle and right | An open camp with a radio, a patrol on foot and a UAZ with a crew. Both posts have a toilet, a place for bodies and a supply crate |
+
+Wave mode starts in the north, between the camp and the range. Time, weather and wind are in the match setup.
 
 ## Light and weather
 
@@ -608,7 +627,7 @@ crashes, damage and explosions.
 - **Armour** turns on the spot. The second seat aims and fires the turret, which never runs out but needs loading.
   R moves the driver to the gun, and Space takes the wheel back.
   Rifle bullets hardly scratch the hull, while grenades, mortars and shells do real damage. The crew inside can't be hit until it blows up.
-- Armour stands on no built-in map and comes in no wave. Place it in the map editor, with an enemy crew if you like.
+- Of the built-in maps only the debug map has armour, and it comes in no wave. Place it in the map editor, with an enemy crew if you like.
 - AI squad mates on follow get in with a player and get out with them. They never drive.
 - Vehicles placed for an enemy crew only have one in co-op. The crew stops and gets out when alerted, then drives
   on. In armour the driver and gunner stay in and fight. Once a vehicle is empty, players can take it.
