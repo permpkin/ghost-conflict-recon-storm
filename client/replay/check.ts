@@ -103,6 +103,7 @@ const outfit: Check = (v) => {
 };
 const recruit = object({
   id: soldier, team, role: one(...SQUAD_ROLES), outfit, name: text(64), squad: maybe(int(0, MOST_SOLDIERS / SQUAD_SIZE)), radio: yes,
+  wave: maybe(object({ skill: num(0, 1) })),
 });
 const recruits = list(recruit, MOST_SOLDIERS);
 const snap = {

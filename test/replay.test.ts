@@ -208,6 +208,7 @@ describe("replay files from strangers", () => {
       (p) => (p.key[0].soldiers[0].id = 3),
       (p) => (p.key[0].soldiers[0].outfit.model = "toString"),
       (p) => (p.key[0].soldiers[0].name = { a: 1 }),
+      (p) => (p.key[0].soldiers[0].wave = { skill: "9" }),
       (p) => p.key.shift(),
     ];
     for (const change of bad) expect(isPart(good(change), span), String(change)).toBe(false);

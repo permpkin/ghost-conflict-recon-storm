@@ -13,6 +13,8 @@ const SETTLE_FRAMES = 4;
 /** Seconds ahead that someone's way is shown, and metres between two points on it. */
 const AHEAD = 6;
 const APART = 0.5;
+/** Metres between two updates that nobody covers by walking or driving, so they were put somewhere else. */
+const JUMP = 30;
 /** Most seconds to animate in one frame, however fast it plays. */
 const LONGEST_STEP = 0.25;
 
@@ -112,13 +114,16 @@ export class Replay extends MatchFeed {
 
   private lookAhead(): Map<number, (Waypoint & { tick: number })[]> {
     const ways = new Map<number, (Waypoint & { tick: number })[]>();
+    const ended = new Set<number>();
     for (const [id, x, y, z] of this.timeline.latest?.s ?? []) ways.set(id, [{ x, y, z, tick: 0 }]);
     for (const m of [...this.queue.slice(this.at), ...(this.loaded.get(this.part + 1)?.messages ?? [])]) {
       if (m.t !== "snap") continue;
       if (m.tick > this.now + AHEAD * TICK_RATE) break;
       for (const [id, x, y, z] of m.s) {
         const way = ways.get(id);
-        if (way && distance2d(way.at(-1)!, { x, z }) >= APART) way.push({ x, y, z, tick: m.tick });
+        const step = way ? distance2d(way.at(-1)!, { x, z }) : 0;
+        if (step > JUMP) ended.add(id);
+        if (way && step >= APART && !ended.has(id)) way.push({ x, y, z, tick: m.tick });
       }
     }
     return ways;
