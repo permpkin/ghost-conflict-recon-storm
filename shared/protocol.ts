@@ -260,6 +260,11 @@ export const isTargetOf = ([, , team, squad]: TargetRow, of: { team: Team; squad
 
 /** What an enemy is busy with: [soldier, index into JOBS, stage, x, z, y on levels or null, what or who it is about or null]. */
 export type JobRow = [number, number, 0 | 1, number, number, number | null, number | null];
+/** [soldier, 1 when something happened, 2 on alert with the gun up]. Everyone else is at ease. */
+export type PostureRow = [number, 1 | 2];
+/** [alert level, 1 when nothing has happened for a while, so that it will fall] */
+export type AlarmRow = [level: 0 | 1 | 2 | 3, calm: 0 | 1];
+
 /** A box enemies carry about: [id, x, y, z, soldier carrying it or null] */
 export type CargoRow = [number, number, number, number, number | null];
 
@@ -356,8 +361,10 @@ export interface Snapshot {
   g: GrenadeRow[];
   a: AlertRow[];
   j: JobRow[];
-  /** Enemies who are on edge after an alarm. */
-  w: number[];
+  /** Enemies who aren't at ease. */
+  w: PostureRow[];
+  /** How bad the enemies think it is, in co-op. */
+  alarm: AlarmRow | null;
   c: CargoRow[];
   e: GameEvent[];
   /** By vehicle id. */

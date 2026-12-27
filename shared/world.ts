@@ -1,4 +1,5 @@
 import { Arsenal, type Placed } from "./arsenal";
+import { Alarm } from "./alarm";
 import { ALERT, Awareness } from "./awareness";
 import { Chain } from "./chain";
 import { Chores } from "./chores";
@@ -36,6 +37,7 @@ import {
   ALONE,
   type AiInput,
   type ArmsState,
+  type AlarmRow,
   type CargoRow,
   DEFAULT_SIZE,
   type GameEvent,
@@ -50,6 +52,7 @@ import {
   type OwnState,
   type HeardRow,
   type JobRow,
+  type PostureRow,
   MAX_ROUNDS,
   ROUND_SECONDS,
   ROUNDS_TO_WIN,
@@ -278,6 +281,7 @@ export class World {
   private chain: Chain | null = null;
   private chores: Chores | null = null;
   private vigil: Vigil | null = null;
+  private alarm: Alarm | null = null;
   holds!: Holds<Soldier>;
   private hauls!: Hauls<Soldier>;
   private targets!: Targets;
@@ -1199,7 +1203,7 @@ export class World {
       explode: (at, by, blast) => this.explode(at, by, blast),
       launched: (s, from) => {
         s.firedAt = s.flashedAt = this.tick;
-        this.awareness.heard(s.team, from, ALERT.hearing);
+        this.awareness.heard(s.team, from, ALERT.hearing, undefined, "shot");
       },
       random: this.random,
     });
@@ -1218,7 +1222,7 @@ export class World {
     });
     this.marks = [];
     this.waves = null;
-    this.chain = this.chores = this.vigil = null;
+    this.chain = this.chores = this.vigil = this.alarm = null;
     // Sides swap ends every round, because maps aren't symmetrical.
     const end = (team: Team) => this.map.spawns[(team + this.matchRound - 1) % 2];
     this.starts = [this.entries ? waveStart(this.map) : end(0), end(1)];
@@ -1231,15 +1235,21 @@ export class World {
       const isOpen = (x: number, z: number) => this.isOpen(x, z);
       const isBusy = (id: number) => this.fleet.rideOf(id) !== null || this.arsenal.gunOf(id) !== null || this.holds.involves(id);
       if (!this.entries) {
-        this.vigil = new Vigil(this.soldiers, this.awareness, this.map, {
-          isBusy: (id) => isBusy(id) || isKnockedDown(this.soldiers[id].body),
+        const alarm = new Alarm(this.soldiers, this.fleet, this.awareness, this.map, isOpen, (id) => this.arsenal.gunOf(id) !== null || this.holds.involves(id));
+        this.alarm = alarm;
+        this.vigil = new Vigil(this.soldiers, this.awareness, alarm, this.map, {
+          isBusy: (id) => isBusy(id) || alarm.jobs.has(id) || isKnockedDown(this.soldiers[id].body),
           isAsleep: (id) => this.chores?.jobs.get(id)?.kind === "doze",
         }, this.tick);
-        this.chores = new Chores(this.soldiers, this.fleet, this.awareness, this.map, isOpen, this.vigil, this.tick);
+        this.chores = new Chores(this.soldiers, this.fleet, this.awareness, this.map, isOpen, {
+          isWary: (id) => alarm.posture(id) > 0,
+          hasJob: (id) => alarm.jobs.has(id) || (this.vigil?.jobs.has(id) ?? false),
+        }, this.tick);
       }
       this.chain = new Chain(this.soldiers, this.awareness, this.map, isOpen, {
         emit: (e) => this.events.push(e),
-        isBusy,
+        isBusy: (id) => isBusy(id) || (this.alarm?.jobs.has(id) ?? false),
+        keepsSearching: (id) => this.alarm?.keepsSearching(id) ?? false,
         cleared: (by) => {
           this.vigil?.cleared(by);
           this.chores?.cleared(by);
@@ -1455,12 +1465,16 @@ export class World {
   /** What enemies are busy with, and anyone who drags a body. */
   jobRows(): JobRow[] {
     const hauls = this.hauls.all.map(({ by, body, until }) => [by.id, { x: body.body.x, y: body.body.y, z: body.body.z, kind: "drag", stage: 1, other: body.id, until }] as const);
-    return [...(this.chain?.jobs ?? []), ...(this.vigil?.jobs ?? []), ...(this.chores?.jobs ?? []), ...hauls].map(([id, job]) => jobRow(this.map, id, job));
+    return [...(this.chain?.jobs ?? []), ...(this.vigil?.jobs ?? []), ...(this.alarm?.jobs ?? []), ...(this.chores?.jobs ?? []), ...hauls].map(([id, job]) => jobRow(this.map, id, job));
   }
 
-  /** Enemies who are on edge after an alarm. */
-  edgeRow(): number[] {
-    return this.vigil?.onEdge() ?? [];
+  /** Enemies who aren't at ease. */
+  postureRows(): PostureRow[] {
+    return this.alarm?.postures() ?? [];
+  }
+
+  alarmRow(): AlarmRow | null {
+    return this.alarm?.row() ?? null;
   }
 
   cargoRows(): CargoRow[] {
@@ -1542,6 +1556,7 @@ export class World {
     if (this.phase === "playing") {
       this.stepNoise();
       this.awareness.step(this.tick);
+      this.alarm?.step(this.tick);
       this.chain?.step(this.tick);
       this.vigil?.step(this.tick);
       this.chores?.step(this.tick);
@@ -1560,8 +1575,8 @@ export class World {
   }
 
   /** Only placed enemies listen, and those exist only in co-op. */
-  private noise(by: Soldier, at: Vec3, reach: number): void {
-    if (this.mode === "coop") this.awareness.heard(by.team, at, reach);
+  private noise(by: Soldier, at: Vec3, reach: number, sort?: "blast"): void {
+    if (this.mode === "coop") this.awareness.heard(by.team, at, reach, undefined, sort);
   }
 
   /** Footsteps and engines. AI squad mates tread as quietly as whoever leads them, so theirs only count under a commander. */
@@ -1718,7 +1733,7 @@ export class World {
     applyKick(s.body, s.outfit);
     s.firedAt = this.tick;
     if (quiet === null) s.flashedAt = this.tick;
-    this.awareness.heard(s.team, from, quiet ?? ALERT.hearing);
+    this.awareness.heard(s.team, from, quiet ?? ALERT.hearing, undefined, "shot");
     const push = { at: head, dir, force: forceAt(gun.calibre, 0) };
     this.damage(prisoner, Math.max(prisoner.hp, gun.damage * ZONE_DAMAGE.head), "head", s, push, { part: "head", joules: energyAt(gun.calibre, 0) });
   }
@@ -1879,7 +1894,7 @@ export class World {
   }
 
   explode(at: Vec3, by: Soldier, blast: Blast = DRUM_BLAST): void {
-    this.noise(by, at, STEALTH.explosion);
+    this.noise(by, at, STEALTH.explosion, "blast");
     this.events.push({ k: "blast", at: roundVec(at), radius: blast.radius, by: by.id });
     const caught: [Soldier, number][] = [];
     for (const s of this.soldiers) {

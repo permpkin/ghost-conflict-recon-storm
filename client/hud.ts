@@ -1,4 +1,4 @@
-import type { Order, PlayerInfo, RosterEntry, SoldierRow } from "../shared/protocol";
+import type { AlarmRow, Order, PlayerInfo, RosterEntry, SoldierRow } from "../shared/protocol";
 import { FIRE_MODES, gunIn, type Outfit, type Role } from "../shared/loadout";
 import { isSilenced } from "../shared/silencer";
 import { type Body, fireMode, Life, type LifeId, MAX_HP } from "../shared/soldier";
@@ -29,6 +29,7 @@ export class Hud {
   private readonly deathHint = find("death-hint");
   private readonly deathNote = find("death-note");
   private readonly offer = find("replay-offer");
+  private readonly alarm = find("alarm");
   private readonly objective = find("objective");
   private readonly score = find("score");
   private readonly link = find("link");
@@ -178,6 +179,16 @@ export class Hud {
     setText(this.weaponName, name);
     setText(this.ammo, `${Math.round(Math.abs(speed) * 3.6)} km/h`);
     setText(this.stance, `Condition ${Math.round(hp * 100)}%${flats ? ` · ${flats} flat ${flats > 1 ? "tyres" : "tyre"}` : ""}`);
+  }
+
+  /** The enemies' alert level in stars, which blink when it is about to fall. Null where there is none. */
+  setAlarm(row: AlarmRow | null): void {
+    this.alarm.hidden = !row || row[0] === 0;
+    if (!row || row[0] === 0) return;
+    const [level, calm] = row;
+    setText(this.alarm, "★".repeat(level) + "☆".repeat(3 - level));
+    this.alarm.setAttribute("aria-label", `Alert level ${level} of 3`);
+    this.alarm.className = `level${level}${calm ? " calm" : ""}`;
   }
 
   setStatus(objective: string, score: string, link: string): void {

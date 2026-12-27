@@ -22,6 +22,7 @@ import {
   type GrenadeRow,
   type JobRow,
   MOODS,
+  type PostureRow,
   type OrderRow,
   type PlayerInfo,
   ORDERS,
@@ -273,16 +274,30 @@ const NOOK_SEARCH = 1.5;
 /** How long to stay in cover, looking out now and then, after losing sight of the enemy. */
 const COVER_PATIENCE = 6;
 /** Placed enemies who come under fire run this far for cover, and those told of a fight elsewhere come this close by themselves. */
-const COVER_REACH = 16;
+const COVER_REACH = 22;
 const APPROACH = 25;
 /** How sure they have to be of someone to go and look, once this little is left of it. */
 const GLIMPSE = { sure: 0.55, gone: 0.35 };
-/** How well enemies notice things while doing something else, and on edge. A sleeper only wakes to noises, or to someone right in front of them. */
+/** How well enemies notice things while doing something else. A sleeper only wakes to noises, or to someone right in front of them. */
 const NOTICE: Partial<Record<JobKind, number>> = { chat: 0.55, smoke: 0.65, relieve: 0.4, fetch: 0.7, doze: 0.05 };
-const ON_EDGE = 1.6;
+/**
+ * How far guards see, how quickly they notice someone and how long they take to react: at ease, wary once something happened,
+ * and on alert. Share of the usual.
+ */
+const SENSES = [
+  { sight: 0.72, notice: 0.55, reaction: 1.2 },
+  { sight: 1, notice: 1, reaction: 1 },
+  { sight: 1.15, notice: 1.8, reaction: 0.65 },
+] as const;
+/** Out in the open with a player further off than this, some lie down. Closer than `near` they stay on their feet. */
+const LOW = { prone: 20, near: 7 };
+/** Guards on alert keep watch from behind something this close to where they would stand. */
+const WATCH_COVER = 6;
+/** Someone who runs for help only stops to fight a player this close. */
+const RUN_PAST = 9;
 /** Only so many go to look where a noise came from. The others keep watch behind them, if they heard it within this distance. */
 const CURIOUS = { go: 2, together: 25 };
-/** Seconds between two looks over the shoulder on a walk, usually and on edge, and how long one takes. */
+/** Seconds between two looks over the shoulder on a walk, usually and after an alarm, and how long one takes. */
 const BACKWARD = { every: 23, onEdge: 9, lasts: 1.4 };
 /** They fire at where a shooter they can't see must be for this long. */
 const SUPPRESS = 4;
@@ -326,8 +341,8 @@ export class AiDirector {
   private given = new Map<number, Command>();
   /** What the server has enemies do, by soldier. */
   private jobs = new Map<number, Omit<Job, "until">>();
-  /** Placed enemies who are on edge after an alarm. */
-  private edgy: ReadonlySet<number> = new Set();
+  /** Placed enemies who aren't at ease: 1 for wary, 2 for on alert. */
+  private postures: ReadonlyMap<number, 1 | 2> = new Map();
   private cars: Car[] = [];
   private posts: Post[] = [];
   /** By vehicle id, for vehicles with an enemy crew. */
@@ -445,10 +460,10 @@ export class AiDirector {
     players: readonly Pick<PlayerInfo, "team" | "leads">[] = [],
     smoke: readonly Puff[] = [],
     jobs: readonly JobRow[] = [],
-    edgy: readonly number[] = [],
+    postures: readonly PostureRow[] = [],
     targets: readonly TargetRow[] = [],
   ): AiInput[] {
-    this.edgy = new Set(edgy);
+    this.postures = new Map(postures);
     this.takeTargets(targets);
     this.smoke = smoke;
     this.jobs = new Map(jobs.map(([id, kind, stage, x, z, y, other]) => [id, { kind: JOBS[kind], stage, x, y: y ?? undefined, z, other }]));
@@ -685,10 +700,7 @@ export class AiDirector {
     if (car) {
       b.throwing = null;
       const job = this.jobs.get(u.id);
-      if (job?.kind === "drive" && job.other === car.id) {
-        this.spot(u, b, skill);
-        return this.driveTo(car, { ...NO_ORDER, kind: "go", x: job.x, y: job.y, z: job.z });
-      }
+      if ((job?.kind === "drive" || job?.kind === "flank") && job.other === car.id) return this.rideOn(u, b, car, job, skill);
       return u.crew === car.id ? this.crewAboard(u, b, car) : this.rideAlong(u, b, car, skill, order);
     }
     if (u.dive !== Dive.None) {
@@ -729,6 +741,11 @@ export class AiDirector {
       return gun ? this.goToPost(u, b, gun) : this.watch(u, b, skill, order, post);
     }
     const enemy = this.spot(u, b, skill);
+    const task = this.jobs.get(u.id);
+    if ((task?.kind === "run" || task?.kind === "flank") && !(enemy && distance2d(u, enemy) < RUN_PAST)) {
+      this.dropCover(b);
+      return this.advance(u, b, task, { sprint: true });
+    }
     if (b.dash) return this.dashOn(u, b, b.dash);
     const mark = enemy ?? b.lead;
     const quiet = low || (enemy !== null && this.waitsForLeader(u, enemy, order));
@@ -1068,6 +1085,21 @@ export class AiDirector {
     return { ...hold, mx: steer, mz: throttle, buttons: handbrake ? Button.Handbrake : 0 };
   }
 
+  /** An enemy in a vehicle the server sends somewhere. Those without the wheel shoot at whoever they see. */
+  private rideOn(u: Unit, b: Brain, car: Car, job: Omit<Job, "until">, skill: Skill): Input {
+    b.path = [];
+    b.goal = null;
+    this.dropCover(b);
+    const enemy = this.spot(u, b, skill);
+    const seat = car.seats.indexOf(u.id);
+    // Not before everyone is in.
+    if (seat === 0) return this.driveTo(car, job.stage === 0 ? NO_ORDER : { ...NO_ORDER, kind: "go", x: job.x, y: job.y, z: job.z });
+    const { shut, turret } = dutyOf(car.kind, seat);
+    if (turret) return this.layTurret(u, b, car, turret, enemy, skill);
+    if (enemy && !shut) return { ...this.fight(u, b, enemy, skill, NO_ORDER), mx: 0, mz: 0 };
+    return input(STILL, headingOf(car.pose.q) + VEHICLES[car.kind].seats[seat].yaw, 0, Stance.Crouch, 0);
+  }
+
   private rideAlong(u: Unit, b: Brain, car: Car, skill: Skill, order: Command): Input {
     b.path = [];
     b.goal = null;
@@ -1238,8 +1270,9 @@ export class AiDirector {
     // Someone in view who isn't recognised yet, and how much surer of them this moment makes us.
     let glimpse: Unit | null = null;
     let surer = 0;
+    const senses = this.sensesOf(u, b);
     const doing = b.lead ? undefined : this.jobs.get(u.id)?.kind;
-    const heed = ((doing && NOTICE[doing]) ?? 1) * (this.edgy.has(u.id) ? ON_EDGE : 1);
+    const heed = ((doing && NOTICE[doing]) ?? 1) * senses.notice;
     for (const o of this.units) {
       if (o.team === u.team || o.life !== Life.Active || !o.seen || o.held || this.prey.has(o.id)) continue;
       if (this.spares(u, o)) continue;
@@ -1250,7 +1283,7 @@ export class AiDirector {
       const close = d <= STEALTH.reveal;
       if (look.hidden && !close) continue;
       const wary = known || b.lead !== null || b.confusedSince !== null;
-      let range = Math.max(skill.sight * this.map.sight * Math.max(look.range, underTorch(this.map, u, o)) * (known ? 1.25 : wary ? 1.15 : 1), STEALTH.reveal + 0.5);
+      let range = Math.max(skill.sight * senses.sight * this.map.sight * Math.max(look.range, underTorch(this.map, u, o)) * (known ? 1.25 : wary ? 1.15 : 1), STEALTH.reveal + 0.5);
       if (d > range || d > bestD) continue;
       const off = Math.abs(angleDelta(watch ?? u.yaw, headingTo(u, o)));
       if (off > ((wary || close) && watch === null ? 1.9 : FIELD_OF_VIEW)) continue;
@@ -1284,7 +1317,7 @@ export class AiDirector {
     if (b.target !== best.id) {
       b.target = best.id;
       b.spottedAt = this.now;
-      b.think = skill.reaction * (1 + DOUBT * (1 - b.sure));
+      b.think = skill.reaction * senses.reaction * (1 + DOUBT * (1 - b.sure));
     }
     b.seenAt = this.now;
     // The server passes this on for placed enemies.
@@ -1298,6 +1331,17 @@ export class AiDirector {
       }
     }
     return best;
+  }
+
+  /** Squads and waves are always the same. Whoever knows of a player isn't at ease any more, whatever the others think. */
+  private sensesOf(u: Unit, b: Brain): (typeof SENSES)[number] {
+    if (!isPlaced(u)) return SENSES[1];
+    const posture = this.postures.get(u.id) ?? 0;
+    return SENSES[posture === 0 && (b.lead || b.confusedSince !== null) ? 1 : posture];
+  }
+
+  private isOnAlert(u: Unit): boolean {
+    return this.postures.get(u.id) === 2;
   }
 
   /** How much someone stands out to `viewer`, as a share of sight range. */
@@ -1433,7 +1477,8 @@ export class AiDirector {
       return input(STILL, aim.yaw, aim.pitch, u.stance, 0);
     }
     this.pace(u, b, d);
-    const fire = this.fires(u, b, aim.yaw);
+    // Nobody shoots past a comrade on the run.
+    const fire = this.fires(u, b, aim.yaw) && !(enemy.holding && u.speed > 1);
 
     if (this.isSentUp(u, b)) {
       // Out in the open for as long as it lasts, and then into the next cover.
@@ -1460,7 +1505,8 @@ export class AiDirector {
       }
     }
     let move = { mx: 0, mz: 0 };
-    let stance: StanceId = d > 18 ? Stance.Crouch : Stance.Stand;
+    // Past a prisoner they need the best view they can get.
+    let stance: StanceId = isPlaced(u) ? (enemy.holding ? Stance.Stand : this.keepLow(u, enemy)) : d > 18 ? Stance.Crouch : Stance.Stand;
     const post = order.kind === "go" ? this.stationOf(u, b, order) : null;
     if (post && distance2d(u, post) > 2) {
       // Keep moving to the marker, shooting on the way.
@@ -1511,9 +1557,10 @@ export class AiDirector {
     if (job?.kind === "report") return input(STILL, u.yaw, 0, Stance.Stand, 0);
     if (job?.kind === "look" || job?.kind === "sweep") {
       this.dropCover(b);
-      // Glance around once there.
-      if (job.stage === 1) return input(STILL, u.yaw + (u.id % 2 === 0 ? 0.15 : -0.15), 0, Stance.Stand, 0);
-      return this.advance(u, b, job, { aim: job.kind === "look" && distance2d(u, job) < 18 });
+      // Down behind something if there is anything, they glance around once there.
+      if (job.stage === 1) return input(STILL, u.yaw + (u.id % 2 === 0 ? 0.15 : -0.15), 0, this.getDown(u), Button.Aim);
+      const near = distance2d(u, job);
+      return this.advance(u, b, job, { aim: job.kind === "look" && near < 18, stance: near < 10 ? Stance.Crouch : Stance.Stand });
     }
     const age = this.now - b.leadAt;
     // No use shooting before they have a fair idea where to.
@@ -1537,7 +1584,7 @@ export class AiDirector {
     if (!b.cover) {
       b.path = [];
       b.goal = null;
-      const still = input(STILL, yaw, 0, Stance.Crouch, Button.Aim);
+      const still = input(STILL, yaw, 0, this.keepLow(u, lead), Button.Aim);
       return threatened ? this.suppress(u, b, lead, skill, still) : still;
     }
     if (distance2d(u, b.cover) > (b.settled ? 0.8 : NOOK_REACH)) {
@@ -1550,7 +1597,18 @@ export class AiDirector {
     return threatened && !(this.now < b.duckUntil) ? this.suppress(u, b, lead, skill, act) : act;
   }
 
-  /** Shot at, but where from? Freeze for a moment, then get low and look this way and that. Some shuffle about. */
+  /** How to stand in the open with a player about: as low as they can and still see them. More than half lie down when it is far. */
+  private keepLow(u: Unit, at: Point): StanceId {
+    const d = distance2d(u, at);
+    if (d < LOW.near) return Stance.Stand;
+    const chest = { x: at.x, y: (at.y ?? standingHeight(this.map, at.x, at.z, Infinity)) + 1.1, z: at.z };
+    const seesFrom = (stance: StanceId) => hasLineOfSight(this.map, { x: u.x, y: u.y + eyeHeight(stance) - 0.12, z: u.z }, chest);
+    if (d > LOW.prone && u.id % 5 < 3 && seesFrom(Stance.Prone)) return Stance.Prone;
+    // Without a view from either, there is no reason to stand up for it unless somebody is there to shoot at.
+    return seesFrom(Stance.Crouch) || !seesFrom(Stance.Stand) ? Stance.Crouch : Stance.Stand;
+  }
+
+  /** Shot at, but where from? Freeze for a moment, then get behind something close by, or else flat or low, and look this way and that. */
   private lookAbout(u: Unit, b: Brain, since: number): Input {
     this.dropCover(b);
     b.leg = b.leg === "done" ? "done" : null;
@@ -1558,12 +1616,24 @@ export class AiDirector {
     if (b.lookYaw === null || this.now > b.wanderAt) {
       b.wanderAt = this.now + 0.6 + this.random() * 0.8;
       b.lookYaw = u.yaw + (this.random() < 0.5 ? -1 : 1) * (0.7 + this.random() * 1.4);
-      b.goal = u.id % 3 === 0 ? this.pointIn({ x: u.x, y: u.y, z: u.z, radius: 4 }) : null;
+      b.goal = this.shelterNear(u, u, WATCH_COVER);
+      if (b.goal && distance2d(u, b.goal) < 0.8) b.goal = null;
       b.path = [];
       b.replanAt = 0;
     }
     if (b.goal && distance2d(u, b.goal) > 0.8) return input(this.moveTo(u, b, b.goal, b.lookYaw), b.lookYaw, 0, Stance.Crouch, 0);
-    return input(STILL, b.lookYaw, 0, Stance.Crouch, Button.Aim);
+    return input(STILL, b.lookYaw, 0, this.getDown(u), Button.Aim);
+  }
+
+  /** Looking about for a player who could be anywhere: crouched behind something, and in the open half of them lie down. */
+  private getDown(u: Unit): StanceId {
+    return u.id % 2 === 0 && !this.shelterNear(u, u, 1.2) ? Stance.Prone : Stance.Crouch;
+  }
+
+  /** A free place right behind something, on the side of it that faces `from`. */
+  private shelterNear(u: Unit, from: Point, reach: number, at: Point = u): Point | null {
+    const spot = coverSpot(this.map, at, from, reach, this.parkedCovers());
+    return spot && !this.isTaken(u, spot) && this.nav.nearestOpen(spot, 1) ? { x: spot.x, y: this.map.level ? spot.y : undefined, z: spot.z } : null;
   }
 
   /** Fire bursts at a place while doing `act`, as long as the bullets get somewhere and nobody is in the way. */
@@ -1777,18 +1847,30 @@ export class AiDirector {
     const car = this.ownCar(u);
     if (car) return this.climbIn(u, b, car, true);
     const route = this.routeOf(u);
-    if (route && b.leg !== "done") return this.lookBack(u, this.followRoute(u, b, route));
+    // On alert the gun stays up.
+    const ready = this.isOnAlert(u);
+    const gun = ready ? Button.Aim : 0;
+    if (route && b.leg !== "done") {
+      const walk = this.lookBack(u, this.followRoute(u, b, route));
+      return { ...walk, buttons: walk.buttons | gun };
+    }
     const away = distance2d(u, zone) > zone.radius + 2;
     if (this.now > b.wanderAt) {
       b.wanderAt = this.now + 6 + this.random() * 9;
-      if (this.edgy.has(u.id)) b.wanderAt -= 3;
+      if (this.postures.has(u.id)) b.wanderAt -= 3;
       b.lookYaw = this.random() * Math.PI * 2;
       b.goal = away || this.random() < 0.7 ? this.pointIn(zone) : null;
+      if (ready) {
+        // From behind something they look out, away from the middle of the post.
+        const place = b.goal ?? u;
+        b.goal = this.shelterNear(u, zone, WATCH_COVER, place) ?? b.goal;
+        b.lookYaw = headingTo(zone, place) + (this.random() - 0.5) * 1.6;
+      }
       b.path = [];
       b.replanAt = 0;
     }
-    if (b.goal && distance2d(u, b.goal) > 1) return this.lookBack(u, this.advance(u, b, b.goal, { slow: !away }));
-    return input(STILL, b.lookYaw ?? u.yaw, 0, Stance.Stand, 0);
+    if (b.goal && distance2d(u, b.goal) > 1) return this.lookBack(u, this.advance(u, b, b.goal, { slow: !away, aim: ready }));
+    return input(STILL, b.lookYaw ?? u.yaw, 0, ready ? Stance.Crouch : Stance.Stand, gun);
   }
 
   /** The closest of those who heard the same thing. */
@@ -1804,7 +1886,7 @@ export class AiDirector {
 
   /** Now and then a walker stops and turns round, more often on edge. Each has their own rhythm. */
   private lookBack(u: Unit, walk: Input): Input {
-    const every = this.edgy.has(u.id) ? BACKWARD.onEdge : BACKWARD.every + (u.id % 5) * 2;
+    const every = this.postures.has(u.id) ? BACKWARD.onEdge : BACKWARD.every + (u.id % 5) * 2;
     const beat = (this.now + u.id * 3.7) % every;
     if (this.now < every || beat > BACKWARD.lasts || (walk.mx === 0 && walk.mz === 0)) return walk;
     return input(STILL, walk.yaw + Math.PI, 0, Stance.Stand, 0);
@@ -1879,7 +1961,7 @@ export class AiDirector {
       b.replanAt = 0;
     }
     if (b.goal && distance2d(u, b.goal) > 1) return this.advance(u, b, b.goal, {});
-    return input(STILL, b.lookYaw ?? u.yaw, 0, Stance.Stand, Button.Aim);
+    return input(STILL, b.lookYaw ?? u.yaw, 0, Stance.Crouch, Button.Aim);
   }
 
   private followRoute(u: Unit, b: Brain, route: Route): Input {

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { ALERT } from "../shared/awareness";
 import { type GameMap, hasLineOfSight } from "../shared/map";
-import { type AlertRow, type JobRow, MOODS } from "../shared/protocol";
+import { type AlertRow, type JobRow, MOODS, type PostureRow } from "../shared/protocol";
 import { eyeHeight, Life } from "../shared/soldier";
 import { wordsOf } from "./errands";
 import type { SoldierState } from "./soldier-view";
@@ -13,14 +13,17 @@ const LINGER = 0.4;
 /** Seconds that "!" and "Back to patrol" stay up. */
 const ALARM_TIME = 1.4;
 const CALM_TIME = 2.5;
+/** Someone on alert who hears something says so for this long. */
+const POINT_TIME = 1.8;
 /** Losing sight of a player for less than this isn't a new alarm. */
 const ALARM_PAUSE = 3;
 /** Room for the mark of an enemy the squad has marked, in pixels. */
 const ABOVE_MARK = 40;
 
-type Show = "alarm" | "hunting" | "curious" | "confused" | "calm" | "none";
+type Show = "alarm" | "there" | "hunting" | "curious" | "confused" | "calm" | "none";
 const TEXT: Record<Show, [mark: string, label: string]> = {
   alarm: ["!", ""],
+  there: ["!", "Over there!"],
   hunting: ["?", "Hunting"],
   curious: ["?", "What was that?"],
   confused: ["?!", "Where from?"],
@@ -41,6 +44,8 @@ interface Sign {
   /** Seconds left of "!", and since this enemy last saw a player. */
   alarm: number;
   sinceWatching: number;
+  /** Seconds left of "Over there!". */
+  there: number;
   /** Has known of a player since the sign went up. */
   alerted: boolean;
   /** Seconds left of "Back to patrol", once they have given up. */
@@ -60,7 +65,7 @@ export class EnemySigns {
   }
 
   /** `alerts` is null while no round is running. */
-  update(dt: number, camera: THREE.PerspectiveCamera, alerts: readonly AlertRow[] | null, states: readonly SoldierState[], jobs: readonly JobRow[] = [], marked: ReadonlySet<number> = new Set()): void {
+  update(dt: number, camera: THREE.PerspectiveCamera, alerts: readonly AlertRow[] | null, states: readonly SoldierState[], jobs: readonly JobRow[] = [], marked: ReadonlySet<number> = new Set(), postures: readonly PostureRow[] = []): void {
     if (!alerts) {
       if (this.signs.size > 0) this.reset();
       return;
@@ -68,6 +73,11 @@ export class EnemySigns {
     const rows = new Map(alerts.map((r) => [r[0], r]));
     const words = new Map(jobs.flatMap((j) => (wordsOf(j) ? [[j[0], wordsOf(j)!] as const] : [])));
     for (const id of [...rows.keys(), ...words.keys()]) if (!this.signs.has(id)) this.signs.set(id, this.add());
+    // On alert there is no wondering what that was.
+    for (const [id, posture] of postures) {
+      const sign = this.signs.get(id);
+      if (posture === 2 && sign && !sign.alerted && MOODS[rows.get(id)?.[4] ?? 0] === "hunting") sign.there = POINT_TIME;
+    }
     for (const [id, sign] of this.signs) {
       const s = states[id];
       const row = rows.get(id);
@@ -91,6 +101,7 @@ export class EnemySigns {
     const left = row?.[5] ?? null;
 
     sign.alarm -= dt;
+    sign.there -= dt;
     sign.sinceWatching += dt;
     if (mood === "watching") {
       if (sign.sinceWatching > ALARM_PAUSE) sign.alarm = ALARM_TIME;
@@ -100,6 +111,7 @@ export class EnemySigns {
     let show: Show = sign.alerted ? "calm" : "none";
     if (row && sign.alarm > 0) show = "alarm";
     else if (mood === "watching") show = "none";
+    else if (mood === "hunting" && sign.there > 0) show = "there";
     else if (mood) show = mood;
     if (show !== sign.show) {
       sign.show = show;
@@ -139,7 +151,7 @@ export class EnemySigns {
     root.hidden = mood.hidden = call.hidden = true;
     this.layer.append(root);
     return {
-      root, mood, mark, label, words, call, time, alerted: false, show: "none", seenFor: 0, alarm: 0, sinceWatching: Infinity, calm: CALM_TIME,
+      root, mood, mark, label, words, call, time, alerted: false, show: "none", seenFor: 0, alarm: 0, there: 0, sinceWatching: Infinity, calm: CALM_TIME,
     };
   }
 }

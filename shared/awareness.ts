@@ -1,3 +1,4 @@
+import type { Alarm } from "./alarm";
 import { climateOf } from "./conditions";
 import { Grip } from "./hold";
 import { type GameMap, hasLineOfSight } from "./map";
@@ -133,6 +134,8 @@ export class Awareness {
   private readonly alerts = new Map<number, Alert>();
   /** Asked whenever someone has searched for long enough. They go on until it says yes. */
   givesUp: (id: number) => boolean = () => true;
+  /** How bad things are, for enemies in a mission. */
+  alarm: Alarm | null = null;
   /** Ticks left until a carrier's call goes out. */
   private readonly calls = new Map<number, number>();
   private readonly quietUntil = new Map<number, number>();
@@ -157,28 +160,38 @@ export class Awareness {
     alert.clue = 1;
     alert.dazedUntil = 0;
     if (!watching) alert.shoutAt = Math.max(alert.shoutAt, this.tick + ALERT.shoutDelay * TICK_RATE);
+    this.alarm?.fight(s);
     this.startCall(s);
   }
 
   /** The AI host says `s` had a glimpse of `target`, too short to be sure. They go and look, unless they know of something already. */
   glimpsed(s: Member, target: Member | undefined): void {
     if (!canKnow(s) || !target || target.team === s.team || target.life !== Life.Active || this.alerts.has(s.id)) return;
-    this.hint(this.learn(s, this.guess(target.body, ALERT.shoutError), this.tick, false), SURE.glimpse);
+    this.suspect(s, this.guess(target.body, ALERT.shoutError), SURE.glimpse);
+  }
+
+  /** Something is there. At ease they go and check, and on alert they are sure that it is a player. */
+  private suspect(s: Member, place: Place, worth: number): void {
+    const ready = this.alarm?.posture(s.id) === 2;
+    if (ready) this.alarm!.noise(s);
+    this.hint(this.learn(s, place, this.tick, ready), worth);
   }
 
   /**
-   * A noise that carries `loud` metres on a calm day tells everyone in earshot roughly where it came from, and they go and check. With `impact`, it was
+   * A noise that carries `loud` metres on a calm day tells everyone in earshot roughly where it came from, and they go and check. How far they hear a plain noise depends on how alert they are. With `impact`, it was
    * a shot: whoever it lands near is under attack. They are confused at first, and hunt the shooter once they know more. Every
    * shot makes them a little surer.
    */
-  heard(team: Team, from: Vec3, loud: number, impact?: Place): void {
-    const reach = loud * climateOf(this.map).hearing;
+  heard(team: Team, from: Vec3, loud: number, impact?: Place, sort: "noise" | "shot" | "blast" = "noise"): void {
+    const carries = loud * climateOf(this.map).hearing;
     for (const s of this.soldiers) {
       if (!canKnow(s) || s.team === team) continue;
+      const reach = carries * (sort === "noise" && !impact ? (this.alarm?.hearing(s.id) ?? 1) : 1);
       const range = distance2d(s.body, from);
       const attacked = impact !== undefined && distance2d(s.body, impact) <= ALERT.nearMiss;
       if (range > reach && !attacked) continue;
       const known = this.alerts.get(s.id);
+      if (impact) this.alarm?.fight(s);
       const worth = impact ? this.worthOf(range, reach, distance2d(s.body, impact)) : 0;
       if (known && this.tick - known.at < REHEAR_TICKS && (known.chase || !attacked)) {
         known.clue = Math.max(known.clue, Math.min(SURE.shots, known.clue + worth));
@@ -187,7 +200,8 @@ export class Awareness {
       // Walls and hills muffle everything quieter than a shot.
       if (!impact && range > reach * MUFFLED && !hasLineOfSight(this.map, { ...from, y: from.y + 1 }, eyePosition(s.body))) continue;
       if (!impact) {
-        this.hint(this.learn(s, this.guess(from, (range * ALERT.hearingError) / 2), this.tick, false), SURE.noise);
+        if (sort === "blast") this.alarm?.blast(s);
+        this.suspect(s, this.guess(from, (range * ALERT.hearingError) / 2), SURE.noise);
         continue;
       }
       this.shotAt(s, from, (range * ALERT.hearingError) / 2, attacked, worth);
@@ -199,14 +213,15 @@ export class Awareness {
    * hit, if they live, hunts the shooter.
    */
   heardSilenced(team: Team, from: Vec3, reach: number, impact: Place, struck: number | null): void {
-    this.heard(team, from, reach);
+    this.heard(team, from, reach, undefined, "shot");
     for (const s of this.soldiers) {
       if (!canKnow(s) || s.team === team) continue;
       if (s.id === struck) {
+        this.alarm?.fight(s);
         this.shotAt(s, from, (distance2d(s.body, from) * SILENCER.error) / 2, true, SURE.struck);
       } else if (distance2d(s.body, impact) <= SILENCER.thud) {
         const known = this.alerts.get(s.id);
-        if (!known || this.tick - known.at >= REHEAR_TICKS) this.hint(this.learn(s, this.guess(impact, 0.5), this.tick, false), SURE.noise);
+        if (!known || this.tick - known.at >= REHEAR_TICKS) this.suspect(s, this.guess(impact, 0.5), SURE.noise);
       }
     }
   }
@@ -364,12 +379,19 @@ export class Awareness {
     this.calls.set(s.id, ALERT.callTime * TICK_RATE);
   }
 
+  /** Things got worse, so there is something new to say. */
+  callAgain(s: Member): void {
+    if (!this.alerts.has(s.id)) return;
+    this.quietUntil.delete(s.id);
+    this.startCall(s);
+  }
+
   private call(s: Member, alert: Alert): void {
     this.calls.delete(s.id);
     this.quietUntil.set(s.id, this.tick + ALERT.callPause * TICK_RATE);
     this.emit({ k: "radio", id: s.id, sent: true });
     // People who learn it over the radio don't pass it on, or one call would wake the whole map.
-    this.tell(s, alert, ALERT.radioRange, ALERT.radioError, SURE.radio);
+    this.tell(s, alert, this.alarm?.radioRange(s.id) ?? ALERT.radioRange, ALERT.radioError, SURE.radio, true);
   }
 
   private listeners(from: Member, range: number): Member[] {
@@ -380,12 +402,16 @@ export class Awareness {
    * Pass a place on to everyone in range who knows nothing newer, and returns who learned it. The others get surer of what
    * they know. `share` is how much of it comes across.
    */
-  private tell(from: Member, alert: Alert, range: number, error: number, share: number): Member[] {
+  private tell(from: Member, alert: Alert, range: number, error: number, share: number, radio = false): Member[] {
     const all = this.listeners(from, range);
-    const told = all.filter((o) => (this.alerts.get(o.id)?.at ?? -Infinity) < alert.at);
+    // Only some of those who hear of it on the radio go there.
+    const going = radio ? this.alarm?.answer(from, alert, all) : undefined;
+    const told = all.filter((o) => (!going || going.has(o.id)) && (this.alerts.get(o.id)?.at ?? -Infinity) < alert.at);
     for (const o of all) {
       const had = this.alerts.get(o.id);
-      const now = told.includes(o) ? this.learn(o, this.guess(alert, error), alert.at, true) : had!;
+      const now = told.includes(o) ? this.learn(o, this.guess(alert, error), alert.at, true) : had;
+      this.alarm?.told(from.id, o.id, radio);
+      if (!now) continue;
       // Told where to look, so there is nothing left to be confused about.
       if (now !== had) now.dazedUntil = 0;
       const agreed = had ? Math.min(SURE.shots, had.clue + SURE.agree) : 0;

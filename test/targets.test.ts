@@ -31,7 +31,7 @@ function setup({ foes = [] as { x: number; z: number; yaw?: number }[], silent =
   let seq = 0;
   const run = (seconds: number, more = {}, sides: (0 | 1)[] = [0]) => {
     for (let i = 0; i < seconds * 30; i++) {
-      if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), [], [], sides, w.awareness.rows(), [], w.playerList(), [], w.jobRows(), w.edgeRow(), w.targetRows(1)));
+      if (i % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), [], [], sides, w.awareness.rows(), [], w.playerList(), [], w.jobRows(), w.postureRows(), w.targetRows(1)));
       w.queueInput(1, { seq: ++seq, mx: 0, mz: 0, yaw: 0, pitch: 0, buttons: 0, stance: Stance.Crouch, ...more }, w.tick);
       w.step();
       const now = w.takeEvents();

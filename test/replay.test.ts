@@ -73,7 +73,7 @@ function play(mode: Mode, map: MapFile, seconds: number, dies: number) {
     ai.hear(e);
     live.hear({
       t: "snap", tick: w.tick, s: JSON.parse(s), v: JSON.parse(v), e, g: w.grenadeRows(), k: w.arms(null), me: w.ownState(1), phase: w.phase,
-      hosts: w.hosts, score: w.score, over: w.over, left: null, wave: w.waveRow(), a: w.awareness.rows(), j: w.jobRows(), w: w.edgeRow(), c: w.cargoRows(), car: null, orders: [], heard: [], marks: [],
+      hosts: w.hosts, score: w.score, over: w.over, left: null, wave: w.waveRow(), a: w.awareness.rows(), j: w.jobRows(), w: w.postureRows(), c: w.cargoRows(), car: null, orders: [], heard: [], marks: [],
     });
     if (w.tick % 300 === 0) states.set(w.tick, live.state);
   }
@@ -168,7 +168,7 @@ describe("replay files from strangers", () => {
 
   it("are refused when anything in a part has the wrong shape", () => {
     expect(isPart(good(), span)).toBe(true);
-    expect(isPart(good((p) => Object.assign(p.messages[0], { a: [[0, 1, 1, 0, 3, 7.5, null, 0.4]], j: [[0, 1, 0, 1, 1, null, 3]], c: [[0, 1, 1, 1, null]] })), span)).toBe(true);
+    expect(isPart(good((p) => Object.assign(p.messages[0], { a: [[0, 1, 1, 0, 3, 7.5, null, 0.4]], j: [[0, 1, 0, 1, 1, null, 3]], w: [[0, 2]], c: [[0, 1, 1, 1, null]] })), span)).toBe(true);
     const bad: ((p: Record<string, any>) => void)[] = [
       (p) => (p.messages[0].s[0][0] = 1e9),
       (p) => (p.messages[0].s[0][0] = "__proto__"),
@@ -182,6 +182,8 @@ describe("replay files from strangers", () => {
       (p) => (p.messages[0].a = [[0, 1, 1, 0, 1, "8", null, 1]]),
       (p) => (p.messages[0].j = [[0, 999, 0, 1, 1, null, null]]),
       (p) => (p.messages[0].j = 5),
+      (p) => (p.messages[0].w = [[0, 3]]),
+      (p) => (p.messages[0].w = [0]),
       (p) => (p.messages[0].c = [[0, 1, 1, 1, -1]]),
       (p) => (p.messages[1].tick = 0),
       (p) => (p.messages[1].tick = 5),

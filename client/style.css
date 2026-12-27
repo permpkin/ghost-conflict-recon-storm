@@ -12,6 +12,11 @@
 [hidden] { display: none !important; }
 body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#alarm { margin-left: 12px; font-size: 20px; line-height: 1; letter-spacing: 3px; color: var(--warn); }
+#alarm[hidden] { display: none; }
+#alarm.level3 { color: #ff5a43; }
+#alarm.calm { animation: fading 1s steps(2, jump-none) infinite alternate; }
+@keyframes fading { to { opacity: 0.35; } }
 #hud, #signs { position: fixed; inset: 0; pointer-events: none; user-select: none; text-shadow: 0 1px 2px #000; }
 
 /* The close-up itself is drawn on the canvas under this. `SHARE` in scope.ts is the same height. */
@@ -45,7 +50,7 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
     linear-gradient(-45deg, transparent 47%, #fff 47% 53%, transparent 53%);
 }
 #top { position: absolute; top: 14px; left: 18px; right: 18px; display: flex; justify-content: space-between; font-size: 15px; }
-#top span { flex: 1; }
+#top > * { flex: 1; }
 #score { white-space: pre; text-align: center; font-variant-numeric: tabular-nums; }
 #link { text-align: right; color: var(--glow); }
 #feed { position: absolute; top: 40px; right: 18px; margin: 0; padding: 0; list-style: none; text-align: right; font-size: 14px; }
@@ -84,6 +89,8 @@ body { margin: 0; overflow: hidden; background: #14110c; color: #dcebf2; }
 .mood b:empty { display: none; }
 .mood.alarm { color: #ff4a35; }
 .mood.alarm b { font-size: 58px; font-weight: 800; transform-origin: bottom; animation: pop 0.28s ease-out; }
+.mood.there { color: var(--warn); }
+.mood.there b { font-size: 44px; font-weight: 800; }
 .mood.hunting { color: var(--warn); }
 .mood.confused { color: #ffb35c; }
 .mood.curious { color: #dcebf2; }

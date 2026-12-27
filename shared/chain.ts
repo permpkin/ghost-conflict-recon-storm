@@ -1,4 +1,5 @@
 import { ALERT, type Awareness } from "./awareness";
+import { coverSpot } from "./cover";
 import { findSpot, type Job, type JobKind, type Place, ticks, walkTicks } from "./jobs";
 import type { GameMap } from "./map";
 import { distance2d } from "./math";
@@ -28,11 +29,13 @@ export const CHAIN = {
   /** Between two runs of someone who doesn't wait for orders. */
   rash: 4,
   /** Places further out are searched later. */
-  sweep: { near: 7, step: 3.5, far: 22 },
+  sweep: { near: 7, step: 3.5, far: 40 },
   /** Looking about at each place. */
   glance: 2,
   /** Those whose leader still searches wait at most this long to be called off. */
   patience: 30,
+  /** They search from behind something this close to the place, if there is anything. */
+  behind: 5,
 } as const;
 
 /** Ticks between looks at how things are going. */
@@ -88,6 +91,8 @@ export class Chain {
       emit(e: GameEvent): void;
       /** In a vehicle or behind a gun, with other things to do. */
       isBusy(id: number): boolean;
+      /** It is too serious to give up yet. */
+      keepsSearching(id: number): boolean;
       /** The search is off. */
       cleared(by: number, squad: number[]): void;
     },
@@ -252,7 +257,9 @@ export class Chain {
       const { near, far, step: wider } = CHAIN.sweep;
       // Everyone takes their own side of the place, and goes further out each time.
       const way = (i / squad.length) * Math.PI * 2 + leader.id + step * 2.4;
-      const at = findSpot(this.map, this.isOpen, middle, way, Math.min(far, near + step * wider)) ?? middle;
+      const spot = findSpot(this.map, this.isOpen, middle, way, Math.min(far, near + step * wider)) ?? middle;
+      const behind = coverSpot(this.map, spot, middle, CHAIN.behind);
+      const at = behind && this.isOpen(behind.x, behind.z) ? { x: behind.x, y: this.map.level ? behind.y : undefined, z: behind.z } : spot;
       // After the first one they know what to do.
       if (step > 0) this.obey(h, "sweep", at);
       else this.ask(leader, h, "sweep", at);
@@ -261,6 +268,7 @@ export class Chain {
 
   /** Someone has searched long enough. The leader reports in and calls everybody off, and the others wait for that. */
   private givesUp(id: number): boolean {
+    if (this.on.keepsSearching(id)) return false;
     const s = this.soldiers[id];
     if (!this.hunts(s) || s.wave) return true;
     const hunters = this.soldiers.filter((o) => this.hunts(o));

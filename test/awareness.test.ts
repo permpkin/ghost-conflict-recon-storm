@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AiDirector } from "../shared/ai";
+import { ALARM } from "../shared/alarm";
 import { ALERT } from "../shared/awareness";
 import type { Box } from "../shared/map";
 import { createDesertMap } from "../shared/maps";
@@ -71,14 +72,20 @@ describe("what enemies know", () => {
   });
 
   it("reaches enemies further away by radio once the countdown ends, within a limit", () => {
-    const { w, me, foes: [carrier, near, , far] } = field([guard(0, 0), guard(60, 0), guard(0, 85), guard(-75, 0)]);
+    const { w, me, foes: [carrier, near, other, far] } = field([guard(0, 0), guard(60, 0), guard(0, 85), guard(-75, 0)]);
     Object.assign(me.body, { x: 0, z: -30 });
     run(w, 1, carrier, me);
     expect(rowOf(w, carrier)![5]).toBeCloseTo(ALERT.callTime - 1, 0);
     run(w, ALERT.callTime - 1.5);
     expect(rowOf(w, near)).toBeUndefined();
-    // Losing sight of the player doesn't stop the call.
+    // Losing sight of the player doesn't stop the call. A single sighting has nobody come, but those in range know of it.
     expect(run(w, 1)).toContainEqual({ k: "radio", id: carrier.id, sent: true });
+    expect(rowOf(w, near)).toBeUndefined();
+    expect(w.postureRows()).toEqual([[carrier.id, 1], [near.id, 1]]);
+    // With more news it is worth another call, to every post, and the closest comes.
+    run(w, ALARM.fight * 2 + 0.5, carrier, me);
+    expect(run(w, ALERT.callTime)).toContainEqual({ k: "radio", id: carrier.id, sent: true });
+    expect(w.postureRows()).toEqual([carrier, near, other, far].map((s) => [s.id, 2]));
     expect(gap(rowOf(w, near)!, 0, -30)).toBeLessThanOrEqual(ALERT.radioError + 0.1);
     expect(rowOf(w, near)![4]).toBe(1);
     expect(rowOf(w, far)).toBeUndefined();
@@ -101,7 +108,7 @@ describe("what enemies know", () => {
   it("starts a carrier's call from a shout, but not from a noise", () => {
     const { w, me, foes: [carrier, other] } = field([guard(0, 0), guard(15, 0)]);
     Object.assign(me.body, { x: 0, z: -30 });
-    w.awareness.heard(0, me.body, ALERT.hearing);
+    w.awareness.heard(0, me.body, ALERT.hearing, undefined, "shot");
     expect(rowOf(w, carrier)).toMatchObject({ 4: 0, 5: null });
     run(w, 1.5, other, me);
     expect(rowOf(w, carrier)![5]).not.toBeNull();
@@ -148,7 +155,7 @@ describe("enemies on alert", () => {
     };
     // Seen in the open for a moment, then gone behind the wall and far off to the side.
     Object.assign(me.body, { x: 0, z: -14 });
-    play(1);
+    for (let i = 0; i < 30 && rowOf(w, foe)?.[4] !== 2; i++) play(0.1);
     expect(rowOf(w, foe)?.[4]).toBe(2);
     Object.assign(me.body, { x: 75, z: -75 });
     if (handover) ai = new AiDirector(w.map, seededRandom(1));

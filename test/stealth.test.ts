@@ -62,16 +62,16 @@ describe("light", () => {
 
 describe("what an enemy notices", () => {
   it("is a standing runner far away in the sun, but not someone creeping in the dark", () => {
-    expect(watch(flat(), 40, Stance.Stand).run(6, { mz: -1 })).not.toBeNull();
+    expect(watch(flat(), 28, Stance.Stand).run(6, { mz: -1 })).not.toBeNull();
     const night = flat({ hour: 0, sight: 0.55 });
     expect(watch(night, 14, Stance.Crouch).run(6)).toBeNull();
-    expect(watch(night, 14, Stance.Stand).run(6, { mx: 1 })).not.toBeNull();
+    expect(watch(night, 9, Stance.Stand).run(6, { mx: 1 })).not.toBeNull();
     expect(watch(night, 2.5, Stance.Crouch).run(3)).not.toBeNull();
   });
 
   it("takes longer the further away someone is", () => {
     const near = watch(flat(), 6, Stance.Stand).run(8)!;
-    const far = watch(flat(), 26, Stance.Stand).run(8)!;
+    const far = watch(flat(), 18, Stance.Stand).run(8)!;
     expect(near).toBeLessThan(0.7);
     expect(far).toBeGreaterThan(near * 2);
   });
@@ -124,7 +124,7 @@ describe("noise", () => {
       }
       return w.awareness.rows().filter((r) => r[0] === foe.id);
     };
-    expect(listen(20, Stance.Stand, { mz: 1, buttons: Button.Sprint })).toMatchObject([{ 4: 0, 5: null }]);
+    expect(listen(14, Stance.Stand, { mz: 1, buttons: Button.Sprint })).toMatchObject([{ 4: 0, 5: null }]);
     expect(listen(8, Stance.Crouch, { mz: 0.4 })).toEqual([]);
   });
 

@@ -59,6 +59,8 @@ export interface SoldierState {
   grenades: number;
   /** What an enemy does with the hand that isn't on the trigger, and the place it is about. */
   gesture?: { kind: Gesture; x: number; z: number };
+  /** An enemy at ease, whose gun hangs low. */
+  relaxed?: boolean;
   /** Set in a vehicle seat. Position is then the floor under the seat. */
   /** World positions of the right and left hand on a gun this soldier is manning. */
   hands?: [THREE.Vector3, THREE.Vector3];
@@ -174,6 +176,7 @@ export class SoldierView {
   /** What the free hand is doing, and how far it has got there. */
   private gesture: NonNullable<SoldierState["gesture"]> = { kind: "point", x: 0, z: 0 };
   private gestured = 0;
+  private relaxed = 0;
   private recoil = 0;
   /** The dive being drawn, and how much of the pose it decides. */
   private dive: DivePose & { kind: DiveKind; share: number; progress: number } = { ...divePose(Dive.Roll, 0), kind: Dive.None, share: 0, progress: 0 };
@@ -447,6 +450,7 @@ export class SoldierView {
     this.captive = damp(this.captive, up && s.grip < 0 ? 1 : 0, 10, dt);
     this.windup = damp(this.windup, up && has(s.buttons, Button.Throw) ? 1 : 0, 14, dt);
     this.tossedFor += dt;
+    this.relaxed = damp(this.relaxed, s.relaxed && up && !s.ride && !s.hands && s.dive === Dive.None && s.grip === 0 ? 1 : 0, 6, dt);
     const gesture = up && !s.ride && s.dive === Dive.None ? s.gesture : undefined;
     // One ends before the next begins.
     if (gesture && (gesture.kind === this.gesture.kind || this.gestured < 0.05)) this.gesture = gesture;
@@ -1021,6 +1025,13 @@ export class SoldierView {
     if (this.held === 0 && this.acted >= 0.001) {
       w.quaternion.slerp(chest.q.clone().multiply(this.act.turn("gun")), this.acted);
       w.position.lerp(this.act.place("gunAt").applyQuaternion(chest.q).add(chest.p), this.acted);
+    }
+    const slack = this.relaxed * (1 - this.sprinting);
+    if (slack > 0.01) {
+      // Across the thighs, with the muzzle at the ground.
+      const lowQ = chest.q.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.05, side * 0.8, 0, "YXZ")));
+      w.quaternion.slerp(lowQ, slack);
+      w.position.lerp(new THREE.Vector3(side * 0.12, -0.27, -0.2).applyQuaternion(chest.q).add(chest.p), slack);
     }
     if (this.holding > 0.01) {
       // Against the side of the prisoner's head.

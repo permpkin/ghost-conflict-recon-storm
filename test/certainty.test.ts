@@ -32,7 +32,7 @@ function post(guards: [x: number, z: number, yaw?: number][], difficulty: Diffic
   const run = (seconds: number, done: () => boolean = () => false): number => {
     for (let i = 0; i < seconds * 30; i++) {
       me.hp = 100;
-      if (ticks % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), [], [], [1], w.awareness.rows(), [], [], [], w.jobRows(), w.edgeRow()));
+      if (ticks % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), [], [], [1], w.awareness.rows(), [], [], [], w.jobRows(), w.postureRows()));
       w.step();
       ticks++;
       const events = w.takeEvents();

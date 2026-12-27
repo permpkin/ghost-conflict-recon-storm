@@ -447,13 +447,14 @@ server, so it survives a change of host, and the numbers to tune are in `ALERT` 
 - **Shouts:** an enemy who sees a player for a second shouts, and everyone within 22 m learns roughly where.
 - **Radios:** one enemy in each zone of two or more carries a radio, as does one in four placed singly. They have a pack
   with an antenna and an orange flag. Once they see a player, hear a shout or come under fire, a countdown of 8 seconds
-  shows over them. When it ends, enemies within 70 m come running. Killing the carrier stops the call.
+  shows over them. When it ends, others learn of it. Who comes depends on the alert level below. Killing the carrier stops the call.
 - **Certainty** (`SURE` in `shared/awareness.ts`): each placed enemy is between 0 and 1 sure of what is going on. Every bullet close by, sighting
   and report from a teammate is evidence, and they get surer over the next seconds. A single bullet out of nowhere leaves
   them confused ("Where from?") for 5 to 7.5 s: they freeze, get low and look about without shooting. Then they go and
   look roughly there. After several bullets they come round in about 2 s and tell the others. The surer they are, the closer their guess of the
   shooter's place, the sooner they fire at someone they see, and the better they aim. Without news they start to doubt again. The difficulty
   changes how fast they think. Waves always know what they came for, and work as before.
+- **On alert, a noise or a glimpse** is enough to hunt ("Over there!") instead of going to check ("What was that?").
 - **Noises:** running, hard landings, engines, breaking things, gunfire and explosions each carry a set distance. Whoever
   hears one goes to check roughly where it came from, if that is close enough to their post. A shot that lands within
   7 m counts as an attack instead: once they have made sense of it, they hunt the shooter and may radio it in.
@@ -461,6 +462,25 @@ server, so it survives a change of host, and the numbers to tune are in `ALERT` 
 - `world.awareness.inform()` sends an enemy to a place without anyone having seen or heard anything.
 - The host's AI only reports who sees whom. `patrol()` in `shared/ai.ts` runs calm behaviour while `lead` is null.
 - Versus squads keep their simpler way of sharing sightings, which runs in the host's browser.
+
+### Alert level
+
+`shared/alarm.ts` keeps an alert level from 0 to 3 for co-op missions, with the numbers in `ALARM`. The stars beside the number of enemies
+left show it, and blink when nothing has happened for a while. Each enemy only knows what they saw or were told, by voice within 22 m,
+by radio or by a messenger. The level shown is the highest that anyone alive knows of, so stopping whoever knows ends the alarm.
+
+- **Incidents** raise it: a body, an explosion, a missing guard, and a fight, which counts again every 6 s. One makes level 1, three make
+  level 2, and seven make level 3, at the earliest 20 s after level 2.
+- **1:** only those close by deal with it. It ends after a minute without news.
+- **2:** everyone the radio reaches is on alert. Each call brings the nearest unit with nothing to do, two at most, and one of them stays at
+  the post. They go home after a minute without news. The others search for another minute, and then the level falls to 1.
+- **3:** everyone comes. Units further than 65 m away take an empty vehicle close to them and get out at the player's side. It takes 5 minutes
+  without news to fall to 2. Whoever knew of level 3 stays on alert for the rest of the mission.
+- **Without a radio** the highest rank sends someone to run to the nearest unit ("Get help!"). Its operator then calls the rest.
+- **Senses** (`SENSES` in `shared/ai.ts`): at ease guards carry the gun low, see 28% less far, notice things about half as fast and hear footsteps
+  only from 60% of the distance. At level 1 they are as sharp as before there were levels. On alert the gun is up, they see and hear further, notice almost twice as fast
+  and shoot sooner, and they keep watch from behind something.
+- **Keeping low:** with a player about, enemies crouch, lie down in the open when it is far, and search from behind walls and crates.
 
 ### Command and idle life
 
@@ -497,8 +517,8 @@ The server gives enemies jobs (`shared/jobs.ts`) and sends them to everyone. The
   look at their post. Without a living carrier in reach, nobody is missed.
 - **Glimpses and noises:** a guard who nearly recognises somebody goes to look, as they do for a noise. The two closest
   go, and the others keep watch from where they are.
-- **On edge:** for 90 s after a search or a missing guard, everyone in reach notices people faster, looks back more often, and takes
-  no breaks. The line with the number of enemies left says "Alert", "Searching" or "On edge".
+- **After an alarm:** whoever knows of one looks back more often and takes no breaks. The line with the number of enemies left says "Alert",
+  "Searching", "On alert" or "Wary".
 - **Breaks** (`CHORES`): guards chat in pairs, smoke, and nod off when alone, mostly in the dark. They notice less meanwhile, and a
   sleeper only wakes to a noise or a comrade walking by. Walkers look over their shoulder now and then (`BACKWARD` in `shared/ai.ts`).
 

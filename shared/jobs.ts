@@ -9,8 +9,9 @@ import { TICK_RATE } from "./soldier";
  * With nothing going on: `tell` points out an errand to `other`, who listens (`heed`), and `relieve`, `fetch`, `drive`,
  * `drag` are errands. `rage` shouts at a driver. `chat`, `smoke` and `doze` pass the time, and `wake` ends a nap.
  * When something is wrong: `inspect` looks at a body, `call` asks every post to answer the radio, and `check` goes to one that doesn't.
+ * When the alarm spreads: `send` has `other` fetch help, who runs to the next unit (`run`), and `flank` takes a vehicle round the player.
  */
-export const JOBS = ["order", "up", "look", "sweep", "report", "tell", "heed", "relieve", "fetch", "drive", "drag", "rage", "chat", "smoke", "doze", "wake", "inspect", "check", "call"] as const;
+export const JOBS = ["order", "up", "look", "sweep", "report", "tell", "heed", "relieve", "fetch", "drive", "drag", "rage", "chat", "smoke", "doze", "wake", "inspect", "check", "call", "send", "run", "flank"] as const;
 export type JobKind = (typeof JOBS)[number];
 
 export interface Place {

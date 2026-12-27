@@ -90,7 +90,7 @@ export class Chores {
     private readonly map: GameMap,
     private readonly isOpen: (x: number, z: number) => boolean,
     /** Something is wrong, or they were told to look into it. */
-    private readonly vigil: { isOnEdge(id: number): boolean; readonly jobs: ReadonlyMap<number, Job> },
+    private readonly trouble: { isWary(id: number): boolean; hasJob(id: number): boolean },
     start: number,
   ) {
     // Their own dice, so that nothing else in a round depends on what goes on here.
@@ -143,7 +143,7 @@ export class Chores {
 
   /** On their feet with nothing to worry about. */
   private isCalm(s: Soldier): boolean {
-    return s.temper !== undefined && s.life === Life.Active && s.body.hold === Grip.None && !isKnockedDown(s.body) && !this.awareness.about(s.id) && !this.vigil.jobs.has(s.id);
+    return s.temper !== undefined && s.life === Life.Active && s.body.hold === Grip.None && !isKnockedDown(s.body) && !this.awareness.about(s.id) && !this.trouble.hasJob(s.id);
   }
 
   /** Free to be sent somewhere. Crews and patrols have a job already. */
@@ -153,7 +153,7 @@ export class Chores {
 
   /** With time for errands and breaks as well. */
   private isIdle(s: Soldier): boolean {
-    return this.isFree(s) && !this.vigil.isOnEdge(s.id);
+    return this.isFree(s) && !this.trouble.isWary(s.id);
   }
 
   private stop(id: number): void {
@@ -175,7 +175,7 @@ export class Chores {
       case "chat":
       case "smoke":
       case "doze":
-        if (this.vigil.isOnEdge(s.id)) return false;
+        if (this.trouble.isWary(s.id)) return false;
         if (job.kind !== "chat") return true;
         // The other one has left, or is needed elsewhere.
         if (this.jobs.get(job.other!)?.kind !== "chat") return false;

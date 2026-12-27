@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AiDirector } from "../shared/ai";
+import { ALARM } from "../shared/alarm";
 import { ALERT } from "../shared/awareness";
 import { CHAIN } from "../shared/chain";
 import { CHORES } from "../shared/chores";
@@ -40,7 +41,7 @@ function field(more: Partial<GameMap> & { guards: GameMap["guards"] }, mode: "co
   const run = (seconds: number, done: () => boolean = () => false): number => {
     for (let i = 0; i < seconds * 30; i++) {
       me.hp = 100;
-      if (ticks++ % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], [1], w.awareness.rows(), [], [], [], w.jobRows(), w.edgeRow()));
+      if (ticks++ % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], [1], w.awareness.rows(), [], [], [], w.jobRows(), w.postureRows()));
       w.step();
       const events = w.takeEvents();
       ai.hear(events);
@@ -295,13 +296,13 @@ describe("guards who suspect something", () => {
     expect(run(15, () => jobOf(finder!)?.stage === 1)).toBeLessThan(15);
     expect(distance2d(finder!.body, foes[2].body)).toBeLessThan(1.5);
     expect(run(VIGIL.inspect + 1, () => w.awareness.rows().length === 2)).toBeLessThan(VIGIL.inspect + 1);
-    expect(w.edgeRow()).toEqual([foes[0].id, foes[1].id]);
+    expect(w.postureRows()).toEqual([[foes[0].id, 1], [foes[1].id, 1]]);
     expect(run(90, () => cleared.length > 0)).toBeLessThan(90);
     // Nobody looks at the same body twice.
     let again = false;
-    run(VIGIL.edge + 1, () => (again ||= foes.some((s) => jobOf(s)?.kind === "inspect")));
+    run(ALARM.calm[1] + 1, () => (again ||= foes.some((s) => jobOf(s)?.kind === "inspect")));
     expect(again).toBe(false);
-    expect(w.edgeRow()).toEqual([]);
+    expect(w.postureRows()).toEqual([]);
   });
 
   it("raise no alarm when whoever found the body dies first", () => {
@@ -311,7 +312,7 @@ describe("guards who suspect something", () => {
     kill(foes[0]);
     run(10);
     expect(w.awareness.rows()).toEqual([]);
-    expect(w.edgeRow()).toEqual([]);
+    expect(w.postureRows()).toEqual([]);
   });
 
   it("miss a body in tall leaves, unless they nearly step on it", () => {
@@ -321,7 +322,7 @@ describe("guards who suspect something", () => {
     expect(run(60, () => jobOf(foes[0])?.kind === "inspect")).toBe(Infinity);
     Object.assign(foes[0].body, { x: 0, z: -10.8 });
     expect(run(2, () => jobOf(foes[0])?.kind === "inspect")).toBeLessThan(2);
-    expect(w.edgeRow()).toEqual([]);
+    expect(w.postureRows()).toEqual([]);
   });
 
   it("call every post, and send someone to one that doesn't answer", () => {
@@ -344,7 +345,7 @@ describe("guards who suspect something", () => {
       for (const s of foes) s.radio = radio && s === foes[0];
       Object.assign(foes[2].body, { x: 70, z: 30 });
       kill(foes[2]);
-      expect(run(VIGIL.every[1] + 60, () => w.edgeRow().length === 2) < Infinity).toBe(radio);
+      expect(run(VIGIL.every[1] + 60, () => w.postureRows().length === 2) < Infinity).toBe(radio);
       expect(w.awareness.rows()).toEqual([]);
     }
   });

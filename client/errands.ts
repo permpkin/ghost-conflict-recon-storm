@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { JOBS } from "../shared/jobs";
-import type { CargoRow, JobRow } from "../shared/protocol";
+import type { AlertRow, CargoRow, JobRow, PostureRow, RosterEntry } from "../shared/protocol";
 import type { SoldierState, SoldierView } from "./soldier-view";
 
 /** What the free hand does: point somewhere, wave at someone, hold the radio, hang down with a box, pull at a body, hold a cigarette, or go with what they say. */
@@ -19,6 +19,9 @@ const WORDS: readonly (readonly [kind: (typeof JOBS)[number], stage: 0 | 1, text
   ["call", 0, "All posts, report"],
   ["check", 0, "Going to check"],
   ["check", 1, "Where is he?"],
+  ["send", 0, "Get help!"],
+  ["run", 0, "Getting help!"],
+  ["flank", 0, "Get in!"],
 ];
 
 export const wordsOf = ([, kind, stage]: JobRow): string | null => WORDS.find(([k, s]) => k === JOBS[kind] && s === stage)?.[2] ?? null;
@@ -28,6 +31,7 @@ function gestureOf(kind: (typeof JOBS)[number], stage: 0 | 1): Gesture | null {
     case "order":
     case "tell":
     case "wake":
+    case "send":
       return "point";
     case "rage":
       return "wave";
@@ -61,6 +65,12 @@ export function addGestures(states: readonly SoldierState[], jobs: readonly JobR
     // Asleep on their feet, chin on the chest.
     if (s && JOBS[kind] === "doze") s.pitch = -0.75;
   }
+}
+
+/** Guards who suspect nothing let their guns hang. */
+export function lowerGuns(states: readonly SoldierState[], roster: readonly RosterEntry[], alerts: readonly AlertRow[], postures: readonly PostureRow[]): void {
+  const awake = new Set([...alerts, ...postures].map((r) => r[0]));
+  for (const { id, zone, wave } of roster) if (zone && !wave && states[id] && !awake.has(id)) states[id].relaxed = true;
 }
 
 const SIZE = { w: 0.2, h: 0.24, d: 0.42 };

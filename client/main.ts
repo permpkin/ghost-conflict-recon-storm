@@ -68,7 +68,7 @@ import { Lights } from "./lights";
 import { WeatherView } from "./weather-view";
 import { BulletHoles } from "./bullet-holes";
 import { FirstPerson } from "./first-person";
-import { addGestures, CargoView } from "./errands";
+import { addGestures, CargoView, lowerGuns } from "./errands";
 import { Foley } from "./foley";
 import { Gear } from "./gear";
 import { Gore, goreIsOn, setGore } from "./gore";
@@ -1051,7 +1051,7 @@ function frame(now: number): void {
   if (commander.open) commander.mark(spotter.spotted);
   if (planner.open) planner.update(states, cars.map((c) => (spotter.misses(c, isFoe) ? undefined : c)), spotter.spotted, targets.list);
   targets.update(camera, states);
-  signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states, net?.latest?.j ?? [], new Set(targets.list.map((t) => t.id)));
+  signs.update(dt, camera, net?.phase === "playing" ? net.alerts : null, states, net?.latest?.j ?? [], new Set(targets.list.map((t) => t.id)), net?.latest?.w);
   hideFarAway();
   if (commander.open) cars.forEach((c, i) => carViews[i] && (carViews[i].group.visible &&= !spotter.misses(c, isFoe)));
   if (!scoped || gear.open) scope.hide();
@@ -1098,6 +1098,7 @@ function drawSoldiers(dt: number): void {
   // Recordings from before there were errands don't have these.
   const jobs = latest?.j ?? [];
   addGestures(states, jobs);
+  if (latest?.w && shown()?.mode === "coop") lowerGuns(states, shown()!.roster, latest.a ?? [], latest.w);
   sceneryView.physics.eye.copy(camera.position);
   if (arms) arsenal.pose(dt, arms, states, views);
   views.forEach((v, i) => states[i] && v.update(dt, states[i]));
@@ -1163,7 +1164,7 @@ function replayFrame(played: Replay, dt: number, now: number): void {
     paths.end();
     const { latest } = played;
     // Older recordings only have what enemies do, not what they know.
-    signs.update(step, camera, panel.showsThoughts && latest ? (latest.a ?? []) : null, states, latest?.j ?? []);
+    signs.update(step, camera, panel.showsThoughts && latest ? (latest.a ?? []) : null, states, latest?.j ?? [], undefined, latest?.w);
     panel.update();
     hideFarAway();
     lens.draw(dt, scene, camera, () => null);
@@ -1230,6 +1231,7 @@ function updateHud(own: Body | null, thrown: GrenadeRow[], scoped: boolean): voi
   const foes = states.filter((s, i) => roster(i)?.team !== team && !s.hidden);
   const heard = own ? net.heard.map(([turn, d]) => heardSpot(own, turn, d)) : [];
   hud.drawThreat(own && { ...own, yaw: controls.yaw }, [...foes, ...heard]);
+  hud.setAlarm(net.latest?.alarm ?? null);
   hud.setStatus(waveLine() ?? `Enemies left: ${enemies}${enemyMood()}`, scoreLine(), net.size === ALONE ? "" : `Room ${net.room}, ${net.players.length} online`);
   hud.setBanner(phase !== "playing" ? roundBanner(team) : own || commander.open ? waveBanner() : "");
   hud.setDeath(phase === "playing" && isDown() ? deathNotes() : null);
@@ -1296,7 +1298,8 @@ function enemyMood(): string {
   const moods = net?.latest?.a.map((a) => MOODS[a[4]]) ?? [];
   if (moods.includes("watching")) return ". Alert";
   if (moods.includes("hunting") || moods.includes("confused")) return ". Searching";
-  return net?.latest?.w.length ? ". On edge" : "";
+  if (net?.latest?.w.some(([, posture]) => posture === 2)) return ". On alert";
+  return net?.latest?.w.length ? ". Wary" : "";
 }
 
 /** The last wave announced, and until when its banner stays. */

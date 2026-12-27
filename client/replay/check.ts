@@ -68,6 +68,7 @@ const arms = object({
 /** What enemies know, what they are busy with, and the boxes they carry. */
 const alerts = list(tuple(soldier, any, any, any, int(0, MOODS.length - 1), orNull(num(0, 1000)), orNull(any), num(0, 1)), MOST_SOLDIERS);
 const jobs = list(tuple(soldier, int(0, JOBS.length - 1), bit, any, any, orNull(any), orNull(count)), 2 * MOST_SOLDIERS);
+const postures = list(tuple(soldier, one(1, 2)), MOST_SOLDIERS);
 const cargo = list(tuple(count, any, any, any, orNull(soldier)), 256);
 const cells = list(int(0, 65535), 65536);
 const ground = list(tuple(int(0, 1e6), num(0, 1000)), 100_000);
@@ -106,7 +107,7 @@ const recruit = object({
 const recruits = list(recruit, MOST_SOLDIERS);
 const snap = {
   tick: count, s: list((v) => soldierRows.some((check) => check(v)), MOST_SOLDIERS), v: list(vehicleRow, MOST_VEHICLES),
-  g: maybe(list(tuple(count, any, any, any), 512)), k: maybe(arms), a: maybe(alerts), j: maybe(jobs), c: maybe(cargo), e: maybe(list(tagged("k", EVENTS), 20_000)),
+  g: maybe(list(tuple(count, any, any, any), 512)), k: maybe(arms), a: maybe(alerts), j: maybe(jobs), w: maybe(postures), c: maybe(cargo), e: maybe(list(tagged("k", EVENTS), 20_000)),
 };
 const message = tagged("t", {
   // Soldiers are looked up by their place in the list.

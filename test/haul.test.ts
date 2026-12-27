@@ -34,7 +34,7 @@ function scene(foliage: Foliage[] = [bush(0, 15)], more: Partial<GameMap> = {}) 
   let ticks = 0;
   const step = (input: Partial<Input> = {}) => {
     w.queueInput(1, { seq: ++seq, mx: 0, mz: 0, yaw: me.body.yaw, pitch: 0, buttons: 0, stance: Stance.Stand, ...input }, w.tick);
-    if (ticks++ % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], [0, 1], w.awareness.rows(), [], [], [], w.jobRows(), w.edgeRow()));
+    if (ticks++ % 3 === 0) w.setAiInputs(1, ai.think(0.1, w.roster(), w.rows(), w.orderRows(1), w.fleet.rows(), [], [0, 1], w.awareness.rows(), [], [], [], w.jobRows(), w.postureRows()));
     w.step();
     ai.hear(w.takeEvents());
   };

@@ -1,3 +1,4 @@
+import type { Alarm } from "./alarm";
 import { ALERT, type Awareness } from "./awareness";
 import { type Job, type Place, ticks, walkTicks } from "./jobs";
 import { type GameMap, hasLineOfSight } from "./map";
@@ -14,7 +15,7 @@ export const VIGIL = {
   view: 1.15,
   /** Crouching over the body. After that everyone within a shout searches around it. */
   inspect: 2.6,
-  /** Between two rounds of radio calls to every post, usually and on edge, and how long one takes. */
+  /** Between two rounds of radio calls to every post, usually and after an alarm, and how long one takes. */
   every: [70, 110],
   everyOnEdge: 40,
   call: 3,
@@ -22,8 +23,6 @@ export const VIGIL = {
   silent: 12,
   /** Looking around where the missing one should be. */
   check: 5,
-  /** How long everybody stays on edge after an alarm, or when someone is missing. */
-  edge: 90,
 } as const;
 
 /** Ticks between looks around. */
@@ -31,7 +30,7 @@ const EVERY = 10;
 
 /**
  * What tells placed enemies in co-op that the squad is about: bodies, and comrades who don't answer the radio.
- * It also keeps who is on edge after an alarm. It lives on the server like `Awareness`.
+ * It lives on the server like `Awareness`.
  */
 export class Vigil {
   readonly jobs = new Map<number, Job>();
@@ -40,7 +39,6 @@ export class Vigil {
   /** Those whose silence was looked into. */
   private readonly missed = new Set<number>();
   private readonly fellAt = new Map<number, number>();
-  private readonly edgeUntil = new Map<number, number>();
   private readonly random: () => number;
   private nextCall: number;
   private tick = 0;
@@ -48,6 +46,7 @@ export class Vigil {
   constructor(
     private readonly soldiers: readonly Soldier[],
     private readonly awareness: Awareness,
+    private readonly alarm: Alarm,
     private readonly map: GameMap,
     private readonly who: {
       /** Not free to move about, such as in a vehicle or behind a gun. */
@@ -66,14 +65,6 @@ export class Vigil {
     return ticks(least + this.random() * (most - least));
   }
 
-  isOnEdge(id: number): boolean {
-    return this.tick < (this.edgeUntil.get(id) ?? 0);
-  }
-
-  onEdge(): number[] {
-    return [...this.edgeUntil.keys()].filter((id) => this.isOnEdge(id) && this.soldiers[id].life === Life.Active);
-  }
-
   step(tick: number): void {
     this.tick = tick;
     for (const [id, job] of this.jobs) {
@@ -88,22 +79,22 @@ export class Vigil {
     if (tick >= this.nextCall) this.callRound();
   }
 
-  /** A search is over. What lay around there has been seen, and everybody within reach stays on edge. */
+  /** A search is over. What lay around there has been seen. */
   cleared(by: number): void {
     const { body } = this.soldiers[by];
     for (const s of this.soldiers) if (s.life === Life.Dead && distance2d(s.body, body) < ALERT.shoutRange) this.known.add(s.id);
-    this.warn(this.soldiers[by]);
   }
 
   private isCalm(s: Soldier): boolean {
     return s.temper !== undefined && s.life === Life.Active && !this.who.isBusy(s.id) && !this.awareness.about(s.id);
   }
 
-  /** Puts people on edge: those in earshot, or everyone the radio reaches if somebody there has one. */
+  /** One more thing is wrong. Those in earshot get to know, or everyone the radio reaches if somebody there has one. */
   private warn(from: Soldier): void {
     const near = (s: Soldier, reach: number) => s.temper !== undefined && s.life === Life.Active && distance2d(s.body, from.body) <= reach;
     const radio = this.soldiers.some((s) => s.radio && near(s, ALERT.shoutRange));
-    for (const s of this.soldiers) if (near(s, radio ? ALERT.radioRange : ALERT.shoutRange)) this.edgeUntil.set(s.id, this.tick + ticks(VIGIL.edge));
+    this.alarm.incident(from);
+    if (radio) for (const s of this.soldiers) if (s !== from && near(s, ALERT.radioRange)) this.alarm.told(from.id, s.id, true);
   }
 
   /** One tick of a job. Returns false when it is done. */
@@ -141,7 +132,10 @@ export class Vigil {
       if (!found) continue;
       this.known.add(found.id);
       // Whoever is hunting already has worse to worry about.
-      if (this.awareness.about(s.id)?.chase) continue;
+      if (this.awareness.about(s.id)?.chase) {
+        this.alarm.incident(s);
+        continue;
+      }
       this.awareness.drop(s.id);
       const { x, y, z } = found.body;
       this.jobs.set(s.id, { kind: "inspect", stage: 0, x, y: this.map.level ? y : undefined, z, other: found.id, until: this.tick + walkTicks(distance2d(s.body, found.body), 2) });
@@ -159,9 +153,9 @@ export class Vigil {
   /** They are dead, so whoever did it can't be far. The search that follows works like any other. */
   private raise(s: Soldier, dead: Soldier): void {
     const { x, y, z } = dead.body;
-    this.warn(s);
     this.jobs.delete(s.id);
     for (const o of this.soldiers) if (o.temper && o.life === Life.Active && distance2d(o.body, s.body) <= ALERT.shoutRange) this.awareness.inform(o, { x, y, z });
+    this.warn(s);
   }
 
   // -- Radio calls ----------------------------------------------------------------
@@ -169,7 +163,7 @@ export class Vigil {
   /** Someone with a radio asks every post in reach to answer. When one doesn't, the closest of the others goes to look. */
   private callRound(): void {
     const calm = this.soldiers.filter((s) => this.isCalm(s) && !this.who.isAsleep(s.id) && s.crew === undefined && !this.jobs.has(s.id));
-    this.nextCall = this.tick + (calm.some((s) => this.isOnEdge(s.id)) ? ticks(VIGIL.everyOnEdge) : this.pause());
+    this.nextCall = this.tick + (calm.some((s) => this.alarm.posture(s.id) > 0) ? ticks(VIGIL.everyOnEdge) : this.pause());
     const callers: Soldier[] = [];
     for (const by of calm.filter((s) => s.radio)) {
       // One voice on the air is enough.
